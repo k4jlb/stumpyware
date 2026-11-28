@@ -3,6 +3,33 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-11-28 (version 1.5.20)
+- Changed: the "Desc" heading in the panel's Favorites list now reads
+  "Description". Only the word changed.
+- Nothing else changed. Run this installer again to update; your password and your
+  Full control / Read-only level are kept.
+
+## 2026-11-28 (version 1.5.19)
+- Changed: two headings in the panel's Favorites list. "Name" now reads "Callsign"
+  and "LCnt" now reads "# Links". Only the words changed; sorting works as before.
+- Nothing else changed. Run this installer again to update; your password and your
+  Full control / Read-only level are kept.
+
+## 2026-11-28 (version 1.5.18)
+- Changed: the Rx% column is no longer shown in the panel's Favorites list.
+  Everything else in that list, including LCnt, is unchanged.
+- Nothing else changed. Run this installer again to update; your password and your
+  Full control / Read-only level are kept.
+
+## 2026-11-28 (version 1.5.17)
+- Changed: in the panel's Favorites list, the number column (1, 2, 3 ...) now shows
+  red only for a favorite that has transmitted recently. The red still fades after
+  someone talks, as before; the faint red then stays for 10 minutes and goes away.
+  Before, every favorite that was simply online kept a faint red all day. The colors
+  are the same as before; a quiet favorite just shows a plain cell.
+- Nothing else changed. Run this installer again to update; your password and your
+  Full control / Read-only level are kept.
+
 ## 2026-11-25 (version 1.5.16)
 - Changed: the name is now StumpyWare (formerly Connect Lookup). The page heading
   shows it in bold, leaning right.

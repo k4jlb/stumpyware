@@ -14,7 +14,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.5.16"
+VERSION="1.5.20"
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
 CUSTOM=/etc/asterisk/custom
@@ -1420,6 +1420,11 @@ table.grid tr.tColor td:last-child,table.grid tr.rColor td:last-child{box-shadow
 table.favs td.cl-fl{background-image:linear-gradient(#2a1212,#2a1212) !important}
 table.favs td.cl-fk{background-image:linear-gradient(var(--clbg,#2a1212),var(--clbg,#2a1212)) !important}
 table.favs td.cl-fo{box-shadow:inset 0 0 0 2px #a63636 !important}
+/* the Favorites Rx% column (6th) is hidden; it stays in the page, so the app's own script that fills it and LCnt keeps working */
+table.favs tr > :nth-child(6){display:none !important}
+/* a favorite that has not transmitted in the last 10 minutes: no red at all, just the plain row color */
+table.favs td.cl-fn{background-image:linear-gradient(#111,#111) !important}
+table.favs tbody tr:hover td.cl-fn{background-image:linear-gradient(#1c1c1c,#1c1c1c) !important}
 /* node numbers (Favorites list and Node Connection table): the same green as the So far times on the page (#5fe08a); a linked favorite's lit cell uses a dark fill of that same green, fading with the app's own fade */
 td.nodeNum,td.nodeNum a{color:#5fe08a !important}
 table.favs td.cl-gn{background-image:linear-gradient(var(--clgn,#14402a),var(--clgn,#14402a)) !important}
@@ -1478,6 +1483,19 @@ function linkCall(cell) {
   cell.appendChild(a);
   if (rest && !only) cell.appendChild(doc.createTextNode(rest));
 }
+// Favorites headings: Name is shown as Callsign, Desc as Description and LCnt as # Links (only the words change; the app's sort links and arrows stay as they are)
+(function () {
+  var hh = doc.querySelectorAll('table.favs thead th');
+  for (var a = 0; a < hh.length; a++) {
+    var wk = doc.createTreeWalker(hh[a], 4, null), tn;
+    while ((tn = wk.nextNode())) {
+      var tv = tn.nodeValue.trim();
+      if (tv === 'Name') tn.nodeValue = tn.nodeValue.replace('Name', 'Callsign');
+      else if (tv === 'Desc') tn.nodeValue = tn.nodeValue.replace('Desc', 'Description');
+      else if (tv === 'LCnt') tn.nodeValue = tn.nodeValue.replace('LCnt', '# Links');
+    }
+  }
+})();
 var need = [];
 var tables = doc.querySelectorAll('table.grid, table.favs');
 for (var t = 0; t < tables.length; t++) {
@@ -1485,7 +1503,7 @@ for (var t = 0; t < tables.length; t++) {
   var isGrid = tb.classList.contains('grid');
   var hr = tb.querySelectorAll('thead tr'); hr = hr.length ? hr[hr.length - 1].cells : [];
   var col = -1;
-  for (var h = 0; h < hr.length; h++) if (new RegExp(isGrid ? '^node info$' : '^name$', 'i').test((hr[h].textContent || '').trim())) col = h;
+  for (var h = 0; h < hr.length; h++) if (new RegExp(isGrid ? '^node info$' : '^(name|callsign)$', 'i').test((hr[h].textContent || '').trim())) col = h;
   if (col < 0) continue;
   var rows = tb.querySelectorAll('tbody tr');
   for (var i = 0; i < rows.length; i++) {
@@ -1521,10 +1539,16 @@ if (need.length && !E.busy) {
     .then(function () { E.busy = false; });
 }
 // Favorites number column: the app paints it green when linked and red (fading with activity) when keyed; read that color and mark the cell, so the panel CSS can show the page's reds instead
+// Red is shown only for a favorite that transmitted in the last 10 minutes: the time is noted while the app shows its red, and the faint red stays 10 minutes after that
 (function () {
   var w = doc.defaultView, cells = doc.querySelectorAll('table.favs tbody tr td:first-child');
+  var F = window.__clFavT, now = Date.now();
+  if (!F) {
+    F = window.__clFavT = { t: {}, saved: 0, dirty: false };
+    try { F.t = JSON.parse(localStorage.getItem('cl-favt') || '{}') || {}; } catch (e) {}
+  }
   for (var q = 0; q < cells.length; q++) {
-    var c = cells[q], st = '', col = '', live = false;
+    var c = cells[q], st = '', col = '', live = false, tt = 0, painted = false;
     try {
       var mm = (w.getComputedStyle(c).backgroundColor || '').match(/rgba?\(([^)]+)\)/);
       if (mm) {
@@ -1532,18 +1556,25 @@ if (need.length && !E.busy) {
         if (al > 0.05) {
           if (pp[0] > pp[1] + 40) {
             st = 'k';
-            var tt = Math.max(0, Math.min(1, (pp[0] * al - 76) / 72));   // the app's red runs from 15% to 29% lightness (red value about 76 to 148)
+            tt = Math.max(0, Math.min(1, (pp[0] * al - 76) / 72));   // the app's red runs from 15% to 29% lightness (red value about 76 to 148)
             col = 'rgb(' + Math.round(42 + tt * 65) + ',' + Math.round(18 + tt * 14) + ',' + Math.round(18 + tt * 14) + ')';
             live = tt > 0.85;
           } else if (pp[1] > pp[0] + 10) st = 'l';
+          painted = st !== '';
         }
       }
     } catch (e) {}
+    var nn = (c.parentNode && c.parentNode.cells && c.parentNode.cells[1]) ? c.parentNode.cells[1].textContent.trim() : '';
+    if (nn && st === 'k') { F.t[nn] = now; F.dirty = true; }
+    if (st && !(nn && F.t[nn] && now - F.t[nn] < 600000)) { st = ''; col = ''; live = false; }
+    var none = painted && st === '';
+    if (c.classList.contains('cl-fn') !== none) c.classList.toggle('cl-fn', none);
     if (c.classList.contains('cl-fk') !== (st === 'k')) c.classList.toggle('cl-fk', st === 'k');
     if (c.classList.contains('cl-fl') !== (st === 'l')) c.classList.toggle('cl-fl', st === 'l');
     if (c.classList.contains('cl-fo') !== live) c.classList.toggle('cl-fo', live);
     if (col && c.style.getPropertyValue('--clbg') !== col) c.style.setProperty('--clbg', col);
   }
+  if (F.dirty && now - F.saved > 5000) { F.dirty = false; F.saved = now; try { localStorage.setItem('cl-favt', JSON.stringify(F.t)); } catch (e) {} }
   // Favorites Node column: the app lights a linked favorite's node number green; use a dark fill of the page's green (#5fe08a), fading the same way
   var nc2 = doc.querySelectorAll('table.favs tbody tr td.nodeNum');
   for (var z = 0; z < nc2.length; z++) {
