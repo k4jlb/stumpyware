@@ -3,6 +3,14 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-11-28 (version 1.5.21)
+- Changed: in the panel's Favorites list, the "# Links" column now shows "Off"
+  instead of a dash for a favorite the stats server has no report for (that node
+  is not reporting, usually because it is turned off). A cell that is still blank
+  stays blank (not looked up yet, or an EchoLink favorite).
+- Nothing else changed. Run this installer again to update; your password and your
+  Full control / Read-only level are kept.
+
 ## 2026-11-28 (version 1.5.20)
 - Changed: the "Desc" heading in the panel's Favorites list now reads
   "Description". Only the word changed.

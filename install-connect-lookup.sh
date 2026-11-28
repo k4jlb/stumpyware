@@ -14,7 +14,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.5.20"
+VERSION="1.5.21"
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
 CUSTOM=/etc/asterisk/custom
@@ -1494,6 +1494,15 @@ function linkCall(cell) {
       else if (tv === 'Desc') tn.nodeValue = tn.nodeValue.replace('Desc', 'Description');
       else if (tv === 'LCnt') tn.nodeValue = tn.nodeValue.replace('LCnt', '# Links');
     }
+  }
+})();
+// Favorites # Links: the app writes a dash there when the stats server has no report at all for that node (it is not reporting, usually turned off); the dash is shown as Off.
+// A cell that is still blank (not looked up yet, a lookup that failed, or an EchoLink favorite) is left blank. Sorting by # Links works as before (a dash and Off both sort last).
+(function () {
+  var fr = doc.querySelectorAll('table.favs tbody tr');
+  for (var a = 0; a < fr.length; a++) {
+    var lc = fr[a].cells[6];
+    if (lc && (lc.textContent || '').trim() === '-') lc.textContent = 'Off';
   }
 })();
 var need = [];
