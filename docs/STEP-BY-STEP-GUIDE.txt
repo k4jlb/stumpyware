@@ -261,6 +261,11 @@ WHAT IT CHANGES ON YOUR NODE (and nothing else)
     If it is newer than yours, the "Version" line at the top of the page
     says so, with a red "get it on GitHub" link (to the project page)
     that fades slowly in and out. It only tells you; it never installs anything. To update, run the download and install steps again.
+  - Adds a tiny folder in RAM, /run/connect-lookup, for the files that
+    change every few seconds (who is connected and who is talking right
+    now), so the SD card is not written that often. About 20 KB, plus saved
+    stats answers capped at about 5 MB. It is made again at every boot.
+    Your connection history stays on the card.
   - Adds TWO lines (connpgm and discpgm) to your node's section of
     /etc/asterisk/rpt.conf. A backup copy is saved first, next to it, named
     rpt.conf.bak-connect-lookup-<date>.
@@ -291,5 +296,5 @@ VERIFY YOUR COPY (optional)
   On the node:
     sha256sum install-connect-lookup.sh
   should print:
-    6ff2316db41b299ad91a95c4d793885fc7ec9e33bae31fdd53e2c94695803697
+    fb2df13de93e8c48cd0bf0ee7b2e0568ad4d8d0a50986fcbc1c93507a847f968
   You can also read the whole script in any text editor before running it.
