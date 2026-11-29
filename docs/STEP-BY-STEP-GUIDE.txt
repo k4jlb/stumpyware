@@ -221,6 +221,24 @@ THE FULL CONTROL / READ-ONLY SWITCH
   - Updating the installer later keeps your password and the current setting.
 
 ==========================================================================
+QUICK ACTIONS (YOUR OWN BUTTONS)
+==========================================================================
+  Under the panel's buttons, just above Favorites, there is a row called
+  "Quick actions for node 123456". It starts empty. Each node has its own list.
+
+  - To add buttons: turn Full control ON, then click "Edit macros" at the
+    right end of that row. The first time you save, it asks for the switch
+    password (the same one as the switch).
+  - Press "+ Add Macro". Give it a name, then either a DTMF code (digits,
+    * and #, for example *696) or "Connect to a node" and a node number.
+    Up to 10 buttons. The arrows change the order; Edit and Delete change one.
+    Press Save when you are done. Cancel throws the changes away.
+  - Pressing a button asks "Run this?" first. Buttons work only while the
+    switch is on Full control. On Read-only they are greyed out.
+  - Your list is kept on the SD card. Updates never change it, and removing
+    StumpyWare keeps it.
+
+==========================================================================
 THE OPTIONAL OUTLINE CHECKBOX
 ==========================================================================
   There is nothing to choose when you install. At the top of the page there is
@@ -254,7 +272,7 @@ TO REMOVE IT COMPLETELY
 WHAT IT CHANGES ON YOUR NODE (and nothing else)
 ==========================================================================
   - Adds the page in /var/www/html/connect-lookup/
-  - Adds 6 small scripts in /etc/asterisk/custom/
+  - Adds 7 small scripts in /etc/asterisk/custom/
   - Adds a background service, a daily cleanup job (deletes logs over
     30 days old) and a daily version check. The version check reads one
     line (the newest version number) from github.com/k4jlb/stumpyware.
@@ -269,6 +287,8 @@ WHAT IT CHANGES ON YOUR NODE (and nothing else)
   - Adds TWO lines (connpgm and discpgm) to your node's section of
     /etc/asterisk/rpt.conf. A backup copy is saved first, next to it, named
     rpt.conf.bak-connect-lookup-<date>.
+  - Adds the Quick actions service (connect-lookup-macro.service) and the
+    folder for your buttons, /var/lib/connect-lookup/macros/ (starts empty).
   - Installs two small standard packages (curl, php-cli) only if they are
     missing.
   It does NOT touch any other page on your node. It refuses to
@@ -296,5 +316,5 @@ VERIFY YOUR COPY (optional)
   On the node:
     sha256sum install-connect-lookup.sh
   should print:
-    22bc48c1b162c23ceb84eec934abe1c6bef18ca0c47711a63aced4b22c5a7912
+    fdfc29d25bf43698f0ae0abb00f800912ce0137e958a44ca718e10f8348766f1
   You can also read the whole script in any text editor before running it.
