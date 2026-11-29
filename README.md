@@ -117,7 +117,7 @@ curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connec
 ```
 
 Check the download is intact. It should print exactly this:
-`22bc48c1b162c23ceb84eec934abe1c6bef18ca0c47711a63aced4b22c5a7912`
+`fdfc29d25bf43698f0ae0abb00f800912ce0137e958a44ca718e10f8348766f1`
 
 ```
 sha256sum install-connect-lookup.sh
@@ -193,6 +193,26 @@ switch: **Full control: ON** or **Full control: OFF (read-only)**.
 - Updating the installer keeps your password and the current Full control /
   Read-only setting.
 
+## Quick actions (your own buttons)
+
+Under the panel's buttons, just above **Favorites**, there is a row called
+**Quick actions for node 123456**. It starts empty. Each node keeps its own list.
+
+- **Add your buttons:** turn Full control on, then click **Edit macros** at the
+  right end of that row. The first time you save, it asks for the switch password
+  (the same one as the switch; a browser stays unlocked for up to 8 hours).
+- Each button is either a **DTMF code** (digits, `*` and `#`, for example `*696`,
+  sent to your node as `rpt fun 123456 *696`) or **Connect to a node** (a node
+  number). Up to 10 buttons. Use the arrows to change their order; Edit and
+  Delete change one. Nothing changes on the node until you press **Save**.
+- Pressing a button asks **Run this?** first. The buttons work only while the
+  switch is on Full control; on Read-only they are greyed out.
+- The list is kept on the SD card in
+  `/var/lib/connect-lookup/macros/macros-123456.txt`. Updates never change it,
+  and removing StumpyWare keeps it. A small service runs the buttons; it only ever
+  runs a line from that saved list, after checking it again, never anything typed
+  on the page.
+
 ## The optional outline checkbox
 
 There is nothing to choose when you install. At the top of the page there is a
@@ -229,7 +249,7 @@ It puts `rpt.conf` back the way it was and keeps your saved history. Add
 ## What it changes on your node (and nothing else)
 
 - Adds the page in `/var/www/html/connect-lookup/`
-- Adds six small scripts in `/etc/asterisk/custom/`
+- Adds seven small scripts in `/etc/asterisk/custom/`
 - Adds a background service, a daily cleanup job (deletes logs over 30 days old) and
   a daily version check (reads the one-line `VERSION` file from this repository;
   nothing about your node is sent, and nothing is installed by it)
@@ -243,6 +263,8 @@ It puts `rpt.conf` back the way it was and keeps your saved history. Add
 - If the connect panel is available: on a first install it sets the app's visitor
   level to Read-only, and it adds `panel-access.php` (the switch's settings and
   the password hash) in the same page folder
+- Adds the Quick actions service (`connect-lookup-macro.service`) and your button
+  list folder `/var/lib/connect-lookup/macros/` (it starts empty)
 - Installs two small standard packages (`curl`, `php-cli`) only if missing
 
 It refuses to continue if your node already uses `connpgm`/`discpgm` for

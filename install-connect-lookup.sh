@@ -14,7 +14,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.5.26"
+VERSION="1.6.0"
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
 CUSTOM=/etc/asterisk/custom
@@ -23,6 +23,9 @@ CARDDIR=/var/lib/connect-lookup   # on the SD card / disk, never in RAM: kept ac
 HIST=$CARDDIR/history             # the daily connection logs (YYYY-MM-DD.log); LOGDIR is used instead if this folder cannot be written
 RUNDIR=/run/connect-lookup   # small folder in RAM for the fast-changing "right now" files (made again at every boot by TMPF)
 TMPF=/etc/tmpfiles.d/connect-lookup.conf
+MACRODIR=$CARDDIR/macros   # the Quick actions lists (on the SD card), owned by the web server so the Edit macros screen can save them
+MACROS=$MACRODIR/macros-   # the list of each node: $MACROS<node>.txt (never overwritten by an update)
+MACROQ=$RUNDIR/macro-q   # a button press from the page waits here (in RAM) until the quick-actions service runs it
 WEB=/var/www/html/connect-lookup
 RPT=/etc/asterisk/rpt.conf
 UNITDIR=/etc/systemd/system
@@ -667,7 +670,82 @@ d /var/log/asterisk/node-history 0755 asterisk asterisk -
 # by this file (the daily cleanup job deletes logs older than 30 days). The web page (www-data) can read it.
 d /var/lib/connect-lookup 0755 root root -
 d /var/lib/connect-lookup/history 0755 asterisk asterisk -
+# Quick actions: a button press from the page (www-data) waits here until the quick-actions service (asterisk) runs it
+d /run/connect-lookup/macro-q 0770 asterisk www-data -
 CL_EOF_TMPF
+}
+
+emit_macro() { cat <<'CL_EOF_MACRO'
+#!/bin/bash
+# connect-lookup-installer-v1
+# StumpyWare Quick actions: runs one button from this node's saved list when the page asks for it.
+# The page only names a line of the saved list (its line number and a fingerprint of that line); the command
+# itself is always built here, from the saved list, after the line is checked again. Nothing typed on the page is ever run.
+# Kinds:  connect = connect this node to a node number (3 to 7 digits)   dtmf = send DTMF digits (0-9 * #) on this node
+Q=/run/connect-lookup/macro-q
+M=/var/lib/connect-lookup/macros/macros-@NODE@.txt
+AST=${CL_ASTERISK:-/usr/sbin/asterisk}
+reply() { printf '%s\n' "$2" > "$Q/res-$1.tmp" && chmod 644 "$Q/res-$1.tmp" && mv -f "$Q/res-$1.tmp" "$Q/res-$1"; }
+run_one() {
+  local f=$1 id k h m now line name kind val out rc
+  id=${f##*/req-}
+  [[ $id =~ ^[0-9a-f]{16}$ ]] || { rm -f -- "$f"; return; }
+  read -r k h < <(head -c 200 -- "$f" 2>/dev/null)
+  m=$(stat -c %Y -- "$f" 2>/dev/null)
+  rm -f -- "$f"
+  printf -v now '%(%s)T' -1
+  # a press older than 10 seconds is dropped (the page has stopped waiting for it)
+  [[ $m =~ ^[0-9]+$ ]] && [ $((now - m)) -le 10 ] || return
+  [[ $k =~ ^[0-9]{1,3}$ ]] && [ $((10#$k)) -ge 1 ] && [ $((10#$k)) -le 200 ] && [[ $h =~ ^[0-9a-f]{64}$ ]] || { reply "$id" "ERR Bad request."; return; }
+  line=$(sed -n "$((10#$k))p" -- "$M" 2>/dev/null | tr -d '\r')
+  if [ -z "$line" ] || [ "$(printf '%s' "$line" | sha256sum | cut -c1-64)" != "$h" ]; then reply "$id" "ERR The button list on the node has changed. Press Reload and try again."; return; fi
+  IFS='|' read -r name kind val <<< "$line"
+  [[ $name =~ ^[[:space:]]*([^[:space:]#].*)$ ]] && [[ $name != *[[:cntrl:]]* ]] || { reply "$id" "ERR That button is not set up right in the saved list."; return; }
+  [[ $kind =~ ^[[:space:]]*([A-Za-z]+)[[:space:]]*$ ]] && kind=${BASH_REMATCH[1],,} || kind=""
+  val=${val//[[:space:]]/}; val=${val^^}
+  case "$kind" in
+    connect)
+      if ! [[ $val =~ ^[0-9]{3,7}$ ]] || [ "$val" = "@NODE@" ]; then reply "$id" "ERR That button has a bad node number in the saved list."; return; fi
+      out=$("$AST" -rx "rpt cmd @NODE@ ilink 3 $val" 2>&1); rc=$? ;;
+    dtmf)
+      if ! [[ $val =~ ^[0-9*#]{1,32}$ ]]; then reply "$id" "ERR That button has bad DTMF digits in the saved list."; return; fi
+      out=$("$AST" -rx "rpt fun @NODE@ $val" 2>&1); rc=$? ;;
+    *) reply "$id" "ERR That button has an unknown kind in the saved list."; return ;;
+  esac
+  if [ "$rc" -ne 0 ] || grep -qiE 'unable to connect|no such command|not found|unknown|invalid|usage' <<< "$out"; then
+    reply "$id" "ERR Asterisk on this node did not take the command."
+  else
+    reply "$id" "OK"
+  fi
+}
+LASTC=0
+while true; do
+  for f in "$Q"/req-*; do [ -f "$f" ] && run_one "$f"; done
+  printf -v t '%(%s)T' -1
+  # answers the page never picked up are cleared once a minute
+  if [ $((t - LASTC)) -ge 60 ]; then LASTC=$t; find "$Q" -maxdepth 1 -type f \( -name 'res-*' -o -name 'w-*' \) -mmin +2 -delete 2>/dev/null; fi
+  sleep 0.3
+done
+CL_EOF_MACRO
+}
+
+emit_unit_macro() { cat <<'CL_EOF_UNIT6'
+# connect-lookup-installer-v1
+[Unit]
+Description=StumpyWare Quick actions (runs the saved buttons of the panel)
+After=asterisk.service
+
+[Service]
+User=asterisk
+# make the folders again first (as root), like the live service
+ExecStartPre=-+/usr/bin/systemd-tmpfiles --create /etc/tmpfiles.d/connect-lookup.conf
+ExecStart=/etc/asterisk/custom/macro.sh
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+CL_EOF_UNIT6
 }
 
 emit_index() { cat <<'CL_EOF_INDEX'
@@ -1068,6 +1146,96 @@ if (isset($_GET['perm'])) {
     if ($err !== '') $o['error'] = $err;
     echo json_encode($o); exit;
 }
+// ---- Quick actions (the row of saved buttons in the panel, just above its Favorites list) ----
+// The list is saved on the node (one line per button:  name|kind|value). The page only gets the names and what each one does;
+// a press sends back only the line number and a fingerprint of that line, and the node's quick-actions service checks the line
+// again and builds the command itself. Presses are taken only while the panel's switch is on Full control; saving the list from
+// the Edit macros screen also needs this browser to be unlocked with the switch password.
+const MACRODIR = '/var/lib/connect-lookup/macros';
+const MACROS = MACRODIR . '/macros-@NODE@.txt';
+const MACROQ = '/run/connect-lookup/macro-q';
+const MACROMAX = 10;
+function macro_raw() { return is_readable(MACROS) ? (string)@file_get_contents(MACROS, false, null, 0, 20000) : ''; }
+// one saved button, checked: returns [name, kind, value] or null
+function macro_check($name, $kind, $val) {
+    $name = trim((string)$name); $kind = strtolower(trim((string)$kind)); $val = strtoupper(preg_replace('/\s+/', '', (string)$val));
+    if ($name === '' || strlen($name) > 160 || !preg_match('//u', $name) || preg_match('/[\x00-\x1F\x7F|]/', $name) || $name[0] === '#') return null;
+    if ($kind === 'connect') { if (!preg_match('/^[0-9]{3,7}$/', $val) || $val === '@NODE@') return null; }
+    elseif ($kind === 'dtmf') { if (!preg_match('/^[0-9*#]{1,32}$/', $val)) return null; }
+    else return null;
+    return [$name, $kind, $val];
+}
+function macro_list(&$skipped = null) {
+    $out = []; $skipped = 0;
+    foreach (array_slice(explode("\n", macro_raw()), 0, 200) as $k => $l) {
+        $l = str_replace("\r", '', $l);
+        $t = trim($l);
+        if ($t === '' || $t[0] === '#') continue;
+        $p = explode('|', $l);
+        $m = count($p) === 3 ? macro_check($p[0], $p[1], $p[2]) : null;
+        if ($m === null || count($out) >= MACROMAX) { $skipped++; continue; }
+        $out[] = ['i' => $k + 1, 'h' => hash('sha256', $l), 'n' => $m[0], 'k' => $m[1], 'v' => $m[2]];
+    }
+    return $out;
+}
+function macro_full() { $c = perm_cfg(); return $c !== null && perm_get($c) === (int)$c['full']; }
+if (isset($_GET['macro'])) {
+    header('Content-Type: application/json'); header('Cache-Control: no-store');
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+        $c = perm_cfg(); $sk = 0; $l = macro_list($sk);
+        echo json_encode(['node' => '@NODE@', 'switch' => $c !== null, 'full' => macro_full(), 'unlocked' => $c !== null && perm_unlocked($c),
+            'max' => MACROMAX, 'base' => hash('sha256', macro_raw()), 'skipped' => $sk, 'list' => $l]);
+        exit;
+    }
+    $res = function ($ok, $t, $lock = false) { echo json_encode(['ok' => $ok, 'msg' => $t] + ($lock ? ['lock' => true] : [])); exit; };
+    if (($_SERVER['HTTP_X_CL_MACRO'] ?? '') !== '1') $res(false, 'Bad request.');
+    if (!macro_full()) $res(false, 'Quick actions work only while Full control is on.');
+    $b = json_decode((string)file_get_contents('php://input', false, null, 0, 20000), true);
+    if (is_array($b) && ($b['op'] ?? '') === 'save') {
+        // Edit macros: replace the whole list (at most MACROMAX buttons), only if nobody else changed it since this screen was opened
+        if (!perm_unlocked(perm_cfg())) $res(false, 'Enter the switch password to save changes.', true);
+        $in = $b['list'] ?? null;
+        if (!is_array($in) || count($in) > MACROMAX) $res(false, 'At most ' . MACROMAX . ' buttons can be saved.');
+        $lines = [];
+        foreach (array_values($in) as $n => $x) {
+            $m = is_array($x) && is_string($x['n'] ?? null) && is_string($x['k'] ?? null) && is_string($x['v'] ?? null) ? macro_check($x['n'], $x['k'], $x['v']) : null;
+            if ($m === null ) $res(false, 'Button ' . ($n + 1) . ' is not filled in right (name, and a code of 0-9 * # or a node number).');
+            $lines[] = implode('|', $m);
+        }
+        if (!is_dir(MACRODIR) || !is_writable(MACRODIR)) $res(false, 'The web server cannot save the list on this node. Run the installer again.');
+        $lk = @fopen(MACRODIR . '/.lock', 'c');
+        if ($lk) flock($lk, LOCK_EX);
+        if (!hash_equals(hash('sha256', macro_raw()), (string)($b['base'] ?? ''))) $res(false, 'The list was changed somewhere else meanwhile. Press Cancel, then Edit macros again.');
+        $txt = "# StumpyWare Quick actions for node @NODE@ (saved from the Edit macros screen " . date('Y-m-d H:i') . ")\n"
+             . "# One button per line:  name|kind|value   kind: dtmf (0-9 * #) or connect (a node number)\n"
+             . ($lines ? implode("\n", $lines) . "\n" : '');
+        $tmp = MACRODIR . '/.macros-@NODE@.tmp';
+        if (is_file(MACROS)) @copy(MACROS, MACROS . '.bak');
+        if (@file_put_contents($tmp, $txt) === false || !@chmod($tmp, 0644) || !@rename($tmp, MACROS)) { @unlink($tmp); $res(false, 'The list could not be saved on this node.'); }
+        $res(true, 'Saved.');
+    }
+    $i = is_array($b) && is_int($b['i'] ?? null) ? $b['i'] : 0;
+    $h = is_array($b) && is_string($b['h'] ?? null) ? $b['h'] : '';
+    $pick = null;
+    foreach (macro_list() as $m) if ($m['i'] === $i && $h !== '' && hash_equals($m['h'], $h)) { $pick = $m; break; }
+    if ($pick === null) $res(false, 'That button is no longer in the saved list. Press Reload and try again.');
+    if (!is_dir(MACROQ) || !is_writable(MACROQ)) $res(false, 'Quick actions are not set up on this node yet. Run the installer again.');
+    if (count(glob(MACROQ . '/req-*') ?: []) >= 3) $res(false, 'The node is busy. Try again in a moment.');
+    $id = bin2hex(random_bytes(8));
+    $w = MACROQ . '/w-' . $id; $q = MACROQ . '/req-' . $id; $r = MACROQ . '/res-' . $id;
+    if (@file_put_contents($w, $pick['i'] . ' ' . $pick['h'] . "\n") === false || !@chmod($w, 0644) || !@rename($w, $q)) { @unlink($w); $res(false, 'The press could not be handed to the node.'); }
+    for ($a = 0; $a < 60; $a++) {
+        usleep(100000);
+        clearstatcache();
+        if (is_file($r)) {
+            $t = trim((string)@file_get_contents($r, false, null, 0, 300)); @unlink($r);
+            if ($t === 'OK') $res(true, 'Sent: ' . $pick['n']);
+            $res(false, preg_match('/^ERR ([ -~]{1,200})$/', $t, $mm) ? $mm[1] : 'The node could not run it.');
+        }
+    }
+    if (@unlink($q)) $res(false, 'The node did not answer, so nothing was sent. Is the quick-actions service running?');
+    $res(false, 'The node took the press but has not answered yet. It may still run.');
+}
 if (isset($_GET['echo'])) { header('Content-Type: application/json'); header('Cache-Control: no-store'); echo json_encode(echo_lookup((string)$_GET['echo']), JSON_FORCE_OBJECT); exit; }
 if (isset($_GET['keyed'])) { header('Content-Type: application/json'); header('Cache-Control: no-store'); echo json_encode(add_keyed([])); exit; }
 if (isset($_GET['json'])) {
@@ -1094,6 +1262,9 @@ if ($PANEL !== null) {
     // panel.js: optional small script run inside the panel page as function(doc, data); doc = the panel's page, data = this page's connection data
     $f = '/var/www/html/connect-lookup/panel.js';
     if (is_readable($f)) $PJS = (string)@file_get_contents($f, false, null, 0, 20000);
+    // panel-macros.js: the Quick actions row; it runs first (in the same function as panel.js), so a problem while panel.js runs cannot stop it
+    $f = '/var/www/html/connect-lookup/panel-macros.js';
+    if (is_readable($f)) $PJS = (string)@file_get_contents($f, false, null, 0, 60000) . "\n;\n" . $PJS;
     // panel-remove.txt: one CSS selector per line; matching things are taken out of the panel page
     $f = '/var/www/html/connect-lookup/panel-remove.txt';
     if (is_readable($f)) foreach (array_slice(file($f, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [], 0, 40) as $l) {
@@ -1886,6 +2057,253 @@ try {
 CL_EOF_PANEL_JS
 }
 
+emit_panel_macros() { cat <<'CL_EOF_PANEL_MACROS'
+// Quick actions (StumpyWare 1.6): a row of this node's saved buttons, just above the panel's Favorites heading, and the Edit macros screen.
+// Runs inside the right-hand panel as function(doc, data), before panel.js. Each button only names a line of the list saved
+// on the node; the node checks that line again and runs it. Buttons and editing work only while the switch is on Full control,
+// and saving the list also needs the switch password (once per browser, for 8 hours, like the switch itself).
+(function () {
+  try {
+    var M = window.__clMac;
+    if (!M) M = window.__clMac = { st: null, at: 0, loading: false, doc: null, busy: false, ok: false };
+    var load = function (force, then) {
+      if (M.loading) { if (then) setTimeout(then, 800); return; }
+      if (!force && (document.hidden || Date.now() - M.at < 15000)) return;
+      M.loading = true;
+      fetch('?macro=1', { cache: 'no-store', credentials: 'same-origin' })
+        .then(function (r) { return r.json(); })
+        .then(function (j) { if (j && typeof j === 'object' && Array.isArray(j.list)) { M.st = j; M.ok = true; } })
+        .catch(function () {})
+        .then(function () { M.at = Date.now(); M.loading = false; if (then) then(); });
+    };
+    // a new panel page (the panel was reloaded, for example after the switch was used): the buttons stay greyed out until the node has answered again
+    if (M.doc !== doc) { M.doc = doc; M.ok = false; load(true); } else load(false);
+    var hs = doc.getElementsByTagName('h2'), anchor = null;
+    for (var a = 0; a < hs.length; a++) if ((hs[a].textContent || '').trim() === 'Favorites') { anchor = hs[a]; break; }
+    var box = doc.getElementById('cl-mac');
+    if (!anchor || !doc.head || !doc.body || !M.st) { if (box && box.parentNode) box.parentNode.removeChild(box); return; }
+    if (!doc.getElementById('cl-mac-css')) {
+      var cs = doc.createElement('style'); cs.id = 'cl-mac-css';
+      cs.textContent =
+        '#cl-mac{box-sizing:border-box;width:calc(100% - 0.8in);margin:10px 0.4in 0;border:1px solid #2f5a8f;border-radius:6px;padding:8px 10px}' +
+        '#cl-mac .cl-mac-lab{position:relative;display:flex;flex-wrap:wrap;justify-content:center;gap:4px 14px;font-size:13px;color:#999;margin:0 0 6px}' +
+        '#cl-mac a.cl-mac-edit{color:#7cc4ff !important;cursor:pointer;text-decoration:none}' +
+        '#cl-mac a.cl-mac-edit:hover{text-decoration:underline}' +
+        '#cl-mac a.cl-mac-edit.off{color:#5d5d66 !important;cursor:not-allowed;text-decoration:none}' +
+        '@media (min-width:480px){#cl-mac a.cl-mac-edit{position:absolute;right:0;top:0}}' +
+        '#cl-mac .cl-mac-row{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}' +
+        '#cl-mac button.cl-mb{background:#142235 !important;border:1px solid #2f5a8f !important;color:#cfe3ff !important;border-radius:6px !important;padding:8px 14px !important;font:15px system-ui,sans-serif !important;min-height:40px;cursor:pointer;max-width:100%;overflow-wrap:anywhere;text-align:center}' +
+        '#cl-mac button.cl-mb:hover{background:#1a2f4a !important}' +
+        '#cl-mac button.cl-mb[disabled]{background:#17171b !important;border-color:#2a2a30 !important;color:#5d5d66 !important;cursor:not-allowed}' +
+        '#cl-mac .cl-mac-note{font-size:12px;color:#e0b45f;margin:6px 0 0}' +
+        '#cl-mac .cl-mac-note:empty{display:none}' +
+        '.cl-ov{position:fixed;inset:0;background:rgba(0,0,0,.65);display:flex;align-items:center;justify-content:center;padding:12px;z-index:1000;box-sizing:border-box}' +
+        '.cl-ov[hidden]{display:none !important}' +
+        '.cl-ov .cl-dlg{box-sizing:border-box;background:#1a1a20;border:1px solid #333;border-radius:10px;padding:16px;width:100%;max-width:460px;max-height:100%;overflow-y:auto;color:#e6e6e6;font:15px system-ui,sans-serif;text-align:left}' +
+        '.cl-ov .cl-t{display:block;margin:0 0 8px;font-size:17px;font-weight:600;color:#e6e6e6;overflow-wrap:anywhere;text-align:center}' +
+        '.cl-ov .cl-mac-what{background:#0d0d10;border:1px solid #333;border-radius:6px;padding:8px 10px;margin:10px 0 14px;font-size:14px;overflow-wrap:anywhere}' +
+        '.cl-ov .cl-acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:12px}' +
+        '.cl-ov button{padding:8px 14px !important;font:15px system-ui,sans-serif !important;border-radius:6px !important;cursor:pointer}' +
+        '.cl-ov button.cl-yes{background:#143a24 !important;border:1px solid #2e7d4f !important;color:#cdf5da !important}' +
+        '.cl-ov .cl-it{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;padding:9px 2px;border-bottom:1px solid #2a2a2a}' +
+        '.cl-ov .cl-it .cl-tx{flex:1 1 12em;min-width:0}' +
+        '.cl-ov .cl-it .cl-nm{overflow-wrap:anywhere}' +
+        '.cl-ov .cl-cmd{font-family:Consolas,Menlo,monospace;font-size:13px;color:#999;overflow-wrap:anywhere}' +
+        '.cl-ov .cl-it button{padding:4px 10px !important;font-size:13px !important;min-height:0}' +
+        '.cl-ov .cl-it button.cl-del{color:#ff9c9c !important;border-color:#7a2a2a !important}' +
+        '.cl-ov button.cl-add{display:block;width:100%;margin-top:10px;text-align:left;color:#7cc4ff !important;background:#1c1c22 !important;border:1px solid #2a2a2a !important}' +
+        '.cl-ov .cl-small{font-size:13px;color:#999;margin:6px 2px 0}' +
+        '.cl-ov .cl-msg{font-size:13px;color:#e0b45f;margin-top:8px}' +
+        '.cl-ov .cl-msg:empty{display:none}' +
+        '.cl-ov .cl-form{border:1px solid #2f5a8f;border-radius:8px;padding:10px;margin-top:10px}' +
+        '.cl-ov .cl-form[hidden],.cl-ov .cl-pw[hidden]{display:none !important}' +
+        '.cl-ov .cl-f{display:grid;grid-template-columns:4.5em minmax(0,1fr);gap:8px;align-items:center}' +
+        '.cl-ov .cl-f input,.cl-ov .cl-f select,.cl-ov .cl-pw input{box-sizing:border-box;width:100%;min-width:0;padding:6px 8px;font-size:15px;border-radius:6px}' +
+        '.cl-ov .cl-pw{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:6px 0 10px}' +
+        '.cl-ov .cl-pw input{flex:1 1 10em;width:auto}' +
+        '@media (max-width:600px){#cl-mac{width:100%;margin-left:0;margin-right:0}}';
+      doc.head.appendChild(cs);
+    }
+    var mk = function (tag, cls, txt) { var e = doc.createElement(tag); if (cls) e.className = cls; if (txt !== undefined) e.textContent = txt; return e; };
+    var btn = function (cls, txt) { var b = mk('button', cls, txt); b.type = 'button'; return b; };
+    if (!box) {
+      box = mk('div'); box.id = 'cl-mac';
+      var lab = mk('div', 'cl-mac-lab'); lab.appendChild(mk('span', 'cl-mac-ttl'));
+      var ea = mk('a', 'cl-mac-edit', 'Edit macros'); ea.href = '#'; ea.setAttribute('role', 'button'); lab.appendChild(ea);
+      box.appendChild(lab); box.appendChild(mk('div', 'cl-mac-row')); box.appendChild(mk('div', 'cl-mac-note'));
+    }
+    if (box.parentNode !== anchor.parentNode || box.nextSibling !== anchor) anchor.parentNode.insertBefore(box, anchor);
+    var say = function (t, keep) {
+      var n = box.querySelector('.cl-mac-note'); if (!n) return;
+      n.textContent = t || ''; clearTimeout(M.tm);
+      if (t && !keep) M.tm = setTimeout(function () { if (n.textContent === t) n.textContent = ''; }, 8000);
+    };
+    var cmd = function (k, v) { return k === 'connect' ? 'rpt cmd ' + M.st.node + ' ilink 3 ' + v : 'rpt fun ' + M.st.node + ' ' + v; };
+    var what = function (m) { return m.k === 'connect' ? 'Connect node ' + M.st.node + ' to node ' + m.v : 'Send the DTMF code ' + m.v + ' on node ' + M.st.node; };
+    var post = function (q, hdr, body) {
+      var h = { 'Content-Type': 'application/json' }; h[hdr] = '1';
+      return fetch(q, { method: 'POST', cache: 'no-store', credentials: 'same-origin', headers: h, body: JSON.stringify(body) }).then(function (r) { return r.json(); });
+    };
+    // "Run this?" popup
+    var ov = doc.getElementById('cl-mac-ov');
+    if (!ov) {
+      ov = mk('div', 'cl-ov'); ov.id = 'cl-mac-ov'; ov.hidden = true;
+      var dl = mk('div', 'cl-dlg'); dl.setAttribute('role', 'dialog'); dl.setAttribute('aria-modal', 'true');
+      dl.appendChild(mk('div', 'cl-t')); dl.appendChild(mk('div', 'cl-mac-what'));
+      var ac = mk('div', 'cl-acts'), no = btn('cl-no', 'Cancel'), yes = btn('cl-yes', 'Yes, run it');
+      ac.appendChild(no); ac.appendChild(yes); dl.appendChild(ac); ov.appendChild(dl); doc.body.appendChild(ov);
+      var close = function () { ov.hidden = true; ov.__m = null; };
+      ov.addEventListener('click', function (e) { if (e.target === ov) close(); });
+      no.addEventListener('click', close);
+      doc.addEventListener('keydown', function (e) { if (e.key === 'Escape') { close(); var ed0 = doc.getElementById('cl-mac-ed'); if (ed0 && ed0.__close) ed0.__close(); } });
+      yes.addEventListener('click', function () {
+        var m = ov.__m; close();
+        if (!m || M.busy) return;
+        M.busy = true; say('Working on "' + m.n + '"...', true);
+        post('?macro=1', 'X-CL-Macro', { i: m.i, h: m.h })
+          .then(function (j) { say(j && typeof j.msg === 'string' ? j.msg : 'The node could not run it.'); })
+          .catch(function () { say('Could not reach the node. Try again.'); })
+          .then(function () { M.busy = false; load(true); });
+      });
+    }
+    // Edit macros screen: works on a copy of the list; nothing changes on the node until Save
+    var ed = doc.getElementById('cl-mac-ed');
+    if (!ed) {
+      ed = mk('div', 'cl-ov'); ed.id = 'cl-mac-ed'; ed.hidden = true;
+      var d = mk('div', 'cl-dlg'); d.setAttribute('role', 'dialog'); d.setAttribute('aria-modal', 'true');
+      var ttl = mk('div', 'cl-t'), pw = mk('div', 'cl-pw'), lst = mk('div'), add = btn('cl-add', '+  Add Macro'), left = mk('div', 'cl-small');
+      pw.appendChild(mk('div', 'cl-small', 'To save changes, enter the switch password once:'));
+      var pwi = mk('input'); pwi.type = 'password'; pwi.maxLength = 200; pwi.autocomplete = 'off'; pwi.placeholder = 'Switch password';
+      var pwb = btn('', 'OK'); pw.appendChild(pwi); pw.appendChild(pwb);
+      var fm = mk('div', 'cl-form'); fm.hidden = true;
+      var fg = mk('div', 'cl-f'), fn = mk('input'), fk = mk('select'), fv = mk('input'), fvl = mk('label', '', 'Code');
+      fn.type = 'text'; fn.maxLength = 40; fn.placeholder = 'Start Connection check'; fn.id = 'cl-mac-fn';
+      fv.type = 'text'; fv.maxLength = 32; fv.id = 'cl-mac-fv'; fv.setAttribute('inputmode', 'tel'); fv.style.fontFamily = 'Consolas,Menlo,monospace';
+      fk.id = 'cl-mac-fk';
+      [['dtmf', 'DTMF code'], ['connect', 'Connect to a node']].forEach(function (o) { var op = mk('option', '', o[1]); op.value = o[0]; fk.appendChild(op); });
+      var l1 = mk('label', '', 'Name'), l2 = mk('label', '', 'Kind'); l1.htmlFor = fn.id; l2.htmlFor = fk.id; fvl.htmlFor = fv.id;
+      [l1, fn, l2, fk, fvl, fv].forEach(function (x) { fg.appendChild(x); });
+      var fp = mk('div', 'cl-cmd'), fmsg = mk('div', 'cl-msg'), fa = mk('div', 'cl-acts'), fno = btn('', 'Cancel'), fok = btn('cl-yes', 'OK');
+      fp.style.marginTop = '8px'; fa.appendChild(fno); fa.appendChild(fok);
+      fm.appendChild(fg); fm.appendChild(fp); fm.appendChild(fmsg); fm.appendChild(fa);
+      var msg = mk('div', 'cl-msg'), acts = mk('div', 'cl-acts'), cno = btn('', 'Cancel'), csave = btn('cl-yes', 'Save');
+      acts.appendChild(cno); acts.appendChild(csave);
+      [ttl, pw, lst, add, left, fm, msg, acts].forEach(function (x) { d.appendChild(x); });
+      ed.appendChild(d); doc.body.appendChild(ed);
+      var S = { list: [], base: '', max: 10, edit: -1, saving: false };
+      var nameErr = function (n) {
+        if (!n) return 'Give the button a name.';
+        if (n.length > 40) return 'The name can be at most 40 letters.';
+        if (/[|\u0000-\u001f\u007f]/.test(n)) return 'The name cannot contain the | mark.';
+        if (n.charAt(0) === '#') return 'The name cannot start with #.';
+        return '';
+      };
+      var valErr = function (k, v) {
+        if (k === 'connect') return /^[0-9]{3,7}$/.test(v) && v !== String(M.st.node) ? '' : 'Enter a node number (3 to 7 digits), not this node itself.';
+        return /^[0-9*#]{1,32}$/.test(v) ? '' : 'The code can only use the digits 0-9, * and # (up to 32).';
+      };
+      var draw = function () {
+        ttl.textContent = 'Macros - node ' + M.st.node;
+        while (lst.firstChild) lst.removeChild(lst.firstChild);
+        S.list.forEach(function (m, i) {
+          var it = mk('div', 'cl-it'), tx = mk('div', 'cl-tx');
+          tx.appendChild(mk('div', 'cl-nm', m.n)); tx.appendChild(mk('div', 'cl-cmd', cmd(m.k, m.v))); it.appendChild(tx);
+          var up = btn('', '↑'), dn = btn('', '↓'), eb = btn('', 'Edit'), db = btn('cl-del', 'Delete');
+          up.title = 'Move up'; dn.title = 'Move down'; up.disabled = i === 0; dn.disabled = i === S.list.length - 1;
+          up.addEventListener('click', function () { var x = S.list.splice(i, 1)[0]; S.list.splice(i - 1, 0, x); draw(); });
+          dn.addEventListener('click', function () { var x = S.list.splice(i, 1)[0]; S.list.splice(i + 1, 0, x); draw(); });
+          eb.addEventListener('click', function () { form(i); });
+          db.addEventListener('click', function () { S.list.splice(i, 1); fm.hidden = true; draw(); });
+          [up, dn, eb, db].forEach(function (x) { it.appendChild(x); });
+          lst.appendChild(it);
+        });
+        if (!S.list.length) lst.appendChild(mk('div', 'cl-small', 'No macros yet. Press Add Macro.'));
+        var n = S.max - S.list.length;
+        left.textContent = n + ' of ' + S.max + ' slots left. Use the arrows to change the order of the buttons.';
+        add.disabled = n <= 0; csave.disabled = S.saving;
+      };
+      var prev = function () { var k = fk.value, v = fv.value.replace(/\s+/g, ''); fvl.textContent = k === 'connect' ? 'Node' : 'Code'; fp.textContent = v ? 'Sends: ' + cmd(k, v) : ''; };
+      var form = function (i) {
+        S.edit = i; var m = i >= 0 ? S.list[i] : { n: '', k: 'dtmf', v: '' };
+        fn.value = m.n; fk.value = m.k; fv.value = m.v; fmsg.textContent = ''; prev(); fm.hidden = false; fn.focus();
+      };
+      fk.addEventListener('change', prev); fv.addEventListener('input', prev);
+      fno.addEventListener('click', function () { fm.hidden = true; });
+      fok.addEventListener('click', function () {
+        var n = fn.value.trim(), k = fk.value, v = fv.value.replace(/\s+/g, '');
+        var e = nameErr(n) || valErr(k, v); if (e) { fmsg.textContent = e; return; }
+        if (S.edit >= 0) S.list[S.edit] = { n: n, k: k, v: v }; else if (S.list.length < S.max) S.list.push({ n: n, k: k, v: v });
+        fm.hidden = true; draw();
+      });
+      add.addEventListener('click', function () { if (S.list.length < S.max) form(-1); });
+      ed.__close = function () { ed.hidden = true; fm.hidden = true; };
+      ed.addEventListener('click', function (e) { if (e.target === ed) ed.__close(); });
+      cno.addEventListener('click', ed.__close);
+      pwb.addEventListener('click', function () {
+        if (!pwi.value) return;
+        msg.textContent = 'Checking...';
+        post('?perm=1', 'X-CL-Perm', { mode: 'full', pw: pwi.value }).then(function (s) {
+          pwi.value = '';
+          if (s && s.unlocked) { pw.hidden = true; msg.textContent = ''; } else msg.textContent = (s && s.error) || 'Wrong password.';
+        }).catch(function () { msg.textContent = 'Could not reach the node. Try again.'; });
+      });
+      csave.addEventListener('click', function () {
+        if (S.saving) return;
+        if (!fm.hidden) { msg.textContent = 'Press OK or Cancel on the macro you are editing first.'; return; }
+        S.saving = true; draw(); msg.textContent = 'Saving...';
+        post('?macro=1', 'X-CL-Macro', { op: 'save', base: S.base, list: S.list }).then(function (j) {
+          if (j && j.ok) { ed.__close(); say('Saved.'); load(true); return; }
+          if (j && j.lock) pw.hidden = false;
+          msg.textContent = (j && j.msg) || 'The list could not be saved.';
+        }).catch(function () { msg.textContent = 'Could not reach the node. Try again.'; })
+          .then(function () { S.saving = false; draw(); });
+      });
+      ed.__open = function () {
+        var st = M.st;
+        S.list = st.list.map(function (m) { return { n: m.n, k: m.k, v: m.v }; });
+        S.base = st.base || ''; S.max = st.max || 10; S.edit = -1; S.saving = false;
+        pw.hidden = !!st.unlocked; msg.textContent = st.skipped ? 'Note: ' + st.skipped + ' line(s) of the saved list could not be read and will be dropped when you save.' : '';
+        fm.hidden = true; draw(); ed.hidden = false;
+      };
+    }
+    var st = M.st, real = !!st.full, full = real && !!M.ok, list = st.list.slice(0, 20);
+    var sig = JSON.stringify([full, !!st.switch, M.busy, st.node, list]);
+    if (box.__sig === sig) return;
+    box.__sig = sig;
+    var lb = box.querySelector('.cl-mac-ttl'), rw = box.querySelector('.cl-mac-row'), el = box.querySelector('.cl-mac-edit');
+    var lt = 'Quick actions for node ' + String(st.node || '');
+    if (lb.textContent !== lt) lb.textContent = lt;
+    el.classList.toggle('off', !full);
+    el.title = full ? 'Add, change, delete or reorder these buttons' : 'Turn Full control on to edit the buttons';
+    el.onclick = function (e) {
+      e.preventDefault();
+      if (!full || M.busy) return;
+      load(true, function () { if (M.st && M.st.full && ed.__open) ed.__open(); else say('Turn Full control on to edit the buttons.'); });
+    };
+    while (rw.firstChild) rw.removeChild(rw.firstChild);
+    list.forEach(function (m) {
+      var b = btn('cl-mb', String(m.n)); b.title = what(m); b.disabled = !full || M.busy;
+      b.addEventListener('click', function () {
+        if (!full || M.busy) return;
+        ov.__m = m;
+        ov.querySelector('.cl-t').textContent = 'Run "' + m.n + '"?';
+        ov.querySelector('.cl-mac-what').textContent = what(m);
+        ov.hidden = false;
+        try { ov.querySelector('.cl-no').focus(); } catch (e) {}
+      });
+      rw.appendChild(b);
+    });
+    if (!M.busy) {
+      if (!list.length) say('No quick actions yet. Press Edit macros to add one.', true);
+      else if (!st.switch) say('Quick actions need the Full control / Read-only switch, which is not set up on this node.', true);
+      else if (!real) say('Read-only: quick actions are switched off. Turn Full control on to use them.', true);
+      else { var n0 = box.querySelector('.cl-mac-note'); if (n0 && /^(No quick actions|Quick actions need|Read-only:)/.test(n0.textContent)) n0.textContent = ''; }
+    }
+  } catch (e) {}
+})();
+CL_EOF_PANEL_MACROS
+}
+
 emit_panel_words() { cat <<'CL_EOF_PANEL_WORDS'
 # old|new   (shown text only, case does not matter);  a line with a TAB uses the TAB instead of | (for old text that contains a | mark)
  | 	
@@ -2150,12 +2568,34 @@ setup_switch() {
   fi
 }
 
+# Quick actions: the node's saved button list, made once (empty) when the node has none yet.
+# After that it belongs to the owner: an update never changes or replaces it. One button per line:  name|kind|value
+seed_macros() {
+  local f="$MACROS$NODE.txt" tmp="$MACROS$NODE.txt.tmp" old="$CARDDIR/macros-$NODE.txt" own=root:root
+  [ -d "$CARDDIR" ] || { warn "quick actions: $CARDDIR is missing, so no button list was written"; return 0; }
+  # the lists live in their own folder, owned by the web server, so the Edit macros screen can save them (the service still checks every line)
+  id www-data >/dev/null 2>&1 && own=www-data:www-data
+  install -d -m 755 "$MACRODIR" && chown "$own" "$MACRODIR" || { warn "quick actions: could not make $MACRODIR"; return 0; }
+  # 1.6.0-test kept the list in $CARDDIR itself: it is moved here once, unchanged
+  if [ ! -e "$f" ] && [ -f "$old" ]; then mv -f "$old" "$f" && note "quick actions: list moved to $f"; fi
+  if [ -e "$f" ]; then chown "$own" "$f" 2>/dev/null; chmod 644 "$f"; note "quick actions: $f already there - left as it is"; return 0; fi
+  # a new list starts empty (no buttons): the owner adds their own with the Edit macros link in the panel
+  {
+    printf '# StumpyWare Quick actions for node %s: the buttons above the Favorites list in the panel.\n' "$NODE"
+    printf '# Add, change, delete or reorder them with the Edit macros link at the right end of that row.\n'
+    printf '# One button per line:  name|kind|value   kind: dtmf (0-9 * #) or connect (a node number); at most 10.\n'
+    printf '# Updates of StumpyWare never change this file.\n'
+  } > "$tmp" && chmod 644 "$tmp" && chown "$own" "$tmp" && mv -f "$tmp" "$f" || { rm -f "$tmp"; warn "quick actions: could not write $f"; return 0; }
+  note "quick actions: empty button list made in $f (add buttons with Edit macros in the panel)"
+}
+
 setup_panel() {
   put 644 "$WEB/panel.css"        emit_panel_css
   put 644 "$WEB/panel.js"         emit_panel_js
   put 644 "$WEB/panel-words.txt"  emit_panel_words
   put 644 "$WEB/panel-remove.txt" emit_panel_remove
-  note "$WEB/panel.css, panel.js, panel-words.txt, panel-remove.txt"
+  put 644 "$WEB/panel-macros.js"  emit_panel_macros
+  note "$WEB/panel.css, panel.js, panel-words.txt, panel-remove.txt, panel-macros.js"
   local app
   app=$(find_panel_app) || app=""
   if [ -z "$app" ]; then
@@ -2178,6 +2618,7 @@ setup_panel() {
   fi
   setup_switch
   seed_favorites "$ad"
+  seed_macros
 }
 
 # --password: set or change the switch password on a node that already has StumpyWare.
@@ -2353,7 +2794,8 @@ do_install() {
   rm -f "$LOGDIR/peoplemiss.txt"   # names an earlier version could not find are looked up again
   put 755 "$CUSTOM/topology.php" emit_topology
   put 755 "$CUSTOM/checkver.sh" emit_checkver
-  note "$CUSTOM/conlog.sh, live.sh, track.sh, names.sh, topology.php, checkver.sh"
+  put 755 "$CUSTOM/macro.sh" emit_macro
+  note "$CUSTOM/conlog.sh, live.sh, track.sh, names.sh, topology.php, checkver.sh, macro.sh"
   note "names an earlier version could not find are looked up again"
   [ "$QRZ" = 1 ] && setup_qrz
 
@@ -2369,6 +2811,7 @@ do_install() {
   put 644 "$UNITDIR/connect-lookup-clean.timer"   emit_unit_clean_timer
   put 644 "$UNITDIR/connect-lookup-checkver.service" emit_unit_ver_service
   put 644 "$UNITDIR/connect-lookup-checkver.timer"   emit_unit_ver_timer
+  put 644 "$UNITDIR/connect-lookup-macro.service" emit_unit_macro
   install -d -m 755 "$(dirname "$TMPF")" && put 644 "$TMPF" emit_tmpfiles
   systemd-tmpfiles --create "$TMPF" >/dev/null 2>&1
   if [ -d "$RUNDIR" ] && runuser -u asterisk -- test -w "$RUNDIR"; then
@@ -2400,6 +2843,14 @@ do_install() {
   systemctl enable --now connect-lookup-clean.timer >/dev/null 2>&1 || die "Could not enable the cleanup timer"
   systemctl enable --now connect-lookup-checkver.timer >/dev/null 2>&1 || die "Could not enable the version-check timer"
   note "connect-lookup-live.service running, connect-lookup-clean.timer and connect-lookup-checkver.timer scheduled"
+  if [ -d "$MACROQ" ] && runuser -u asterisk -- test -w "$MACROQ" && { ! id www-data >/dev/null 2>&1 || runuser -u www-data -- test -w "$MACROQ"; }; then :; else
+    warn "the quick-actions folder $MACROQ could not be made for both the web server and Asterisk; the Quick actions buttons will say they are not set up"
+  fi
+  if systemctl enable connect-lookup-macro.service >/dev/null 2>&1 && systemctl restart connect-lookup-macro.service; then
+    note "connect-lookup-macro.service running (Quick actions)"
+  else
+    warn "could not start the Quick actions service (see: journalctl -u connect-lookup-macro.service); the rest of StumpyWare is not affected"
+  fi
   if runuser -u asterisk -- "$CUSTOM/checkver.sh" 2>&1 | grep -q '^Newest published version' && [ -s "$LOGDIR/latest-version.txt" ]; then
     note "newest published version: $(head -n1 "$LOGDIR/latest-version.txt")"
   else
@@ -2430,6 +2881,11 @@ do_install() {
     note "live service: running"
   else
     warn "live service is not running. See: journalctl -u connect-lookup-live.service"
+  fi
+  if systemctl is-active --quiet connect-lookup-macro.service; then
+    note "quick actions service: running"
+  else
+    warn "quick actions service is not running. See: journalctl -u connect-lookup-macro.service"
   fi
   if [ -n "$(find "$RUNDIR/live.txt" -mmin -1 2>/dev/null)" ]; then
     note "live list: being written (in RAM)"
@@ -2483,6 +2939,9 @@ do_install() {
     say "    switch password; turning it off does not, and locks it again."
     say "    To set or change that password:  sudo bash $0 $NODE --password"
   fi
+  say "  - Quick actions: a row of saved buttons above the panel's Favorites list. Each node has its own"
+  say "    list ($MACROS$NODE.txt). They ask \"Run this?\" first and work only on Full control."
+  say "    Change them with the Edit macros link at the right end of that row (asks for the switch password once)."
   say "  - Once a day the node reads one line from GitHub (the newest version number). If a"
   say "    newer version than this one exists, the 'Version' line at the top of the page"
   say "    says so, with a red 'get it on GitHub' link that fades slowly in and out. It only"
@@ -2511,14 +2970,14 @@ do_uninstall() {
   fi
 
   # 2. services
-  systemctl disable --now connect-lookup-live.service connect-lookup-clean.timer connect-lookup-checkver.timer >/dev/null 2>&1
+  systemctl disable --now connect-lookup-live.service connect-lookup-clean.timer connect-lookup-checkver.timer connect-lookup-macro.service >/dev/null 2>&1
   rm -f "$UNITDIR/connect-lookup-live.service" "$UNITDIR/connect-lookup-clean.service" "$UNITDIR/connect-lookup-clean.timer" \
-        "$UNITDIR/connect-lookup-checkver.service" "$UNITDIR/connect-lookup-checkver.timer"
+        "$UNITDIR/connect-lookup-checkver.service" "$UNITDIR/connect-lookup-checkver.timer" "$UNITDIR/connect-lookup-macro.service"
   systemctl daemon-reload
   note "services removed"
 
   # 3. scripts and page
-  rm -f "$CUSTOM/conlog.sh" "$CUSTOM/live.sh" "$CUSTOM/track.sh" "$CUSTOM/names.sh" "$CUSTOM/topology.php" "$CUSTOM/checkver.sh" "$CUSTOM/qrz.conf"
+  rm -f "$CUSTOM/conlog.sh" "$CUSTOM/live.sh" "$CUSTOM/track.sh" "$CUSTOM/names.sh" "$CUSTOM/topology.php" "$CUSTOM/checkver.sh" "$CUSTOM/macro.sh" "$CUSTOM/qrz.conf"
   rmdir "$CUSTOM" 2>/dev/null
   # the Full control / Read-only switch goes away with the page: leave the panel on Read-only, never on Full control with no switch
   local ro_set=0 adb aid aro
@@ -2548,6 +3007,7 @@ do_uninstall() {
 
   say ""
   say "StumpyWare has been removed. Other pages on this node, and your favorites, were not touched."
+  compgen -G "$MACROS*.txt" >/dev/null && say "Your Quick actions button list was kept in $MACRODIR (it is used again if you reinstall)."
   if [ "$ro_set" = 1 ]; then
     say "The app's visitor level was set to Read-only; you can change it in the app's own settings."
   else
@@ -2601,13 +3061,15 @@ fi
 say ""
 say "This will:"
 say "  1. Put the web page in $WEB (with an optional panel beside it if the connect app is installed)"
-say "  2. Add six small helper scripts in $CUSTOM"
+say "  2. Add seven small helper scripts in $CUSTOM"
 say "  3. Add a background service, a daily cleanup job and a daily version check (systemd),"
 say "     and a tiny folder in RAM ($RUNDIR) for the files that change every few seconds"
 say "  4. Add two lines (connpgm and discpgm) to the [$NODE] section of"
 say "     $RPT, after saving a backup copy, and reload app_rpt"
 say "  5. Add a Full control / Read-only switch at the top of the panel and offer to set its"
 say "     password (press Enter to skip). On a first install the app's visitor level is set to Read-only."
+say "  6. Add a Quick actions row of saved buttons above the panel's Favorites list (they work only"
+say "     on Full control), with a small service that runs them; the list is kept in $MACRODIR"
 say "Nothing else is changed. The connect app and your other pages are left alone."
 say ""
 ask "Install StumpyWare for node $NODE?" || cancelled

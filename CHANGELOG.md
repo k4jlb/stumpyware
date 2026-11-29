@@ -3,6 +3,23 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-11-29 (version 1.6.0)
+- New: Quick actions. A row of your own buttons in the panel, just above
+  Favorites. Each button sends a DTMF code to this node (for example `*696`, sent
+  as `rpt fun <your node> *696`) or connects this node to another node. Pressing
+  one asks "Run this?" first. They work only while the switch is on Full control;
+  on Read-only they are greyed out.
+- New: Edit macros. Click it at the right end of the Quick actions row to add,
+  change, delete or reorder up to 10 buttons. Saving asks for the switch
+  password once. Each node keeps its own list, on the SD card, in
+  /var/lib/connect-lookup/macros. A new install starts with an empty list;
+  updates never change it.
+- Safety: the page never sends a command. A small new service
+  (connect-lookup-macro.service) runs only lines from the saved list, after
+  checking them again (node numbers and the DTMF digits 0-9, * and # only).
+- The left side of the page (Connected now, Last 24 hours, logging and look-ups)
+  is unchanged.
+
 ## 2026-11-29 (version 1.5.26)
 - Fixed: the connection history now survives a reboot. On some nodes (for example
   the ASL3 image on a Raspberry Pi) /var/log/asterisk is a small RAM disk that is
@@ -20,7 +37,7 @@ match the checksum in README.md.
 - Fixed: the note that the default favorites were already added once is now also
   kept on the SD card, so after an uninstall, a reboot and a new install they are
   not added again.
-- Fixed: after the node restarts, "Connected through" (for example via 43136 > 42017)
+- Fixed: after Asterisk or the service restarts (and after a reboot on nodes whose small files are on the card), "Connected through" (for example via 43136 > 42017)
   no longer shows a dash for several minutes. Each station's last known route is
   remembered for 15 minutes and shown again as soon as its direct link is
   connected again. A remembered route is only used for "Connected through"; it
