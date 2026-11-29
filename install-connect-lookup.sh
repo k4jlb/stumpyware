@@ -14,7 +14,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.5.22"
+VERSION="1.5.25"
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
 CUSTOM=/etc/asterisk/custom
@@ -1095,6 +1095,16 @@ body.wp #panel{display:flex;flex-direction:column;position:sticky;top:16px;heigh
 .opt{margin:10px 0 0;font-size:13px;color:#aaa}
 .opt label{cursor:pointer}
 .opt input{vertical-align:middle;margin-right:6px}
+@media (min-width:701px){
+td.wcn{position:relative;padding-left:calc(10px + 3.6em);text-indent:-3.6em}
+td.wcl{position:relative;padding-left:calc(10px + 3.6em);text-indent:-3.6em}
+.wl{position:absolute;left:10px;text-indent:0;font-size:11px;color:#777;white-space:nowrap;pointer-events:none;user-select:none;-webkit-user-select:none}
+.wl::before{content:attr(data-l)}
+}
+/* node numbers (with the (M) tag), callsigns, times, Duration, So far, "Connected through" and headings can be held on one line (body.onel / body.onelt); the script switches them on only when the rows do not get taller and the page does not scroll sideways more */
+@media (min-width:701px){
+body.onel #nowBody td:nth-child(1),body.onel #nowBody td:nth-child(2),body.onel #nowBody td:nth-child(6),body.onel #nowBody td:nth-child(7),body.onel #histBody td:nth-child(1),body.onel #histBody td:nth-child(2),body.onel #histBody td:nth-child(3),body.onel #histBody td:nth-child(4),body.onel #histBody td:nth-child(5),body.onel #main th,body.onelt #nowBody td:nth-child(4){white-space:nowrap}
+}
 @media (max-width:700px){
 body{padding:10px}
 h1{font-size:18px}
@@ -1275,7 +1285,114 @@ function buildTables(){
     cell(tr, infoText(s));
     hb.appendChild(tr);
   });
+  relabel(true);
 }
+// When a Name or Description / Location text is too long and runs onto a second line, the extra lines get a small grey label ("(cont.)").
+// Only the cells that really wrap get a small gap at their left (class wcn / wcl) where the labels are drawn; the labels are not part of the text, so the text and copying are not changed.
+// Short texts that fit on one line get no gap and no label. On a narrow screen (cards) the rows already have their own labels, so none are added.
+var WLC = [['#nowBody td:nth-child(3)', '(cont.)', 'wcn'], ['#nowBody td:nth-child(5)', '(cont.)', 'wcl'], ['#histBody td:nth-child(6)', '(cont.)', 'wcn'], ['#histBody td:nth-child(7)', '(cont.)', 'wcl']];
+function wlLines(td){
+  var n = td.firstChild, out = [];
+  if (!n || n.nodeType !== 3 || n.nodeValue.length < 2) return out;
+  var r = document.createRange(); r.selectNodeContents(n);
+  var rs = r.getClientRects(), tb = td.getBoundingClientRect();
+  for (var i = 0; i < rs.length; i++) {
+    var t = Math.round(rs[i].top - tb.top);
+    if (rs[i].height < 1) continue;
+    if (!out.length || t > out[out.length - 1][0] + 2) out.push([t, Math.round(rs[i].height)]);
+  }
+  return out;
+}
+// full = true after the rows were rebuilt or the window changed size: every cell is measured again from scratch
+var wlW = 0, wlBlock = false;
+function relabel(full){
+  try {
+    var mob = !!(window.matchMedia && window.matchMedia('(max-width:700px)').matches);
+    var cs = [], k, i, j, td, list;
+    for (k = 0; k < WLC.length; k++) {
+      list = document.querySelectorAll(WLC[k][0]);
+      for (i = 0; i < list.length; i++) if (!list[i].classList.contains('empty')) cs.push([list[i], WLC[k][1], WLC[k][2]]);
+    }
+    if (window.innerWidth !== wlW) { wlW = window.innerWidth; full = true; }
+    if (full) { wlBlock = false; for (i = 0; i < cs.length; i++) cs[i][0].classList.remove(cs[i][2]); }
+    if (mob) { document.body.classList.remove('onel'); document.body.classList.remove('onelt'); }
+    if (!mob) {
+      var ovf = function(){ var m = $('main'); return Math.max(document.documentElement.scrollWidth - document.documentElement.clientWidth, m ? m.scrollWidth - m.clientWidth : 0); };
+      // one line each for node numbers, callsigns, times, headings: only if that does not make the page scroll sideways more than it does without
+      var bd = document.body;
+      var rowsH = function(){ var t = 0, rr = document.querySelectorAll('#nowBody tr,#histBody tr'), q; for (q = 0; q < rr.length; q++) t += rr[q].getBoundingClientRect().height; return t; };
+      if (full) {
+        // tries: nothing held, then everything but "Connected through", then everything; a try is kept only if the page does not scroll sideways more and the rows are not taller in total (on a tie the one with more on one line wins)
+        var tries0 = [[], ['onel'], ['onel', 'onelt']], bestH = null, bestO = null, bestT = [], ti, tj;
+        for (ti = 0; ti < tries0.length; ti++) {
+          bd.classList.remove('onel'); bd.classList.remove('onelt');
+          for (tj = 0; tj < tries0[ti].length; tj++) bd.classList.add(tries0[ti][tj]);
+          var oo = ovf(), hh = rowsH();
+          if (bestH === null) { bestH = hh; bestO = oo; bestT = tries0[ti]; }
+          else if (oo <= bestO && hh <= bestH + 0.5) { bestH = Math.min(bestH, hh); bestT = tries0[ti]; }
+        }
+        bd.classList.remove('onel'); bd.classList.remove('onelt');
+        for (tj = 0; tj < bestT.length; tj++) bd.classList.add(bestT[tj]);
+      }
+      var base0 = ovf();
+      // the other columns (times, duration, "through"): the gaps must not make more of those texts wrap onto extra lines
+      var oth = document.querySelectorAll('#nowBody td:nth-child(4),#nowBody td:nth-child(6),#nowBody td:nth-child(7),#histBody td:nth-child(1),#histBody td:nth-child(2),#histBody td:nth-child(3)');
+      // adds the gaps for a list of cells; keeps them only if the page does not scroll sideways more than before and no other text (other columns, or Name / Location cells without a gap) gets more lines
+      var tryAdd = function(list){
+        var j, w = [], c0 = 0, c1 = 0, h0 = rowsH();
+        for (j = 0; j < list.length; j++) list[j][0].setAttribute('data-wa', '1');
+        for (j = 0; j < oth.length; j++) if (!oth[j].classList.contains('empty')) w.push(oth[j]);
+        for (j = 0; j < cs.length; j++) if (!cs[j][0].classList.contains(cs[j][2]) && !cs[j][0].hasAttribute('data-wa')) w.push(cs[j][0]);
+        for (j = 0; j < w.length; j++) c0 += wlLines(w[j]).length;
+        for (j = 0; j < list.length; j++) list[j][0].classList.add(list[j][2]);
+        for (j = 0; j < w.length; j++) c1 += wlLines(w[j]).length;
+        var bad = ovf() > base0 || c1 > c0 || rowsH() > h0 + 0.5;   // also not taller in total (the gaps narrow the text lines)
+        for (j = 0; j < list.length; j++) { list[j][0].removeAttribute('data-wa'); if (bad) list[j][0].classList.remove(list[j][2]); }
+        return !bad;
+      };
+      var only = null;
+      for (var pass = 0; pass < 3 && !wlBlock; pass++) {
+        var add = [];
+        for (i = 0; i < cs.length; i++) if (!cs[i][0].classList.contains(cs[i][2]) && wlLines(cs[i][0]).length > 1) add.push(cs[i]);
+        if (!add.length) break;
+        // all gaps at once; if that does not fit, only the Location gaps, then only the Name gaps
+        var tries = only ? [only] : [null, 'wcl', 'wcn'], done = false;
+        for (var t = 0; t < tries.length && !done; t++) {
+          var sub = tries[t] ? add.filter(function(x){ return x[2] === tries[t]; }) : add;
+          if (!sub.length) continue;
+          if (tryAdd(sub)) { done = true; only = tries[t]; }
+        }
+        if (!done) { wlBlock = true; break; }
+      }
+    }
+    // a gap on a cell that now fits on one line (the columns shifted) is taken off again, so one-line rows stay as they were
+    var drop = [];
+    for (i = 0; i < cs.length; i++) if (cs[i][0].classList.contains(cs[i][2]) && wlLines(cs[i][0]).length < 2) drop.push(cs[i]);
+    for (i = 0; i < drop.length; i++) drop[i][0].classList.remove(drop[i][2]);
+    var keys = [];
+    for (i = 0; i < cs.length; i++) {
+      var want = (mob || !cs[i][0].classList.contains(cs[i][2])) ? [] : wlLines(cs[i][0]).slice(1);
+      keys.push(want);
+    }
+    for (i = 0; i < cs.length; i++) {
+      td = cs[i][0];
+      var key = keys[i].map(function(a){ return a[0] + ',' + a[1]; }).join(';');
+      if ((td.getAttribute('data-wl') || '') === key) continue;
+      var old = td.querySelectorAll('.wl');
+      for (j = 0; j < old.length; j++) td.removeChild(old[j]);
+      for (j = 0; j < keys[i].length; j++) {
+        var sp = document.createElement('span');
+        sp.className = 'wl'; sp.setAttribute('data-l', cs[i][1]); sp.setAttribute('aria-hidden', 'true');
+        sp.style.top = keys[i][j][0] + 'px'; sp.style.lineHeight = keys[i][j][1] + 'px';
+        td.appendChild(sp);
+      }
+      if (key) td.setAttribute('data-wl', key); else td.removeAttribute('data-wl');
+    }
+  } catch (e) {}
+}
+var wlTimer = 0;
+window.addEventListener('resize', function(){ if (wlTimer) return; wlTimer = setTimeout(function(){ wlTimer = 0; if (!document.hidden) relabel(true); }, 150); });
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(function(){ if (!document.hidden) relabel(true); });
 function tick(){
   if (!data) return;
   var nowT = data.now + (Date.now() - data.fetched)/1000;
@@ -1307,6 +1424,7 @@ function poll(){
       if (sig !== lastSig) { lastSig = sig; buildTables(); }
       applyKeyed();
       tick();
+      relabel();
       fails = 0; firstFail = 0; lastOk = Date.now();
       var la = j.liveAge;
       if (la === null) setStatus("Node isn't answering: no answer from Asterisk on this node yet (it may be starting up). Checking again...", true);

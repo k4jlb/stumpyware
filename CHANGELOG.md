@@ -3,6 +3,33 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-11-29 (version 1.5.25)
+- Fixed: node numbers (with their (M) tag), callsigns, the times (Connected at,
+  Connected, Disconnected), Duration, So far, "Connected through" (for example
+  via 43136 > 42017) and the column headings stay on one line. The page switches
+  this on only when it does not make the page scroll sideways any more than it
+  did before; on a window that is too narrow they wrap as they always did.
+  Font sizes are unchanged. Phone-width cards are unchanged.
+- Changed: the "(cont.)" label is now just "(cont.)", and it is left out whenever it
+  would make other columns wrap more or make the page scroll sideways.
+
+## 2026-11-29 (version 1.5.24)
+- Fixed: on wide windows the times (Connected at, Connected, Disconnected), Duration, So far, the
+  column headings no longer wrap onto a second
+  line, so every row stays one line tall. The other columns give up the space.
+  Font sizes are unchanged. Phone-width cards are unchanged.
+
+## 2026-11-29 (version 1.5.23)
+- New: in Connected now and Last 24 hours, when a Name or a Description / Location
+  is too long and runs onto a second line, each extra line gets a small grey label
+  ("(cont.)"). Text that fits on one line is shown as
+  before, with no label. The labels are not part of the text (copying is not
+  affected). On a narrow screen (phone cards) no labels are added. If the labels
+  would make other columns wrap more or make the page scroll sideways, they are
+  left out.
+- Fixed: callsigns and node numbers stay on one line (a callsign such as WA1TDH-L
+  no longer breaks at the hyphen).
+
 ## 2026-11-28 (version 1.5.22)
 - Changed: the page rests while its browser tab is hidden (it stops asking the node
   for updates) and checks again right away when you go back to it.
