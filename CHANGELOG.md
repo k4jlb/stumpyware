@@ -3,6 +3,35 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-11-29 (version 1.5.26)
+- Fixed: the connection history now survives a reboot. On some nodes (for example
+  the ASL3 image on a Raspberry Pi) /var/log/asterisk is a small RAM disk that is
+  emptied every time the node starts, so the "Last 24 hours" list and the daily
+  logs were lost at every reboot. The daily logs (one file per day) are now kept
+  on the SD card in /var/lib/connect-lookup/history. The other small files stay in
+  /var/log/asterisk/node-history as before.
+- Fixed: the folder /var/log/asterisk/node-history is made again at every boot, so
+  the background service and the daily cleanup no longer fail after a reboot
+  because the folder is missing. The daily cleanup still deletes logs older than
+  30 days, now in the new history folder too.
+- When you update, the logs you already have are copied once into the new history
+  folder (only if it is still empty). The old copies are never deleted. If the
+  new folder cannot be used, everything keeps working in the old folder as before.
+- Fixed: the note that the default favorites were already added once is now also
+  kept on the SD card, so after an uninstall, a reboot and a new install they are
+  not added again.
+- Fixed: after the node restarts, "Connected through" (for example via 43136 > 42017)
+  no longer shows a dash for several minutes. Each station's last known route is
+  remembered for 15 minutes and shown again as soon as its direct link is
+  connected again. A remembered route is only used for "Connected through"; it
+  never adds a station to Connected now and never changes names.
+- Changed: when a route lookup on the stats server fails, it is tried again after
+  45 seconds instead of 5 minutes. The limit of 8 lookups each time, with a pause
+  between them, is unchanged.
+- `--uninstall --delete-history` also deletes the new history folder.
+- Nothing else changed. The page looks and works the same. Run this installer
+  again to update; your password and your Full control / Read-only level are kept.
+
 ## 2026-11-29 (version 1.5.25)
 - Fixed: node numbers (with their (M) tag), callsigns, the times (Connected at,
   Connected, Disconnected), Duration, So far, "Connected through" (for example

@@ -14,11 +14,13 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.5.25"
+VERSION="1.5.26"
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
 CUSTOM=/etc/asterisk/custom
 LOGDIR=/var/log/asterisk/node-history
+CARDDIR=/var/lib/connect-lookup   # on the SD card / disk, never in RAM: kept across reboots even where /var/log/asterisk is a RAM disk (tmpfs)
+HIST=$CARDDIR/history             # the daily connection logs (YYYY-MM-DD.log); LOGDIR is used instead if this folder cannot be written
 RUNDIR=/run/connect-lookup   # small folder in RAM for the fast-changing "right now" files (made again at every boot by TMPF)
 TMPF=/etc/tmpfiles.d/connect-lookup.conf
 WEB=/var/www/html/connect-lookup
@@ -100,7 +102,11 @@ EOF_USAGE
 emit_conlog() { cat <<'CL_EOF_CONLOG'
 #!/bin/bash
 # connect-lookup-installer-v1
-echo "$(date +%s) $(date +%F_%T) $1 $2 $3" >> /var/log/asterisk/node-history/$(date +%F).log
+# the daily history logs are kept on the SD card (HIST), not in /var/log/asterisk, which can be a RAM disk emptied at every boot;
+# if HIST is missing or cannot be written, the old log folder is used instead (as before)
+HIST=/var/lib/connect-lookup/history
+H=/var/log/asterisk/node-history; [ -d $HIST ] && [ -w $HIST ] && H=$HIST
+echo "$(date +%s) $(date +%F_%T) $1 $2 $3" >> $H/$(date +%F).log
 CL_EOF_CONLOG
 }
 
@@ -109,9 +115,14 @@ emit_live() { cat <<'CL_EOF_LIVE'
 # connect-lookup-installer-v1
 D=/var/log/asterisk/node-history
 # the fast-changing "right now" files (keyed, live, monitor, direct) go in a small folder in RAM, so the SD card is not written every few seconds;
-# the history logs stay in D. If the RAM folder is missing or cannot be written, D is used instead (as before). Checked every round.
+# the daily history logs go in HIST, on the SD card, so they survive a reboot even where /var/log/asterisk is a RAM disk.
+# If the RAM folder or HIST is missing or cannot be written, D is used instead (as before). Checked every round.
 RUN=/run/connect-lookup
+HIST=/var/lib/connect-lookup/history
 R=$D; [ -d $RUN ] && [ -w $RUN ] && R=$RUN
+H=$D; [ -d $HIST ] && [ -w $HIST ] && H=$HIST
+# D may be on a RAM disk that is emptied at every boot: make it again if it is missing (the boot setup normally does this already)
+[ -d $D ] || mkdir -p $D 2>/dev/null
 URL=https://www.echolink.org/validation/node_lookup.jsp
 declare -A OLD
 LAST=0
@@ -143,6 +154,7 @@ LASTP=0
   done ) &
 while true; do
   R=$D; [ -d $RUN ] && [ -w $RUN ] && R=$RUN
+  H=$D; [ -d $HIST ] && [ -w $HIST ] && H=$HIST
   # OKLIVE=1 only when Asterisk really answered (the answer has its CONNECTED NODES heading, even if it says <NONE>)
   OKLIVE=0
   raw=$(/usr/sbin/asterisk -rx "rpt nodes @NODE@" 2>/dev/null); rc=$?
@@ -223,16 +235,16 @@ track() {
   CUR=()
   while read -r n; do [ -n "$n" ] && CUR[$n]=1; done < ${R:-$D}/live.txt
   DIR=" $(cut -d" " -f1 ${R:-$D}/direct.txt | tr "\n" " ") "
-  LOG=$D/$(date +%F).log
+  LOG=${H:-$D}/$(date +%F).log
   ts="$now $(date +%F_%T)"
   # last logged event (C or D) of every node, read once per round from the newest three daily logs (the page reads the same three)
   LE=(); LT=()
-  while read -r n e t; do LE[$n]=$e; LT[$n]=$t; done < <(cat $(ls $D/20??-??-??.log 2>/dev/null | tail -n 3) /dev/null 2>/dev/null | awk '$4=="@NODE@" && ($3=="C" || $3=="D") {l[$5]=$3; t[$5]=$1} END {for (k in l) print k, l[k], t[k]}')
+  while read -r n e t; do LE[$n]=$e; LT[$n]=$t; done < <(cat $(ls ${H:-$D}/20??-??-??.log 2>/dev/null | tail -n 3) /dev/null 2>/dev/null | awk '$4=="@NODE@" && ($3=="C" || $3=="D") {l[$5]=$3; t[$5]=$1} END {for (k in l) print k, l[k], t[k]}')
   if [ -z "$PINIT" ]; then
     PINIT=1
     for n in "${!CUR[@]}"; do PREV[$n]=1; done
     # stations the log still shows as connected from before a restart, but that are gone now: close them
-    for n in $(cat $(ls $D/20??-??-??.log 2>/dev/null | tail -n 3) /dev/null 2>/dev/null | awk '{print $5}' | sort -u); do
+    for n in $(cat $(ls ${H:-$D}/20??-??-??.log 2>/dev/null | tail -n 3) /dev/null 2>/dev/null | awk '{print $5}' | sort -u); do
       [ -n "${CUR[$n]}" ] && continue
       lastd "$n" || echo "$ts D @NODE@ $n" >> $LOG
     done
@@ -269,10 +281,11 @@ track() {
     fi
   done
 }
+# the daily logs are read from ${H:-$D}: H (the history folder on the SD card) is set by live.sh every round, D is the old log folder
 # true if the last logged event for node $1 (yesterday or today) is already a D
-lastd() { [ "$(grep -h " [CD] @NODE@ $1\$" $(ls $D/20??-??-??.log 2>/dev/null | tail -n 3) /dev/null 2>/dev/null | tail -n1 | cut -d" " -f3)" = "D" ]; }
+lastd() { [ "$(grep -h " [CD] @NODE@ $1\$" $(ls ${H:-$D}/20??-??-??.log 2>/dev/null | tail -n 3) /dev/null 2>/dev/null | tail -n1 | cut -d" " -f3)" = "D" ]; }
 # true if the last logged event for node $1 is a C written in the last 5 seconds (the connect program of Asterisk already logged this connect)
-lastc() { local l e; l=$(grep -h " [CD] @NODE@ $1\$" $(ls $D/20??-??-??.log 2>/dev/null | tail -n 3) /dev/null 2>/dev/null | tail -n1); e=$(cut -d" " -f1 <<< "$l"); [[ $e =~ ^[0-9]+$ ]] && [ "$(cut -d" " -f3 <<< "$l")" = C ] && [ $((now - e)) -le 5 ]; }
+lastc() { local l e; l=$(grep -h " [CD] @NODE@ $1\$" $(ls ${H:-$D}/20??-??-??.log 2>/dev/null | tail -n 3) /dev/null 2>/dev/null | tail -n1); e=$(cut -d" " -f1 <<< "$l"); [[ $e =~ ^[0-9]+$ ]] && [ "$(cut -d" " -f3 <<< "$l")" = C ] && [ $((now - e)) -le 5 ]; }
 CL_EOF_TRACK
 }
 
@@ -280,12 +293,15 @@ emit_names() { cat <<'CL_EOF_NAMES'
 #!/bin/bash
 # connect-lookup-installer-v1
 D=/var/log/asterisk/node-history
+# the daily history logs are on the SD card; the old log folder is used if that folder is missing or cannot be written (as live.sh does)
+HIST=/var/lib/connect-lookup/history
+H=$D; [ -d $HIST ] && [ -w $HIST ] && H=$HIST
 now=$(date +%s)
 # the live list is in the RAM folder (or here, if that folder could not be used): read the newer of the two
 L=/run/connect-lookup/live.txt; [ $L -nt $D/live.txt ] || L=$D/live.txt
 # a value made safe to put between double quotes in a curl config (backslash and double quote escaped)
 cq() { local s=${1//\\/\\\\}; printf '%s' "${s//\"/\\\"}"; }
-for n in $( { cat $L; cat $D/$(date +%F).log $D/$(date -d yesterday +%F).log 2>/dev/null | awk '{print $5}'; } | sort -u ); do
+for n in $( { cat $L; cat $H/$(date +%F).log $H/$(date -d yesterday +%F).log 2>/dev/null | awk '{print $5}'; } | sort -u ); do
   c=$(grep -m1 "^$n|" /var/lib/asterisk/astdb.txt | cut -d"|" -f2)
   [ -z "$c" ] && c=$(grep -m1 "^${n#3}|" $D/elnames.txt 2>/dev/null | cut -d"|" -f2)
 [ -z "$c" ] && [[ ! "$n" =~ ^[0-9]+$ ]] && c=$n
@@ -337,10 +353,12 @@ $CACHE_MAX_FILES = 300;        // saved answers kept at most (the oldest go firs
 $CACHE_MAX_BYTES = 5000000;    // ... and at most about 5 MB in all
 $BASE = getenv('CL_STATS_BASE') ?: 'https://stats.allstarlink.org/api/stats/';
 $OK_TTL = 120;        // reuse a good answer this many seconds
-$FAIL_TTL = 300;      // do not retry a failed lookup for this long
+$FAIL_TTL = 45;       // do not retry a failed lookup for this long
 $MAX_FETCH = 8;       // network lookups per run (the feed allows 30 a minute)
 $PAUSE_US = 2200000;  // pause between lookups
 $MAX_DEPTH = 8;
+$REMEMBER_FOR = 900;  // a route is remembered this many seconds after the stats feed last showed it (15 minutes) ...
+$REMEMBER_MAX = 100;  // ... for at most this many stations
 
 if ($LOCAL === '') { fwrite(STDERR, "usage: topology.php <node>\n"); exit(1); }
 
@@ -457,6 +475,7 @@ while ($queue && count($rows) < count($wanted)) {
         $rows[$name] = [
             'node' => $name, 'direct_node' => $dn, 'parent_node' => $src, 'depth' => $depth,
             'callsign' => $e['call'], 'description' => $e['desc'], 'location' => $e['loc'],
+            'confirmed_at' => (int)($s['ts'] ?? 0),   // when the stats feed gave this answer (kept as it is when the row is carried over)
         ];
         if ($depth < $MAX_DEPTH && ctype_digit($name)) $queue[] = [$name, $dn, $depth + 1];
     }
@@ -487,6 +506,24 @@ foreach (array_keys($wanted) as $n) {
     $unresolved[] = (string)$n;
 }
 
+// routes remembered for a short while, for stations that are not placed this time: for example just after this node
+// restarts, while the live and direct lists fill up again. They are kept apart from the rows above, only to show the
+// "Connected through" route on the page, and the page uses one only while its direct link is connected again.
+// They never count for the listen-only check, the unresolved list, the connected list or names.
+$remembered = [];
+foreach ([$old['display_nodes'] ?? [], $old['remembered_routes'] ?? []] as $list) {
+    foreach ((is_array($list) ? $list : []) as $r) {
+        if (!is_array($r) || !isset($r['node'], $r['direct_node'])) continue;
+        $n = (string)$r['node'];
+        $age = time() - (int)($r['confirmed_at'] ?? 0);
+        if (isset($rows[$n]) || isset($direct[$n]) || $n === $LOCAL || isset($remembered[$n]) || $age > $REMEMBER_FOR || $age < -60) continue;
+        $r['remembered'] = true;
+        $remembered[$n] = $r;
+    }
+}
+uasort($remembered, fn($a, $b) => (int)$b['confirmed_at'] <=> (int)$a['confirmed_at']);
+$remembered = array_slice(array_values($remembered), 0, $REMEMBER_MAX);
+
 $out = [
     'updated' => time(),
     'source' => 'stats.allstarlink.org',
@@ -495,6 +532,7 @@ $out = [
     'unresolved' => $unresolved,
     'seen_at' => $seenAt,
     'monitoring' => $monitoring,
+    'remembered_routes' => $remembered,
 ];
 $tmp = "$OUT.tmp";
 if (@file_put_contents($tmp, json_encode($out, JSON_UNESCAPED_SLASHES)) !== false) {
@@ -546,6 +584,8 @@ After=asterisk.service
 
 [Service]
 User=asterisk
+# make the folders again first (as root) in case a RAM disk for /var/log/asterisk was mounted after the boot setup ran
+ExecStartPre=-+/usr/bin/systemd-tmpfiles --create /etc/tmpfiles.d/connect-lookup.conf
 ExecStart=/etc/asterisk/custom/live.sh
 Restart=always
 RestartSec=5
@@ -563,7 +603,10 @@ Description=StumpyWare - delete connection logs older than 30 days
 [Service]
 Type=oneshot
 User=asterisk
-ExecStart=/usr/bin/find /var/log/asterisk/node-history -name "20??-??-??.log" -mtime +30 -delete
+# the history folder on the SD card, then the old log folder (used when the history folder cannot be written);
+# the leading - lets a missing folder pass without failing the job
+ExecStart=-/usr/bin/find /var/lib/connect-lookup/history -name "20??-??-??.log" -mtime +30 -delete
+ExecStart=-/usr/bin/find /var/log/asterisk/node-history -name "20??-??-??.log" -mtime +30 -delete
 CL_EOF_UNIT2
 }
 
@@ -611,9 +654,19 @@ CL_EOF_UNIT5
 emit_tmpfiles() { cat <<'CL_EOF_TMPF'
 # connect-lookup-installer-v1
 # StumpyWare: a small folder in RAM for the fast-changing "right now" files, made again at every boot.
-# The history logs stay in /var/log/asterisk/node-history. "viewed" is refreshed by the page while it is open.
+# "viewed" is refreshed by the page while it is open.
 d /run/connect-lookup 0755 asterisk asterisk -
 f /run/connect-lookup/viewed 0664 asterisk www-data -
+# The log folder (stats lists, names, version notice). On some nodes /var/log/asterisk is a RAM disk (tmpfs) that is
+# emptied at every boot, so the folder is made again here. Boot runs this after the local file systems from /etc/fstab
+# are mounted (systemd-tmpfiles-setup.service comes after local-fs.target); if a RAM disk is mounted later than that by
+# some other service, the live service makes the folder itself (it runs this file again before it starts, and live.sh
+# makes the folder if it is still missing).
+d /var/log/asterisk/node-history 0755 asterisk asterisk -
+# The daily connection history (YYYY-MM-DD.log) on the SD card, kept across reboots. Made only if missing; never emptied
+# by this file (the daily cleanup job deletes logs older than 30 days). The web page (www-data) can read it.
+d /var/lib/connect-lookup 0755 root root -
+d /var/lib/connect-lookup/history 0755 asterisk asterisk -
 CL_EOF_TMPF
 }
 
@@ -621,6 +674,7 @@ emit_index() { cat <<'CL_EOF_INDEX'
 <?php
 // connect-lookup-installer-v1
 const LOGDIR = '/var/log/asterisk/node-history';
+const HISTDIR = '/var/lib/connect-lookup/history';   // the daily connection logs, on the SD card (LOGDIR is used when the node had to write them there)
 const RUNDIR = '/run/connect-lookup';   // the fast-changing "right now" files are kept here, in RAM (LOGDIR is used if that folder could not be)
 const ASTDB  = '/var/lib/asterisk/astdb.txt';
 // the newer copy of a "right now" file (keyed, live, monitor, direct): the RAM folder's, or the one in the log folder
@@ -633,8 +687,15 @@ function sfile($n) {
 function live_age() { $m = @filemtime(sfile('live.txt')); return $m === false ? null : max(0, time() - $m); }
 // tells the node a page is open, so it keeps its fast "who is keyed" check (it slows down after 30 seconds without a page); written at most every 5 seconds, only if the marker file exists
 function mark_viewed() { $v = RUNDIR . '/viewed'; $m = @filemtime($v); if ($m !== false && time() - $m >= 5) @file_put_contents($v, '1'); }
+// the folder the daily logs are being written to: the history folder, unless the node could not write there and its
+// newest log is in the old log folder instead (then that folder is read, the way the node's own scripts do)
+function hist_dir() {
+    $newest = function ($d) { $m = 0; foreach (glob($d . '/20??-??-??.log') ?: [] as $f) $m = max($m, (int)@filemtime($f)); return $m; };
+    $h = $newest(HISTDIR); $o = $newest(LOGDIR);
+    return ($o > $h) ? LOGDIR : HISTDIR;
+}
 function load_events() {
-    $files = glob(LOGDIR . '/20??-??-??.log');
+    $files = glob(hist_dir() . '/20??-??-??.log') ?: [];
     sort($files);
     $files = array_slice($files, -3);
     $ev = [];
@@ -757,8 +818,16 @@ function via_map() {
     foreach (($j['direct'] ?? []) as $d) {
         if (isset($d['node'])) $out[(string)$d['node']] = 'Direct';
     }
-    $walk = function ($a) use (&$walk, &$out) {
+    // this node's direct links right now (the same list add_via() uses): a remembered route (kept for 15 minutes,
+    // for example over a restart) is shown only while its direct link is one of them
+    $cur = [];
+    $df = sfile('direct.txt');
+    if (is_readable($df) && time() - filemtime($df) < 20) {
+        foreach (file($df, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $ln) { $p = preg_split('/\s+/', trim($ln)); if ($p[0] !== '') $cur[$p[0]] = true; }
+    }
+    $walk = function ($a) use (&$walk, &$out, $cur) {
         if (!is_array($a)) return;
+        if (($a['remembered'] ?? null) === true && (!isset($a['direct_node'], $cur[(string)$a['direct_node']]) || abs(time() - (int)($a['confirmed_at'] ?? 0)) > 900)) return;
         if (isset($a['node'], $a['direct_node'])) {
             $n = (string)$a['node'];
             if (!isset($out[$n])) {
@@ -1892,9 +1961,10 @@ is_untouched_sample() {
 # Default favorites: added once, only when the node has none yet (the app's own untouched sample list does not count as favorites,
 # and that sample file is never touched: the defaults go into favorites.ini, which the app shows first). After that they belong to the person: anything they change or delete is never put back (a marker file remembers that this was done).
 seed_favorites() {
-  local d=$1 mk="$WEB/.favorites-seeded" mk2="$LOGDIR/.favorites-seeded" f c n=0 empty="" new
-  # the second marker is in the log folder, which an uninstall keeps, so a later reinstall never puts the defaults back either
-  if [ -e "$mk" ] || [ -e "$mk2" ]; then : > "$mk"; : 2>/dev/null > "$mk2"; note "default favorites: handled by an earlier install - left alone"; return 0; fi
+  local d=$1 mk="$WEB/.favorites-seeded" mk2="$CARDDIR/.favorites-seeded" mk3="$LOGDIR/.favorites-seeded" f c n=0 empty="" new
+  # the second marker is in the folder on the SD card, which an uninstall keeps, so a later reinstall never puts the defaults back either
+  # (earlier versions kept it in the log folder, mk3, which is still honoured; that folder can be a RAM disk that a reboot empties)
+  if [ -e "$mk" ] || [ -e "$mk2" ] || [ -e "$mk3" ]; then : > "$mk"; : 2>/dev/null > "$mk2"; : 2>/dev/null > "$mk3"; note "default favorites: handled by an earlier install - left alone"; return 0; fi
   for f in "$d"/favorites*.ini; do
     [ -f "$f" ] || continue
     if is_untouched_sample "$f"; then continue; fi
@@ -1919,7 +1989,7 @@ seed_favorites() {
   if id www-data >/dev/null 2>&1; then
     for f in "$d"/favorites.ini; do [ -f "$f" ] && chown www-data:www-data "$f" 2>/dev/null && chmod 664 "$f"; done
   fi
-  : > "$mk"; : 2>/dev/null > "$mk2"
+  : > "$mk"; : 2>/dev/null > "$mk2"; : 2>/dev/null > "$mk3"
 }
 
 # The panel's connect / disconnect / monitor / favorites controls only work when the app lets visitors use them.
@@ -2263,6 +2333,16 @@ do_install() {
   say "[1/6] Log folder"
   install -d -o asterisk -g asterisk -m 755 "$LOGDIR" || die "Could not create $LOGDIR"
   note "$LOGDIR"
+  # the daily history logs go to a folder on the SD card ($HIST), because $LOGDIR can be a RAM disk emptied at every boot.
+  # The logs already in $LOGDIR are copied there once (in step 4, while the live service is stopped), only if $HIST has none yet.
+  MIGRATE=0
+  if install -d -m 755 "$CARDDIR" && install -d -o asterisk -g asterisk -m 755 "$HIST" && runuser -u asterisk -- test -w "$HIST"; then
+    note "$HIST (daily connection history, kept across reboots)"
+    if ! compgen -G "$HIST/20??-??-??.log" >/dev/null && compgen -G "$LOGDIR/20??-??-??.log" >/dev/null; then MIGRATE=1; fi
+    if id www-data >/dev/null 2>&1 && ! runuser -u www-data -- test -r "$HIST" 2>/dev/null; then warn "the web server cannot read $HIST; the 24-hour list may stay empty"; fi
+  else
+    warn "the history folder $HIST could not be made or written; the history logs stay in $LOGDIR (as before)"
+  fi
 
   say "[2/6] Helper scripts"
   install -d -m 755 "$CUSTOM" || die "Could not create $CUSTOM"
@@ -2297,6 +2377,22 @@ do_install() {
     elif id www-data >/dev/null 2>&1 && ! runuser -u www-data -- test -w "$RUNDIR/viewed"; then warn "the web server cannot write $RUNDIR/viewed; the red outline may lag up to a second when no panel is shown"; fi
   else
     warn "the RAM folder $RUNDIR could not be made; the live files stay in $LOGDIR (as before)"
+  fi
+  if [ "$MIGRATE" = 1 ]; then
+    # copy the history logs once from the old log folder, with the live service stopped so nothing is written to the old folder meanwhile.
+    # The old logs are never deleted. A day already in $HIST (written by the new connect logger since step 2) is merged, oldest line first.
+    systemctl stop connect-lookup-live.service >/dev/null 2>&1
+    local lf hf mc=0
+    for lf in "$LOGDIR"/20??-??-??.log; do
+      [ -f "$lf" ] || continue
+      hf="$HIST/$(basename "$lf")"
+      if [ -e "$hf" ]; then
+        cat "$lf" "$hf" | sort -s -n -k1,1 > "$hf.tmp" && chown asterisk:asterisk "$hf.tmp" && chmod 644 "$hf.tmp" && mv -f "$hf.tmp" "$hf" && mc=$((mc + 1))
+      else
+        if cp -n -p "$lf" "$hf" 2>/dev/null && [ -e "$hf" ]; then mc=$((mc + 1)); else warn "could not copy $lf to $HIST (it is left where it is)"; fi
+      fi
+    done
+    note "$mc daily history log(s) copied from $LOGDIR to $HIST (the originals are left where they were)"
   fi
   systemctl daemon-reload || die "systemctl daemon-reload failed"
   systemctl enable connect-lookup-live.service >/dev/null 2>&1 || die "Could not enable the live service"
@@ -2441,12 +2537,12 @@ do_uninstall() {
   rm -rf "$RUNDIR"
   rm -rf "$LOGDIR/stats-cache" "$LOGDIR/topology.json" "$LOGDIR/topology.lock" "$LOGDIR/keyed.txt" "$LOGDIR/keyed.tmp" "$LOGDIR/monitor.txt" "$LOGDIR/monitor.tmp" "$LOGDIR/latest-version.txt" "$LOGDIR/latest-version.txt.tmp" 2>/dev/null
 
-  # 4. history is only deleted when asked
-  if [ -d "$LOGDIR" ]; then
+  # 4. history is only deleted when asked (the daily logs are in $HIST; older versions, or a node that could not write there, kept them in $LOGDIR)
+  if [ -d "$LOGDIR" ] || [ -d "$HIST" ]; then
     if [ "$DELHIST" = 1 ]; then
-      rm -rf "$LOGDIR"; note "history deleted"
+      rm -rf "$LOGDIR" "$HIST"; rm -f "$CARDDIR/.favorites-seeded"; rmdir "$CARDDIR" 2>/dev/null; note "history deleted"
     else
-      note "history kept in $LOGDIR (to delete it too, run the uninstall again with  --delete-history )"
+      note "history kept in $HIST and $LOGDIR (to delete it too, run the uninstall again with  --delete-history )"
     fi
   fi
 
