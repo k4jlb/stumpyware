@@ -117,7 +117,7 @@ curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connec
 ```
 
 Check the download is intact. It should print exactly this:
-`6ff2316db41b299ad91a95c4d793885fc7ec9e33bae31fdd53e2c94695803697`
+`fb2df13de93e8c48cd0bf0ee7b2e0568ad4d8d0a50986fcbc1c93507a847f968`
 
 ```
 sha256sum install-connect-lookup.sh
@@ -233,6 +233,11 @@ It puts `rpt.conf` back the way it was and keeps your saved history. Add
 - Adds a background service, a daily cleanup job (deletes logs over 30 days old) and
   a daily version check (reads the one-line `VERSION` file from this repository;
   nothing about your node is sent, and nothing is installed by it)
+- Adds a tiny folder in RAM, `/run/connect-lookup`, for the files that change every
+  few seconds (who is connected and who is talking right now), so the SD card is not
+  written that often. It uses about 20 KB, plus saved stats answers that are capped
+  at about 5 MB (usually well under 1 MB). It is made again at every boot
+  (`/etc/tmpfiles.d/connect-lookup.conf`). Your connection history stays on the card.
 - Adds two lines (`connpgm` and `discpgm`) to your node's section of
   `/etc/asterisk/rpt.conf`, after saving a backup copy next to it
 - If the connect panel is available: on a first install it sets the app's visitor

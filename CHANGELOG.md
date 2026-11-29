@@ -3,6 +3,25 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-11-28 (version 1.5.22)
+- Changed: the page rests while its browser tab is hidden (it stops asking the node
+  for updates) and checks again right away when you go back to it.
+- Changed: when no page has been open for 30 seconds, the node checks who is
+  talking once a second instead of five times a second. It speeds up again within
+  about a second when someone opens the page. Connection history is logged the
+  same as before.
+- Changed: the files that change every few seconds (who is connected and who is
+  talking right now, and the saved stats answers) are kept in a tiny folder in
+  RAM, /run/connect-lookup, instead of on the SD card. It uses about 20 KB, plus
+  the stats answers, which are capped at about 5 MB (usually well under 1 MB).
+  The folder is made again at every boot. If it cannot be used, the files stay
+  in the log folder as before. Your connection history stays on the card.
+- New: a red "Node isn't answering" line at the top of the page when Asterisk on
+  the node has not answered for more than 30 seconds, or the page cannot reach the
+  node for a few seconds. It goes away by itself when things are working again.
+- Nothing else changed. Run this installer again to update; your password and your
+  Full control / Read-only level are kept.
+
 ## 2026-11-28 (version 1.5.21)
 - Changed: in the panel's Favorites list, the "# Links" column now shows "Off"
   instead of a dash for a favorite the stats server has no report for (that node

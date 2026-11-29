@@ -14,11 +14,13 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.5.21"
+VERSION="1.5.22"
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
 CUSTOM=/etc/asterisk/custom
 LOGDIR=/var/log/asterisk/node-history
+RUNDIR=/run/connect-lookup   # small folder in RAM for the fast-changing "right now" files (made again at every boot by TMPF)
+TMPF=/etc/tmpfiles.d/connect-lookup.conf
 WEB=/var/www/html/connect-lookup
 RPT=/etc/asterisk/rpt.conf
 UNITDIR=/etc/systemd/system
@@ -106,6 +108,10 @@ emit_live() { cat <<'CL_EOF_LIVE'
 #!/bin/bash
 # connect-lookup-installer-v1
 D=/var/log/asterisk/node-history
+# the fast-changing "right now" files (keyed, live, monitor, direct) go in a small folder in RAM, so the SD card is not written every few seconds;
+# the history logs stay in D. If the RAM folder is missing or cannot be written, D is used instead (as before). Checked every round.
+RUN=/run/connect-lookup
+R=$D; [ -d $RUN ] && [ -w $RUN ] && R=$RUN
 URL=https://www.echolink.org/validation/node_lookup.jsp
 declare -A OLD
 LAST=0
@@ -117,32 +123,42 @@ LASTN=0
 LASTP=0
 # keyed.txt: which directly linked stations are transmitting right now (checked about five times a second; used by the page's red outline)
 # plus a line RX while this node's own receiver is keyed (someone talking into this node's own radio or microphone)
-( while true; do
+# when no page has been open for 30 seconds (the page refreshes $RUN/viewed while it is open), this check slows to once a second; the history logging below is not affected
+( CK=0; SLOW=0
+  while true; do
+    R=$D; [ -d $RUN ] && [ -w $RUN ] && R=$RUN
     v=$(/usr/sbin/asterisk -rx "rpt show variables @NODE@" 2>/dev/null)
     k=$(grep -m1 'RPT_ALINKS=' <<< "$v")
     if [ -n "$k" ]; then
-      { echo "${k#*=}" | tr ',' '\n' | tail -n +2 | grep -E '[TR]K$' | sed 's/[TR]K$//'; grep -q 'RPT_RXKEYED=1' <<< "$v" && echo RX; } > $D/keyed.tmp
-      mv -f $D/keyed.tmp $D/keyed.txt
+      { echo "${k#*=}" | tr ',' '\n' | tail -n +2 | grep -E '[TR]K$' | sed 's/[TR]K$//'; grep -q 'RPT_RXKEYED=1' <<< "$v" && echo RX; } > $R/keyed.tmp
+      mv -f $R/keyed.tmp $R/keyed.txt
     fi
-    sleep 0.2
+    printf -v t '%(%s)T' -1
+    if [ "$t" -ge "$CK" ]; then
+      CK=$((t + 1)); SLOW=0
+      m=$(stat -c %Y $RUN/viewed 2>/dev/null)
+      [[ $m =~ ^[0-9]+$ ]] && [ $((t - m)) -ge 30 ] && SLOW=1
+    fi
+    if [ "$SLOW" = 1 ]; then sleep 1; else sleep 0.2; fi
   done ) &
 while true; do
+  R=$D; [ -d $RUN ] && [ -w $RUN ] && R=$RUN
   # OKLIVE=1 only when Asterisk really answered (the answer has its CONNECTED NODES heading, even if it says <NONE>)
   OKLIVE=0
   raw=$(/usr/sbin/asterisk -rx "rpt nodes @NODE@" 2>/dev/null); rc=$?
   if [ $rc -eq 0 ] && grep -q 'CONNECTED NODES' <<< "$raw"; then
     OKLIVE=1
-    grep -v '\*' <<< "$raw" | tr ',' '\n' | tr -d ' \t' | grep -E '^[TR][0-9A-Za-z-]+$' | cut -c2- | grep -vx @NODE@ | awk '!seen[$0]++' > $D/live.tmp
-    mv -f $D/live.tmp $D/live.txt
+    grep -v '\*' <<< "$raw" | tr ',' '\n' | tr -d ' \t' | grep -E '^[TR][0-9A-Za-z-]+$' | cut -c2- | grep -vx @NODE@ | awk '!seen[$0]++' > $R/live.tmp
+    mv -f $R/live.tmp $R/live.txt
     # monitor.txt: stations connected listen-only (shown R, never also T), for the (M) mark beside the node number on the page
-    grep -v '\*' <<< "$raw" | tr ',' '\n' | tr -d ' \t' | grep -E '^[TR][0-9A-Za-z-]+$' | grep -vx '[TR]@NODE@' | awk '{m=substr($0,1,1); n=substr($0,2); if (m=="T") t[n]=1; else r[n]=1} END {for (n in r) if (!(n in t)) print n}' > $D/monitor.tmp
-    mv -f $D/monitor.tmp $D/monitor.txt
+    grep -v '\*' <<< "$raw" | tr ',' '\n' | tr -d ' \t' | grep -E '^[TR][0-9A-Za-z-]+$' | grep -vx '[TR]@NODE@' | awk '{m=substr($0,1,1); n=substr($0,2); if (m=="T") t[n]=1; else r[n]=1} END {for (n in r) if (!(n in t)) print n}' > $R/monitor.tmp
+    mv -f $R/monitor.tmp $R/monitor.txt
   fi
   now=$(date +%s)
   OLD=()
-  while read -r n s; do OLD[$n]=$s; done < <(cat $D/direct.txt 2>/dev/null)
+  while read -r n s; do OLD[$n]=$s; done < <(if [ -e $R/direct.txt ]; then cat $R/direct.txt; else cat $D/direct.txt; fi 2>/dev/null)
   LST=$(/usr/sbin/asterisk -rx "rpt lstats @NODE@" 2>/dev/null) || LST=FAIL
-  : > $D/direct.tmp
+  : > $R/direct.tmp
   [ "$LST" != FAIL ] && grep -E " (IN|OUT) " <<< "$LST" | while read -r -a f; do
     n=${f[0]}; ct=${f[${#f[@]}-2]}
     [[ $ct =~ ^[0-9]+:[0-9]+:[0-9]+:[0-9]+$ ]] || continue
@@ -150,18 +166,18 @@ while true; do
     t=$((now - 10#$h*3600 - 10#$m*60 - 10#$s))
     o=${OLD[$n]:-0}; d=$((t-o)); if [ ${d#-} -le 3 ]; then t=$o; fi
     echo "$n $t"
-  done > $D/direct.tmp
-  while read -r n t; do grep -qx "$n $t" $D/direct-starts.txt 2>/dev/null || echo "$n $t" >> $D/direct-starts.txt; done < $D/direct.tmp
-  if [ "$LST" != FAIL ]; then mv -f $D/direct.tmp $D/direct.txt; else touch $D/direct.txt; OKLIVE=0; fi
+  done > $R/direct.tmp
+  while read -r n t; do grep -qx "$n $t" $D/direct-starts.txt 2>/dev/null || echo "$n $t" >> $D/direct-starts.txt; done < $R/direct.tmp
+  if [ "$LST" != FAIL ]; then mv -f $R/direct.tmp $R/direct.txt; else [ -e $R/direct.txt ] || cp -p $D/direct.txt $R/direct.txt 2>/dev/null; touch $R/direct.txt; OKLIVE=0; fi
   # a listen-only link (local monitor) is left out of "rpt nodes" by Asterisk but is in lstats: add every fully connected link from lstats to the live list
   if [ "$OKLIVE" = 1 ]; then
-    lm=$(grep -E " (IN|OUT) .*ESTABLISHED" <<< "$LST" | awk '{print $1}' | grep -E '^[0-9A-Za-z-]+$' | grep -vx @NODE@ | grep -vxF -f $D/live.txt)
-    if [ -n "$lm" ]; then { cat $D/live.txt; echo "$lm"; } > $D/live.tmp && mv -f $D/live.tmp $D/live.txt; echo "$lm" >> $D/monitor.txt; fi
+    lm=$(grep -E " (IN|OUT) .*ESTABLISHED" <<< "$LST" | awk '{print $1}' | grep -E '^[0-9A-Za-z-]+$' | grep -vx @NODE@ | grep -vxF -f $R/live.txt)
+    if [ -n "$lm" ]; then { cat $R/live.txt; echo "$lm"; } > $R/live.tmp && mv -f $R/live.tmp $R/live.txt; echo "$lm" >> $R/monitor.txt; fi
   fi
   if [ $((now - LAST)) -ge 60 ]; then
     LAST=$now
     ( /usr/bin/flock -n 9 || exit 0
-    for n in $(grep -E "^3[0-9]{6}$" $D/live.txt | cut -c2-); do
+    for n in $(grep -E "^3[0-9]{6}$" $R/live.txt | cut -c2-); do
       q=$((10#$n))
       grep -q "^$n|" $D/elnames.txt 2>/dev/null && continue
       grep -q "^3$n|" /var/www/html/connect-lookup/names.txt 2>/dev/null && continue
@@ -205,8 +221,8 @@ track() {
   # skip this round if Asterisk did not give a real answer (it may be restarting); an empty list with a real answer is fine
   [ "${OKLIVE:-1}" = 1 ] || return
   CUR=()
-  while read -r n; do [ -n "$n" ] && CUR[$n]=1; done < $D/live.txt
-  DIR=" $(cut -d" " -f1 $D/direct.txt | tr "\n" " ") "
+  while read -r n; do [ -n "$n" ] && CUR[$n]=1; done < ${R:-$D}/live.txt
+  DIR=" $(cut -d" " -f1 ${R:-$D}/direct.txt | tr "\n" " ") "
   LOG=$D/$(date +%F).log
   ts="$now $(date +%F_%T)"
   # last logged event (C or D) of every node, read once per round from the newest three daily logs (the page reads the same three)
@@ -265,9 +281,11 @@ emit_names() { cat <<'CL_EOF_NAMES'
 # connect-lookup-installer-v1
 D=/var/log/asterisk/node-history
 now=$(date +%s)
+# the live list is in the RAM folder (or here, if that folder could not be used): read the newer of the two
+L=/run/connect-lookup/live.txt; [ $L -nt $D/live.txt ] || L=$D/live.txt
 # a value made safe to put between double quotes in a curl config (backslash and double quote escaped)
 cq() { local s=${1//\\/\\\\}; printf '%s' "${s//\"/\\\"}"; }
-for n in $( { cat $D/live.txt; cat $D/$(date +%F).log $D/$(date -d yesterday +%F).log 2>/dev/null | awk '{print $5}'; } | sort -u ); do
+for n in $( { cat $L; cat $D/$(date +%F).log $D/$(date -d yesterday +%F).log 2>/dev/null | awk '{print $5}'; } | sort -u ); do
   c=$(grep -m1 "^$n|" /var/lib/asterisk/astdb.txt | cut -d"|" -f2)
   [ -z "$c" ] && c=$(grep -m1 "^${n#3}|" $D/elnames.txt 2>/dev/null | cut -d"|" -f2)
 [ -z "$c" ] && [[ ! "$n" =~ ^[0-9]+$ ]] && c=$n
@@ -312,7 +330,11 @@ declare(strict_types=1);
 $LOCAL = preg_replace('/\D/', '', $argv[1] ?? '');
 $D = '/var/log/asterisk/node-history';
 $OUT = "$D/topology.json";
-$CACHE = "$D/stats-cache";
+// the live and direct lists, and the saved stats answers, are in a small folder in RAM (or in $D if that folder cannot be used)
+$RUN = '/run/connect-lookup';
+$CACHE = (is_dir($RUN) && is_writable($RUN)) ? "$RUN/stats-cache" : "$D/stats-cache";
+$CACHE_MAX_FILES = 300;        // saved answers kept at most (the oldest go first) ...
+$CACHE_MAX_BYTES = 5000000;    // ... and at most about 5 MB in all
 $BASE = getenv('CL_STATS_BASE') ?: 'https://stats.allstarlink.org/api/stats/';
 $OK_TTL = 120;        // reuse a good answer this many seconds
 $FAIL_TTL = 300;      // do not retry a failed lookup for this long
@@ -329,14 +351,21 @@ if (!is_dir($CACHE)) @mkdir($CACHE, 0755);
 function lines(string $f): array {
     return is_readable($f) ? (file($f, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: []) : [];
 }
+// the newer copy of a "right now" file: the RAM folder's, or the one in the log folder
+function fresh(string $n): string {
+    global $D, $RUN;
+    $a = "$RUN/$n"; $b = "$D/$n";
+    $ma = @filemtime($a); $mb = @filemtime($b);
+    return ($ma !== false && ($mb === false || $ma >= $mb)) ? $a : $b;
+}
 
 $direct = [];
-foreach (lines("$D/direct.txt") as $l) {
+foreach (lines(fresh('direct.txt')) as $l) {
     $p = preg_split('/\s+/', trim($l));
     if (($p[0] ?? '') !== '') $direct[$p[0]] = true;
 }
 $wanted = [];
-foreach (lines("$D/live.txt") as $l) {
+foreach (lines(fresh('live.txt')) as $l) {
     $n = trim($l);
     if ($n !== '' && $n !== $LOCAL && !isset($direct[$n])) $wanted[$n] = true;
 }
@@ -472,8 +501,17 @@ if (@file_put_contents($tmp, json_encode($out, JSON_UNESCAPED_SLASHES)) !== fals
     @chmod($tmp, 0644);
     @rename($tmp, $OUT);
 }
-// tidy cache files older than a day
+// tidy cache files older than a day, then keep at most $CACHE_MAX_FILES of them and about $CACHE_MAX_BYTES in all (newest kept)
 foreach (glob("$CACHE/*.json") ?: [] as $f) { if (time() - (int)@filemtime($f) > 86400) @unlink($f); }
+clearstatcache();
+$cf = [];
+foreach (glob("$CACHE/*.json") ?: [] as $f) $cf[$f] = (int)@filemtime($f);
+arsort($cf);
+$keep = 0; $bytes = 0;
+foreach ($cf as $f => $t) {
+    $bytes += (int)@filesize($f);
+    if (++$keep > $CACHE_MAX_FILES || $bytes > $CACHE_MAX_BYTES) @unlink($f);
+}
 CL_EOF_TOPO
 }
 
@@ -570,11 +608,31 @@ WantedBy=timers.target
 CL_EOF_UNIT5
 }
 
+emit_tmpfiles() { cat <<'CL_EOF_TMPF'
+# connect-lookup-installer-v1
+# StumpyWare: a small folder in RAM for the fast-changing "right now" files, made again at every boot.
+# The history logs stay in /var/log/asterisk/node-history. "viewed" is refreshed by the page while it is open.
+d /run/connect-lookup 0755 asterisk asterisk -
+f /run/connect-lookup/viewed 0664 asterisk www-data -
+CL_EOF_TMPF
+}
+
 emit_index() { cat <<'CL_EOF_INDEX'
 <?php
 // connect-lookup-installer-v1
 const LOGDIR = '/var/log/asterisk/node-history';
+const RUNDIR = '/run/connect-lookup';   // the fast-changing "right now" files are kept here, in RAM (LOGDIR is used if that folder could not be)
 const ASTDB  = '/var/lib/asterisk/astdb.txt';
+// the newer copy of a "right now" file (keyed, live, monitor, direct): the RAM folder's, or the one in the log folder
+function sfile($n) {
+    $a = RUNDIR . '/' . $n; $b = LOGDIR . '/' . $n;
+    $ma = @filemtime($a); $mb = @filemtime($b);
+    return ($ma !== false && ($mb === false || $ma >= $mb)) ? $a : $b;
+}
+// seconds since Asterisk last answered the live check (live.txt is written only then), or null if there is no live list yet
+function live_age() { $m = @filemtime(sfile('live.txt')); return $m === false ? null : max(0, time() - $m); }
+// tells the node a page is open, so it keeps its fast "who is keyed" check (it slows down after 30 seconds without a page); written at most every 5 seconds, only if the marker file exists
+function mark_viewed() { $v = RUNDIR . '/viewed'; $m = @filemtime($v); if ($m !== false && time() - $m >= 5) @file_put_contents($v, '1'); }
 function load_events() {
     $files = glob(LOGDIR . '/20??-??-??.log');
     sort($files);
@@ -721,7 +779,7 @@ function add_via($r) {
     $em = ei_map();
     $hs = []; $sf = LOGDIR . "/direct-starts.txt"; if (is_readable($sf)) foreach (file($sf, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $hl) { $hp = preg_split("/[[:space:]]+/", trim($hl)); if (count($hp) >= 2) $hs[$hp[0]][] = (int)$hp[1]; }
     $ds = [];
-    $df = LOGDIR . '/direct.txt';
+    $df = sfile('direct.txt');
     if (is_readable($df) && time() - filemtime($df) < 20) {
         foreach (file($df, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $ln) {
             $p = preg_split('/\s+/', trim($ln));
@@ -761,7 +819,7 @@ function add_via($r) {
     usort($r['sessions'], fn($a, $b) => ($b['start'] ?? $b['end'] ?? 0) <=> ($a['start'] ?? $a['end'] ?? 0));
     return $r;
 }
-function add_keyed($r) { $k = []; $f = LOGDIR . '/keyed.txt'; if (is_readable($f) && time() - filemtime($f) < 10) foreach (file($f, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $l) { $l = trim($l); if ($l !== '') $k[] = $l; } $r['keyed'] = $k; return $r; }
+function add_keyed($r) { $k = []; $f = sfile('keyed.txt'); if (is_readable($f) && time() - filemtime($f) < 10) foreach (file($f, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $l) { $l = trim($l); if ($l !== '') $k[] = $l; } $r['keyed'] = $k; mark_viewed(); return $r; }
 function ei_map() { $f = "/var/log/asterisk/node-history/topology.json"; $o = []; $j = is_readable($f) ? json_decode(@file_get_contents($f), true) : null; foreach (($j["display_nodes"] ?? []) as $d) { if (($d["callsign"] ?? "") === "") continue; foreach ([$d["node"] ?? "", $d["reported_node"] ?? ""] as $k) { if ($k !== "") $o[(string)$k] = $d; } } $ef = LOGDIR . "/elnames.txt"; if (is_readable($ef)) foreach (file($ef, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $ln) { $p = explode("|", $ln); if (count($p) >= 2) $o["3" . trim($p[0])] = ["callsign" => trim($p[1]), "location" => ""]; } $nf = "/var/www/html/connect-lookup/names.txt"; if (is_readable($nf)) foreach (file($nf, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $ln) { $p = explode("|", $ln); if (count($p) >= 2) $o[trim($p[0])] = ["callsign" => trim($p[1]), "location" => trim($p[3] ?? "")]; } return $o; }
 function build() {
     $now = time();
@@ -782,7 +840,7 @@ function build() {
             elseif ($pe !== 'D') { $sess[] = ['node' => $n, 'start' => null, 'end' => $x['t']]; }
         }
     }
-    $lf = LOGDIR . '/live.txt';
+    $lf = sfile('live.txt');
     if (is_file($lf) && $now - filemtime($lf) < 20) {
         $lt = filemtime($lf);
         $live = [];
@@ -799,7 +857,7 @@ function build() {
             }
         }
         // stations Asterisk reports as listen-only (monitor); add_via() decides which of them get the (M)
-        $mf = LOGDIR . '/monitor.txt';
+        $mf = sfile('monitor.txt');
         if (is_file($mf) && $now - filemtime($mf) < 20) {
             foreach (file($mf, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $l) { $t = trim($l); if (isset($open[$t])) $open[$t]['mr'] = 1; }
         }
@@ -946,7 +1004,7 @@ if (isset($_GET['keyed'])) { header('Content-Type: application/json'); header('C
 if (isset($_GET['json'])) {
     header('Content-Type: application/json');
     header('Cache-Control: no-store');
-    $o = add_keyed(add_via(build())); $o['newer'] = newer_version();
+    $o = add_keyed(add_via(build())); $o['newer'] = newer_version(); $o['liveAge'] = live_age();
     echo json_encode($o, JSON_INVALID_UTF8_SUBSTITUTE);
     exit;
 }
@@ -989,6 +1047,7 @@ h1{font-size:20px;margin:0 0 4px}
 .brand{font-weight:700;font-style:italic}
 h2{font-size:16px;margin:24px 0 8px;color:#9ecbff}
 .sub{color:#888;font-size:13px}
+#status.warn{color:#ff6b6b;font-weight:600}
 table{border-collapse:collapse;width:100%;max-width:1100px}
 th,td{padding:6px 10px;border-bottom:1px solid #2a2a2a;text-align:left}
 th{color:#999;font-weight:600;font-size:13px}
@@ -1230,12 +1289,17 @@ function noteKeyed(a){ if (Date.now() - kfeed < 1500) return; var t = Date.now()
 // while the node-connect panel is loaded it reports who is keyed, live; the page then follows that exactly (on and off together) instead of its own slower check
 function panelKeyed(a){ var t = Date.now(); kfeed = t; kt = {}; for (var j = 0; j < a.length; j++) kt[a[j]] = t; applyKeyed(); }
 function applyKeyed(){ var t = Date.now(); var rows = document.querySelectorAll('#nowBody tr[data-node]'); for (var i = 0; i < rows.length; i++) { var s = kt[rows[i].getAttribute('data-node')]; var on = s !== undefined && t - s < 2200; rows[i].classList.toggle('keyed', on); var m = (rows[i].getAttribute('data-via') || '').match(/^via (\S+)/); var d = m ? kt[m[1]] : undefined; rows[i].classList.toggle('behind', BEHIND && !on && d !== undefined && t - d < 2200); } }
-function pollKeyed(){ fetch('?keyed=1', {cache:'no-store'}).then(function(r){ return r.json(); }).then(function(j){ if (data) { data.keyed = j.keyed; } noteKeyed(j.keyed || []); applyKeyed(); }).catch(function(){}); }
+function pollKeyed(){ fetch('?keyed=1', {cache:'no-store'}).then(function(r){ return r.json(); }).then(function(j){ if (data) { data.keyed = j.keyed; data.kat = Date.now(); } noteKeyed(j.keyed || []); applyKeyed(); }).catch(function(){}); }
+// the extra keyed check is needed unless the panel is reporting who is keyed; while the panel shows this node's own transmitter keyed it is still needed (the panel then reads RX from it)
+function keyedNeeded(){ return Date.now() - kfeed >= 1500 || window.clOwn === true; }
+// "Node isn't answering": the page could not reach the node for at least 4 seconds (two or more failed tries), or the node's Asterisk has not answered for more than 30 seconds
+var fails = 0, firstFail = 0, lastOk = 0;
+function setStatus(t, bad){ var e = $('status'); e.textContent = t; e.classList.toggle('warn', !!bad); }
 function poll(){
   fetch('?json=1', {cache:'no-store'})
     .then(function(r){ return r.json(); })
     .then(function(j){
-      j.fetched = Date.now();
+      j.fetched = Date.now(); j.kat = j.fetched;
       noteKeyed(j.keyed || []);
       data = j;
       setVer(j.newer);
@@ -1243,9 +1307,17 @@ function poll(){
       if (sig !== lastSig) { lastSig = sig; buildTables(); }
       applyKeyed();
       tick();
-      $('status').textContent = 'Live - last update ' + new Date().toLocaleTimeString();
+      fails = 0; firstFail = 0; lastOk = Date.now();
+      var la = j.liveAge;
+      if (la === null) setStatus("Node isn't answering: no answer from Asterisk on this node yet (it may be starting up). Checking again...", true);
+      else if (typeof la === 'number' && la > 30) setStatus("Node isn't answering: Asterisk on this node has not answered for " + dur(la) + " (it may be restarting). Checking again...", true);
+      else setStatus('Live - last update ' + new Date().toLocaleTimeString(), false);
     })
-    .catch(function(){ $('status').textContent = 'Update failed - retrying...'; });
+    .catch(function(){
+      fails++; if (!firstFail) firstFail = Date.now();
+      if (fails >= 2 && Date.now() - firstFail >= 4000) setStatus("Node isn't answering: the page could not reach the node" + (lastOk ? ' since ' + new Date(lastOk).toLocaleTimeString() : '') + '. Retrying...', true);
+      else setStatus('Update failed - retrying...', false);
+    });
 }
 (function(){ var b = $('behindBox'); b.checked = BEHIND; b.addEventListener('change', function(){ BEHIND = b.checked; try { localStorage.setItem('cl-behind', BEHIND ? '1' : '0'); } catch (e) {} applyKeyed(); }); })();
 (function(){
@@ -1337,11 +1409,13 @@ function poll(){
   load();
   setInterval(function(){ if (form.hidden) load(); }, 30000);
 })();
+// the page rests while its tab is hidden (no checks with the node), and checks at once when the tab is shown again
 poll();
-setInterval(poll, 3000);
+setInterval(function(){ if (!document.hidden) poll(); }, 3000);
 setInterval(tick, 1000);
-setInterval(pollKeyed, 250);
+setInterval(function(){ if (!document.hidden && keyedNeeded()) pollKeyed(); }, 250);
 setInterval(applyKeyed, 100);
+document.addEventListener('visibilitychange', function(){ if (!document.hidden) { fails = 0; firstFail = 0; poll(); if (keyedNeeded()) pollKeyed(); } });
 </script>
 </body>
 </html>
@@ -1614,9 +1688,11 @@ try {
       all.push(km[1]);
       if (gr[x].classList.contains('rColor')) ka.push(km[1]);
     }
+    // own is shared with the page, which then keeps its RX check going; an RX answer older than a second is not used
+    window.clOwn = own;
     if (!own) { window.clSrc = null; }
     else if (ka.length) { window.clSrc = ka.slice(); }
-    else { ka = (window.clSrc && window.clSrc.length) ? window.clSrc.slice() : ((data && data.keyed && data.keyed.indexOf('RX') >= 0) ? all : []); }
+    else { ka = (window.clSrc && window.clSrc.length) ? window.clSrc.slice() : ((data && data.keyed && data.keyed.indexOf('RX') >= 0 && Date.now() - (data.kat || 0) < 1000) ? all : []); }
     window.panelKeyed(ka);
   }
 } catch (e) {}
@@ -1992,7 +2068,7 @@ preflight() {
   for f in "$CUSTOM/conlog.sh" "$CUSTOM/live.sh" "$CUSTOM/track.sh" "$CUSTOM/names.sh" "$CUSTOM/topology.php" "$CUSTOM/checkver.sh" \
            "$UNITDIR/connect-lookup-live.service" "$UNITDIR/connect-lookup-clean.service" \
            "$UNITDIR/connect-lookup-clean.timer" "$UNITDIR/connect-lookup-checkver.service" \
-           "$UNITDIR/connect-lookup-checkver.timer" "$WEB/index.php"; do
+           "$UNITDIR/connect-lookup-checkver.timer" "$WEB/index.php" "$TMPF"; do
     if [ -e "$f" ] && ! grep -q "$MARK" "$f" 2>/dev/null; then
       die "$f already exists and was not created by this installer (it looks like a hand-made StumpyWare). I will not overwrite it."
     fi
@@ -2095,6 +2171,15 @@ do_install() {
   put 644 "$UNITDIR/connect-lookup-clean.timer"   emit_unit_clean_timer
   put 644 "$UNITDIR/connect-lookup-checkver.service" emit_unit_ver_service
   put 644 "$UNITDIR/connect-lookup-checkver.timer"   emit_unit_ver_timer
+  install -d -m 755 "$(dirname "$TMPF")" && put 644 "$TMPF" emit_tmpfiles
+  systemd-tmpfiles --create "$TMPF" >/dev/null 2>&1
+  if [ -d "$RUNDIR" ] && runuser -u asterisk -- test -w "$RUNDIR"; then
+    note "RAM folder $RUNDIR ready (made again at every boot)"
+    if [ ! -f "$RUNDIR/viewed" ]; then warn "the page-open marker could not be made; the node keeps its fast keyed check all the time (as before)"
+    elif id www-data >/dev/null 2>&1 && ! runuser -u www-data -- test -w "$RUNDIR/viewed"; then warn "the web server cannot write $RUNDIR/viewed; the red outline may lag up to a second when no panel is shown"; fi
+  else
+    warn "the RAM folder $RUNDIR could not be made; the live files stay in $LOGDIR (as before)"
+  fi
   systemctl daemon-reload || die "systemctl daemon-reload failed"
   systemctl enable connect-lookup-live.service >/dev/null 2>&1 || die "Could not enable the live service"
   systemctl restart connect-lookup-live.service || die "Could not start the live service (see: journalctl -u connect-lookup-live.service)"
@@ -2132,7 +2217,13 @@ do_install() {
   else
     warn "live service is not running. See: journalctl -u connect-lookup-live.service"
   fi
-  if [ -e "$LOGDIR/live.txt" ]; then note "live list: being written"; else warn "live list was not created yet"; fi
+  if [ -n "$(find "$RUNDIR/live.txt" -mmin -1 2>/dev/null)" ]; then
+    note "live list: being written (in RAM)"
+    # the copies earlier versions kept in the log folder are not used any more
+    rm -f "$LOGDIR"/keyed.txt "$LOGDIR"/keyed.tmp "$LOGDIR"/live.txt "$LOGDIR"/live.tmp "$LOGDIR"/monitor.txt "$LOGDIR"/monitor.tmp "$LOGDIR"/direct.txt "$LOGDIR"/direct.tmp
+    rm -rf "$LOGDIR/stats-cache"
+  elif [ -e "$LOGDIR/live.txt" ]; then note "live list: being written"
+  else warn "live list was not created yet"; fi
   local j
   j=$(curl -s -m 10 -L -k "http://localhost/connect-lookup/?json=1" 2>/dev/null)
   if printf '%s' "$j" | grep -q '"sessions"'; then
@@ -2228,6 +2319,8 @@ do_uninstall() {
   fi
   if grep -q "$MARK" "$WEB/index.php" 2>/dev/null; then rm -rf "$WEB"; note "web page removed"; fi
 
+  grep -q "$MARK" "$TMPF" 2>/dev/null && rm -f "$TMPF"
+  rm -rf "$RUNDIR"
   rm -rf "$LOGDIR/stats-cache" "$LOGDIR/topology.json" "$LOGDIR/topology.lock" "$LOGDIR/keyed.txt" "$LOGDIR/keyed.tmp" "$LOGDIR/monitor.txt" "$LOGDIR/monitor.tmp" "$LOGDIR/latest-version.txt" "$LOGDIR/latest-version.txt.tmp" 2>/dev/null
 
   # 4. history is only deleted when asked
@@ -2295,7 +2388,8 @@ say ""
 say "This will:"
 say "  1. Put the web page in $WEB (with an optional panel beside it if the connect app is installed)"
 say "  2. Add six small helper scripts in $CUSTOM"
-say "  3. Add a background service, a daily cleanup job and a daily version check (systemd)"
+say "  3. Add a background service, a daily cleanup job and a daily version check (systemd),"
+say "     and a tiny folder in RAM ($RUNDIR) for the files that change every few seconds"
 say "  4. Add two lines (connpgm and discpgm) to the [$NODE] section of"
 say "     $RPT, after saving a backup copy, and reload app_rpt"
 say "  5. Add a Full control / Read-only switch at the top of the panel and offer to set its"
