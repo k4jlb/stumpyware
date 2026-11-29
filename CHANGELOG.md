@@ -3,6 +3,30 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-11-29 (version 1.7.0)
+- New: a built-in panel for nodes that do not have the connect app installed.
+  The panel on the right is now always there: on nodes with the app it is the
+  app, as before; on nodes without it, StumpyWare puts in its own panel with the
+  same look and buttons (Connect, Disconnect, Monitor, Local Mon, DTMF,
+  Permanent, Node Stats, the status table and Favorites). The Full control /
+  Read-only switch and Quick actions work with it the same way. A faint
+  "SW 1.7.0" in its bottom right corner shows which panel you have.
+- New: a Restart Asterisk button in the built-in panel (Full control only).
+  Restarting drops all links for a moment; the node reports to the stats site
+  again a few minutes later.
+- The installer decides at install time which panel to use. Run it again after
+  you add or remove the connect app and it switches panels, taking your
+  favorites along (it never overwrites a favorites list that already has
+  favorites) and keeping a safety copy in /var/lib/connect-lookup/panel/.
+- Fixed: the Full control switch sometimes needed two clicks. A tab that had
+  been open a while (or that Edge had put to sleep) could show an old setting.
+  The switch now checks the node when you click it, and again when you come
+  back to the tab. This is the only change on nodes that have the connect app.
+- License: the installer and the built-in panel's files now carry the GPL-3.0
+  notice, and README.md has a License section.
+- The left side of the page (Connected now, Last 24 hours, logging and look-ups)
+  is unchanged.
+
 ## 2026-11-29 (version 1.6.0)
 - New: Quick actions. A row of your own buttons in the panel, just above
   Favorites. Each button sends a DTMF code to this node (for example `*696`, sent

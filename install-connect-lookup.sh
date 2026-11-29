@@ -11,10 +11,19 @@
 #  Remove:      sudo bash install-connect-lookup.sh --uninstall
 #
 #  Run it with --help for the options.
+#
+#  StumpyWare - Copyright (C) 2026 K4JLB
+#  This program is free software: you can redistribute it and/or modify it
+#  under the terms of the GNU General Public License as published by the Free
+#  Software Foundation, either version 3 of the License, or (at your option)
+#  any later version. It is distributed in the hope that it will be useful,
+#  but WITHOUT ANY WARRANTY; without even the implied warranty of
+#  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General
+#  Public License for details: the LICENSE file, or https://www.gnu.org/licenses/
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.6.0"
+VERSION="1.7.0"
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
 CUSTOM=/etc/asterisk/custom
@@ -27,6 +36,11 @@ MACRODIR=$CARDDIR/macros   # the Quick actions lists (on the SD card), owned by 
 MACROS=$MACRODIR/macros-   # the list of each node: $MACROS<node>.txt (never overwritten by an update)
 MACROQ=$RUNDIR/macro-q   # a button press from the page waits here (in RAM) until the quick-actions service runs it
 WEB=/var/www/html/connect-lookup
+FBWEB=$WEB/panel   # the built-in panel page: used ONLY on a node without the connect app
+FBRUN=/run/connect-lookup-panel   # the built-in panel's status file (in RAM), made by its service
+FBDATA=$CARDDIR/panel   # the built-in panel's own Full control / Read-only setting, owned by the web server
+FBDB=$FBDATA/settings.db
+FBPATH=/connect-lookup/panel/   # what panel.txt holds while the built-in panel is used
 RPT=/etc/asterisk/rpt.conf
 UNITDIR=/etc/systemd/system
 BK=/var/backups/connect-lookup
@@ -1756,12 +1770,19 @@ function poll(){
       form.hidden = true; show(s); say('Saved.'); reloadPanel();
     }).catch(function(){ say('Could not reach the node. Try again.'); });
   }
-  btn.addEventListener('click', function(){
+  // 1.7: read the switch from the node at the click (another tab, or a tab Edge put to sleep, may be showing an old state)
+  function act(){
     if (!st) return;
     if (!st.canChange) { say(btn.title); return; }
     if (st.full || st.unlocked) { send(''); return; }   // turning OFF never asks; turning ON asks unless this browser is unlocked
     say(''); btn.hidden = true; form.hidden = false; pw.value = ''; pw.focus();
+  }
+  btn.addEventListener('click', function(){
+    if (!st) return;
+    var want = !st.full;   // what the click asks for: the opposite of what this tab shows
+    call().then(function(s){ show(s); if (s && s.enabled && s.full === want) { say(want ? 'Full control is on.' : 'Full control is off (read-only).'); return; } act(); }).catch(act);
   });
+  document.addEventListener('visibilitychange', function(){ if (!document.hidden && form.hidden) load(); });
   form.addEventListener('submit', function(e){ e.preventDefault(); if (pw.value) send(pw.value); });
   $('permCancel').addEventListener('click', function(){ form.hidden = true; pw.value = ''; say(''); show(st); });
   load();
@@ -2344,6 +2365,998 @@ cmd[] = "rpt cmd %node% ilink 3 3510366"
 CL_EOF_FAVS
 }
 
+emit_fb_page() { cat <<'CL_EOF_FB_PAGE'
+<?php
+// connect-lookup-installer-v1
+// StumpyWare - Copyright (C) 2026 K4JLB. Free software under the GNU General Public License,
+// version 3 or (at your option) any later version, WITHOUT ANY WARRANTY. See the LICENSE file,
+// or https://www.gnu.org/licenses/
+// StumpyWare built-in panel. It is used ONLY on a node where the connect app is not installed: the StumpyWare page shows it on
+// its right side, in the same place and with the same look as that app's page. Written for StumpyWare; it uses none of that app's code.
+// Node status comes from Asterisk through the small panel service (connect-lookup-panel.service, file /run/connect-lookup-panel/status.json).
+const NODE = '@NODE@';
+const VER = '@VERSION@';
+const RUN = '/run/connect-lookup-panel';
+const ASTDB = '/var/lib/asterisk/astdb.txt';
+const ASTDB_LOG = '/var/log/asterisk/' . 'astdb.txt';   // the second usual copy
+const FBDB = '/var/lib/connect-lookup/panel/settings.db';   // the switch's own setting (Full control / Read-only)
+const FAVS = '/var/lib/connect-lookup/panel/favorites.ini';   // this panel's Favorites list (label[] / cmd[] pairs, the usual node-panel layout)
+
+function h($s) { return htmlspecialchars((string)$s, ENT_SUBSTITUTE | ENT_QUOTES | ENT_HTML5, 'UTF-8'); }
+// this node's own line in astdb.txt: [callsign, description, location]
+function own_info() {
+    foreach ([ASTDB, ASTDB_LOG] as $f) {
+        $fh = @fopen($f, 'r');
+        if (!$fh) continue;
+        while (($l = fgets($fh)) !== false) {
+            if (strncmp($l, NODE . '|', strlen(NODE) + 1) !== 0) continue;
+            $p = explode('|', rtrim($l, "\r\n"));
+            fclose($fh);
+            return [trim($p[1] ?? ''), trim($p[2] ?? ''), trim($p[3] ?? '')];
+        }
+        fclose($fh);
+    }
+    return ['', '', ''];
+}
+// CPU temperature line (shown at the top right of the panel), or '' where the node has no temperature sensor
+function cpu_temp() {
+    $c = 0;
+    $zs = getenv('CL_THERMAL') ? [getenv('CL_THERMAL')] : ['/sys/class/thermal/thermal_zone0/temp', '/sys/class/thermal/thermal_zone3/temp'];
+    foreach ($zs as $f) { $v = (int)@file_get_contents($f, false, null, 0, 32); if ($v) { $c = $v; break; } }
+    if (!$c) return '';
+    $c /= 1000.0; $f = (int)round($c * 1.8 + 32); $c = (int)round($c);
+    $bg = $f < 130 ? 'background:darkgreen;' : ($f < 150 ? 'background:#660;' : 'background:red;color:yellow;font-weight:bold;');
+    return 'CPU Temp: <span style="' . $bg . '">&nbsp;' . $f . '&deg;F / ' . $c . '&deg;C&nbsp;</span> @ ' . date('H:i');
+}
+
+if (isset($_GET['st'])) {
+    // the status for the Connection Status table; also tells the panel service that a panel is open (it stops asking Asterisk 30 seconds after the last one)
+    header('Content-Type: application/json'); header('Cache-Control: no-store');
+    $v = RUN . '/viewed'; $m = @filemtime($v);
+    if ($m === false || time() - $m >= 2) @touch($v);
+    $f = RUN . '/status.json';
+    $j = is_readable($f) ? (string)@file_get_contents($f, false, null, 0, 200000) : '';
+    $age = ($j !== '') ? time() - (int)@filemtime($f) : null;
+    if ($j === '' || $age > 8) { echo json_encode(['wait' => 1, 'age' => $age]); exit; }
+    echo $j; exit;
+}
+// true only while the switch is on Full control. The switch settings (panel-access.php, next to the StumpyWare page) must point at
+// this panel's own settings file; anything else counts as Read-only.
+function full_on() {
+    $c = @include dirname(__DIR__) . '/panel-access.php';
+    if (!is_array($c) || ($c['db'] ?? '') !== FBDB || !isset($c['id'], $c['full'])) return false;
+    try {
+        $p = new PDO('sqlite:' . FBDB, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        $p->exec('PRAGMA busy_timeout=2000');
+        $s = $p->prepare('select val from cfg where cfg_id = ?');
+        $s->execute([(int)$c['id']]);
+        return (string)$s->fetchColumn() === (string)(int)$c['full'];
+    } catch (Throwable $e) { return false; }
+}
+
+// ---------- Favorites ----------
+// the node list (astdb.txt: node|call|description|location), the newer of the two usual copies
+function astdb_all() {
+    static $db = null;
+    if ($db !== null) return $db;
+    $db = []; $best = ''; $bm = 0;
+    foreach ([ASTDB, ASTDB_LOG] as $f) { $m = @filemtime($f); if ($m !== false && $m > $bm && @filesize($f) > 100) { $best = $f; $bm = $m; } }
+    $fh = $best !== '' ? @fopen($best, 'r') : false;
+    if ($fh) {
+        while (($l = fgets($fh)) !== false) {
+            $p = explode('|', rtrim($l, "\r\n"));
+            if (count($p) >= 4 && ctype_digit($p[0])) $db[$p[0]] = [$p[1], $p[2], $p[3]];
+        }
+        fclose($fh);
+    }
+    return $db;
+}
+// the first node number (4 to 8 digits) in a cmd[] line
+function cmd_node($c) { return preg_match('/[0-9]{4,8}/', (string)$c, $m) ? $m[0] : ''; }
+// The list as [position => [node, label]], in the order of the file: the [general] section, then this node's own section, then any other.
+// A node that appears twice is shown once (the first time). Returns null if the file is there but cannot be read.
+function fav_list() {
+    if (!file_exists(FAVS)) return [];
+    $ini = @parse_ini_file(FAVS, true);
+    if ($ini === false) return null;
+    $labels = []; $cmds = [];
+    $order = array_keys($ini);
+    usort($order, function ($a, $b) { $r = function ($k) { return $k === 'general' ? 0 : ((string)$k === NODE ? 1 : 2); }; return $r($a) - $r($b); });
+    foreach ($order as $sec) {
+        if (!is_array($ini[$sec])) continue;
+        foreach ((array)($ini[$sec]['label'] ?? []) as $v) $labels[] = trim((string)$v);
+        foreach ((array)($ini[$sec]['cmd'] ?? []) as $v) $cmds[] = trim((string)$v);
+    }
+    $out = []; $seen = [];
+    foreach ($cmds as $i => $c) {
+        $n = cmd_node($c);
+        if ($c === '' || $n === '' || isset($seen[$n])) continue;
+        $seen[$n] = 1;
+        $out[$i] = [$n, $labels[$i] ?? ''];
+    }
+    return $out;
+}
+// EchoLink callsigns the panel service looked up (it can ask Asterisk; this page cannot)
+function el_calls() {
+    static $m = null;
+    if ($m === null) { $j = @file_get_contents(RUN . '/echolink.json', false, null, 0, 200000); $m = is_string($j) ? (json_decode($j, true) ?: []) : []; }
+    return $m;
+}
+// The columns shown for one favorite: [callsign/name, description, location]. The name comes from the label in the file, with what is
+// already in the other columns taken out; when nothing is left the callsign is used. Text that would be shown twice is shown once.
+function fav_cols($node, $label) {
+    $known = astdb_all();
+    if (isset($known[$node])) $row = $known[$node];
+    elseif ((int)$node < 3000000) $row = ['-', '[Unknown node]', '[Check the number]'];
+    else { $calls = el_calls(); $who = (string)($calls[$node] ?? ''); $row = [$who === '' ? '-' : $who, '[EchoLink: ' . (int)substr($node, 1) . ']', '-']; }
+    [$call, $desc, $loc] = $row;
+    $edge = " .,;\n\r\t\v\x00";
+    $clean = function ($t) use ($edge) { return trim(preg_replace('/ {2}/', ' ', (string)$t), $edge); };
+    $name = (string)$label;
+    foreach ([$node, $call, $desc, $loc, ' ,'] as $piece) if ((string)$piece !== '') $name = str_replace((string)$piece, ' ', $name);
+    $call = $clean($call); $name = $clean($name); $desc = $clean($desc); $loc = $clean($loc);
+    $units = ['mhz' => 'MHz', 'MHZ' => 'MHz', 'hz' => 'Hz'];
+    $name = strtr($name, $units); $desc = strtr($desc, $units);
+    $hasCall = $call !== '' && $call !== '-';
+    if ($name === '') $name = $call;
+    elseif ($hasCall && !str_contains($name, $call)) $name = $call . ' ' . $name;
+    $cl = strlen($call);
+    if ($desc === '' && $cl > 2 && strlen($name) > $cl && str_starts_with($name, $call)) { $desc = trim(substr($name, $cl), $edge); $name = $call; }
+    if ($call !== '' && str_contains($name, $call) && str_contains($desc, $call . ' ')) $desc = trim(implode('', explode($call, $desc)), $edge);
+    $long = strlen($name) > 33;
+    return [$long ? substr($name, 0, 33) : $name, $long, $desc, $loc];
+}
+// write the list file in one step (a copy of the old one is kept as favorites.ini.bak); false if it could not be written
+function fav_write(array $lines) {
+    $t = implode("\n", $lines);
+    if (substr($t, -1) !== "\n") $t .= "\n";
+    $tmp = FAVS . '.tmp';
+    if (@file_put_contents($tmp, $t) === false) return false;
+    if (@parse_ini_file($tmp, true) === false) { @unlink($tmp); return false; }
+    if (file_exists(FAVS)) @copy(FAVS, FAVS . '.bak');
+    @chmod($tmp, 0664);
+    return @rename($tmp, FAVS);
+}
+function fav_lines() {
+    if (!file_exists(FAVS)) return ['; Favorites of the StumpyWare built-in panel', '[general]'];
+    $t = @file_get_contents(FAVS);
+    return $t === false ? null : explode("\n", rtrim(str_replace("\r", '', $t), "\n"));
+}
+// Add Favorite / Delete Favorite / Edit Favorite (the form posts to this page). Returns a short message (shown in the message box).
+function fav_post() {
+    $n = trim((string)($_POST['node'] ?? ''));
+    $act = (string)($_POST['Submit'] ?? '');
+    if (!preg_match('/^[1-9][0-9]{0,7}$/', $n)) return 'That is not a valid node number.';
+    $lines = fav_lines();
+    if ($lines === null) return 'The favorites list could not be read.';
+    $isCmd = function ($l) { return preg_match('/^\s*cmd\[\]\s*=/', $l) === 1; };
+    $isLabel = function ($l) { return preg_match('/^\s*label\[\]\s*=\s*".*"\s*$/', $l) === 1; };
+    $isFav = function ($l) { return preg_match('/^\s*cmd\[\]\s*=\s*"rpt cmd %node% ilink 3 ([0-9]{4,8})"\s*$/', $l, $m) ? $m[1] : ''; };
+    if ($act === 'Add Favorite') {
+        $last = -1;
+        foreach ($lines as $i => $l) { if ($isCmd($l)) { if (cmd_node($l) === $n) return "Node $n is already in the Favorites list."; $last = $i; } }
+        $db = astdb_all();
+        [$c, $d, $lo] = $db[$n] ?? ['', '', ''];
+        $pair = ['label[] = "' . str_replace('"', "'", "$c $d, $lo $n") . '"', 'cmd[] = "rpt cmd %node% ilink 3 ' . $n . '"'];
+        if ($last >= 0) array_splice($lines, $last + 1, 0, $pair);
+        else {
+            $g = -1; foreach ($lines as $i => $l) if (preg_match('/^\s*\[general\]\s*$/', $l)) { $g = $i; break; }
+            if ($g < 0) { $lines[] = '[general]'; $g = count($lines) - 1; }
+            array_splice($lines, $g + 1, 0, $pair);
+        }
+        return fav_write($lines) ? "Added node $n to the Favorites list." : 'The favorites list could not be saved.';
+    }
+    if ($act === 'Delete Favorite') {
+        $out = []; $hit = false;
+        foreach ($lines as $i => $l) {
+            if ($isCmd($l) && cmd_node($l) === $n) { $hit = true; if ($out && $isLabel(end($out))) array_pop($out); continue; }
+            $out[] = $l;
+        }
+        if (!$hit) return "Node $n is not in the Favorites list.";
+        return fav_write($out) ? "Removed node $n from the Favorites list." : 'The favorites list could not be saved.';
+    }
+    if ($act === 'Edit Favorite') {
+        $o = trim((string)($_POST['fav_old'] ?? '')); $lab = trim((string)($_POST['fav_label'] ?? '')); $ord = trim((string)($_POST['fav_pos'] ?? ''));
+        if (!preg_match('/^[0-9]{4,8}$/', $o) || !preg_match('/^[0-9]{4,8}$/', $n)) return 'Both node numbers need 4 to 8 digits.';
+        if ($lab === '' || strlen($lab) > 120 || !preg_match('/^[\x20-\x7e]+$/', $lab) || strpos($lab, '"') !== false) return 'The label needs 1 to 120 plain characters, and no quote marks or line breaks.';
+        if (!preg_match('/^[1-9][0-9]*$/', $ord)) return 'The position needs to be a whole number of 1 or more.';
+        $pairs = []; $at = -1;
+        foreach ($lines as $i => $l) {
+            $fn = $isFav($l);
+            if ($fn === '') continue;
+            if ($fn === $n && $fn !== $o) return "Node $n is already in the Favorites list.";
+            if ($i > 0 && $isLabel($lines[$i - 1])) { if ($fn === $o) { if ($at >= 0) return "Node $o is in the list more than once, so nothing was changed."; $at = count($pairs); } $pairs[] = $i - 1; }
+        }
+        if ($at < 0) return "Node $o was not found in the Favorites list.";
+        if ((int)$ord > count($pairs)) return 'The position can be 1 to ' . count($pairs) . '.';
+        $txt = [];
+        foreach ($pairs as $k => $li) $txt[$k] = [$lines[$li], $lines[$li + 1]];
+        $me = ['label[] = "' . $lab . ' ' . $n . '"', 'cmd[] = "rpt cmd %node% ilink 3 ' . $n . '"'];
+        array_splice($txt, $at, 1);
+        array_splice($txt, (int)$ord - 1, 0, [$me]);
+        foreach ($pairs as $k => $li) { $lines[$li] = $txt[$k][0]; $lines[$li + 1] = $txt[$k][1]; }
+        return fav_write($lines) ? "Saved favorite $n (label: $lab, position $ord)." : 'The favorites list could not be saved.';
+    }
+    return 'Bad request.';
+}
+// a browser on another site must not be able to change the list: the form must come from this node's own page
+function same_site() {
+    foreach (['HTTP_ORIGIN', 'HTTP_REFERER'] as $k) {
+        $v = (string)($_SERVER[$k] ?? '');
+        if ($v === '' || $v === 'null') continue;
+        $h = (string)parse_url($v, PHP_URL_HOST); $p = parse_url($v, PHP_URL_PORT);
+        $me = strtolower((string)($_SERVER['HTTP_HOST'] ?? ''));
+        // the same host name (and the same port, when the address has one)
+        return $h !== '' && (strtolower($h . ($p ? ':' . $p : '')) === $me || strtolower($h) === preg_replace('/:\d+$/', '', $me));
+    }
+    return true;
+}
+
+if (isset($_GET['fstats'])) {
+    // ASL stats for one favorite (the Rx% and # Links columns, and the activity color of the # column), asked by the page one favorite at a time
+    header('Content-Type: application/json'); header('Cache-Control: no-store');
+    $n = (string)$_GET['fstats'];
+    if (!preg_match('/^[0-9]{4,7}$/', $n) || (int)$n < 2000 || (int)$n >= 2000000) { echo json_encode(['status' => "Node $n is not a public node, so the stats site has nothing on it"]); exit; }
+    $ctx = stream_context_create(['http' => ['timeout' => 10, 'ignore_errors' => true, 'header' => "User-Agent: StumpyWare\r\n"]]);
+    $raw = @file_get_contents((getenv('CL_STATSURL') ?: 'http://stats.allstarlink.org/api/stats/') . $n, false, $ctx);
+    $code = 0;
+    foreach ((array)($http_response_header ?? []) as $hl) if (preg_match('#^HTTP/\S+\s+(\d{3})#', $hl, $m)) $code = (int)$m[1];
+    if ($raw === false || $code !== 200) { echo json_encode(['status' => 'ASL stats ' . ($code ? "HTTP return code $code" : 'Network response timeout'), 'node' => $n, 'retcode' => $code]); exit; }
+    $r = json_decode($raw);
+    $s = ['node' => $n, 'active' => 0, 'keyed' => '0', 'keyups' => 0, 'txtime' => 0, 'busyPct' => '-', 'linkCnt' => '-', 'wt' => 0];
+    if (isset($r->stats->data)) {
+        $d = $r->stats->data; $up = (int)($d->apprptuptime ?? 0); $tt = (int)($d->totaltxtime ?? 0);
+        $s['keyups'] = (int)($d->totalkeyups ?? 0); $s['txtime'] = $tt;
+        $s['busyPct'] = ($up > 60 && $tt > 10) ? round(100 * $tt / $up) : '-';
+        $s['linkCnt'] = is_countable($d->links ?? null) ? count($d->links) : (is_object($d->links ?? null) ? count((array)$d->links) : 0);
+        $s['keyed'] = !empty($d->keyed) ? '1' : '0';
+    }
+    if (isset($r->node)) { $s['active'] = (($r->node->Status ?? '') === 'Active') ? '1' : '0'; $s['wt'] = $r->node->access_webtransceiver ?? 0; }
+    echo json_encode(['status' => "$n Rx%=" . $s['busyPct'] . ' LCnt=' . $s['linkCnt'], 'stats' => $s]);
+    exit;
+}
+
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['Submit']) && !isset($_GET['cmd'])) {
+    // Add / Delete / Edit Favorite: only on Full control, only from this node's own page. The page is then shown again (as a fresh GET).
+    $fm = !full_on() ? 'Favorites can be changed only on Full control.' : (!same_site() ? 'Bad request.' : fav_post());
+    $here = strtok((string)($_SERVER['REQUEST_URI'] ?? '/connect-lookup/panel/'), '?');
+    if (!preg_match('#^/[A-Za-z0-9/_.-]*$#', $here)) $here = '/connect-lookup/panel/';
+    header('Location: ' . $here . '?m=' . rawurlencode(substr($fm, 0, 200)), true, 303);
+    exit;
+}
+
+if (isset($_GET['cmd'])) {
+    // a button press (Connect, Disconnect, Monitor, Local Mon, DTMF). It is checked here, then left in the panel service's folder;
+    // the service checks it again and gives it to Asterisk. Only on Full control.
+    header('Content-Type: application/json'); header('Cache-Control: no-store');
+    $res = function ($ok, $m) { echo json_encode(['ok' => $ok, 'msg' => $m]); exit; };
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST' || ($_SERVER['HTTP_X_CL_CMD'] ?? '') !== '1') $res(false, 'Bad request.');
+    if (!full_on()) $res(false, 'The buttons work only on Full control.');
+    $a = (string)($_POST['a'] ?? ''); $n = trim((string)($_POST['n'] ?? '')); $pm = ($_POST['p'] ?? '') === '1';
+    $what = ['connect' => 'Linking', 'monitor' => 'Monitoring', 'localmonitor' => 'Local-monitoring'];
+    if (isset($what[$a])) {
+        if (!preg_match('/^[1-9][0-9]{0,6}$/', $n)) $res(false, 'That node number is not valid.');
+        $m = $what[$a] . ' ' . $n . ' on ' . NODE . ($pm ? ' (permanent)' : '') . '...';
+    } elseif ($a === 'disconnect') {
+        if (!preg_match('/^[A-Za-z0-9]{1,7}$/', $n)) $res(false, 'That node number or callsign is not valid.');
+        $m = $n === '0' ? 'Dropping every link of ' . NODE . '...' : 'Dropping ' . $n . ' from ' . NODE . '...';
+    } elseif ($a === 'dtmf') {
+        $n = strtoupper($n);
+        if (!preg_match('/^[0-9A-D*#]{1,10}$/', $n)) $res(false, 'Invalid DTMF command');
+        $m = 'DTMF ' . $n . ' on ' . NODE . '...';
+    } elseif ($a === 'restart') {
+        $n = '';
+        $m = 'Restart Asterisk on ' . NODE . '...';
+    } else $res(false, 'Bad request.');
+    // the service must be running (it writes the status every half second while this panel is open)
+    $mt = @filemtime(RUN . '/status.json');
+    if ($mt === false || time() - $mt > 8) $res(false, 'The panel service on the node is not answering, so nothing was sent.');
+    $id = sprintf('%.6f', microtime(true)) . '-' . bin2hex(random_bytes(4));
+    $t = RUN . '/.cmd-' . $id . '.tmp';
+    $j = json_encode(['a' => $a, 'n' => $n, 'p' => $pm ? 1 : 0, 't' => time()]);
+    if (@file_put_contents($t, $j) === false) $res(false, 'Could not hand the command to the panel service.');
+    @chmod($t, 0644);
+    if (!@rename($t, RUN . '/cmd-' . $id . '.json')) { @unlink($t); $res(false, 'Could not hand the command to the panel service.'); }
+    $res(true, $m);
+}
+if (isset($_GET['temp'])) { header('Content-Type: application/json'); header('Cache-Control: no-store'); echo json_encode(['t' => cpu_temp()]); exit; }
+
+[$call, $desc, $loc] = own_info();
+$title = trim($call . ' ' . $loc);
+if ($title === '') $title = 'Node ' . NODE;
+$title2 = $title . ($desc !== '' ? ' - ' . $desc : '');
+$temp = cpu_temp();
+$full = full_on();
+// the Favorites table: sorted by the column chosen in its heading (?fs=num|node|name|desc|loc, ?fso=a|d), first column by default
+$favs = fav_list();
+$rows = [];
+if ($favs) foreach ($favs as $i => $f) { [$nm, $long, $de, $lo] = fav_cols($f[0], $f[1]); $rows[] = [$i, $f[0], $nm, $de, $lo, $long]; }
+$keys = explode(' ', 'num node name desc loc');
+$fs = in_array($_GET['fs'] ?? '', $keys, true) ? $_GET['fs'] : 'num';
+$asc = ($_GET['fso'] ?? '') !== 'd';
+if (count($rows) > 1) {
+    $ci = array_search($fs, $keys, true);
+    $by = array_column($rows, $ci);
+    $how = $ci === 0 ? SORT_REGULAR : SORT_FLAG_CASE | SORT_STRING;
+    $asc ? asort($by, $how) : arsort($by, $how);
+    $sorted = [];
+    foreach (array_keys($by) as $k) $sorted[] = $rows[$k];
+    $rows = $sorted;
+}
+$msgIn = substr((string)($_GET['m'] ?? ''), 0, 200);
+?>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Node <?php echo h(NODE); ?></title>
+<meta name="viewport" content="initial-scale=0.6, width=device-width">
+<style>
+/* The base look of the panel. The StumpyWare page adds its own panel styling on top of this (panel.css), exactly as it does for the connect app. */
+html{background-color:#1c1c2a;width:100%}
+body{color:#edc;font-family:Verdana,Arial,Helvetica,sans-serif;font-size:12px;font-style:normal;font-weight:normal;line-height:1.25;margin:0 auto 7px;max-width:1800px;min-width:350px;padding:0 5px;text-align:center}
+textarea,input,select{font-family:Verdana,Arial,Helvetica,sans-serif;font-size:12px;font-style:normal;font-weight:normal;line-height:1.25}
+a,a:link,a:visited,.nodeNum{color:#70cc80;text-decoration:none}
+a:hover,a:active,.nodeNum:hover{color:#a8e0b2}
+.nodeNum{cursor:pointer}
+header{background-color:rgba(51,51,119,.75);border-bottom-left-radius:10px;border-bottom-right-radius:10px;color:#a3b3c7;display:inline-block;font-size:125%;padding:3px 7px 4px}
+h2{color:#a3a3c7;font-size:16px;font-style:italic;margin-bottom:.4em;margin-top:.5em}
+p{font-size:13px;margin:.5em auto;max-width:90%}
+small{font-family:"Helvetica Narrow","Arial Narrow",Verdana,Arial,Helvetica,sans-serif;font-size:11px;font-style:normal;font-weight:normal;line-height:1.25}
+table{border-collapse:separate;border-radius:10px;border-spacing:0;clear:both;margin:0 auto;overflow:hidden}
+td{max-width:32em}
+table tr th,table tr td{border-bottom:1px solid #555;border-right:1px solid #555}
+table tr th:first-child,table tr td:first-child{border-left:1px solid #555}
+table tr:first-child th{border-top:1px solid #555}
+table tr:first-child th:first-child{border-top-left-radius:10px}
+table tr:first-child th:last-child{border-top-right-radius:10px}
+table tr:last-child td:first-child{border-bottom-left-radius:10px}
+table tr:last-child td:last-child{border-bottom-right-radius:10px}
+div.twrap{border:2px solid #666;border-radius:12px;display:inline-block;padding:0}
+table.grid{min-width:460px}
+table.grid thead tr{line-height:100%}
+table.grid th,table.grid td{padding:4px}
+table.grid tr.cColor td{background-color:purple;color:yellow}
+table.grid tr.rColor td,table.grid tr.rColor td a{background-color:maroon;color:yellow}
+table.grid tr.lColor td{background-color:green}
+table.grid tr.bColor td{background-color:#660}
+input[type=button],input[type=submit]{border-radius:3px;background-color:#444;color:#fff;margin:2px 1px}
+input[type=button]:hover,input[type=submit]:hover{background-color:#777}
+input[type=button].small,input[type=submit].small,label{font-size:11px}
+input[type=text],input[type=number]{background-color:#262673;border:2px;color:#fff;margin:1px 4px;padding:2px 4px;width:95%}
+input[type=number]{-moz-appearance:textfield}
+#node{border:2px solid hsl(240 40% 60%);font-size:14px;margin:2px;padding:0 2px;width:6em}
+table.favs{margin:0 auto .5em}
+table.favs thead tr{background-color:rgba(51,51,119,.75)}
+table.favs tbody tr{line-height:100%}
+table.favs th,table.favs td{padding:3px}
+table.favs tbody tr:hover,table.grid tbody tr:hover{background-color:rgba(51,51,119,.67)}
+table.grid thead tr{background-color:rgba(51,51,119,.75)}
+h3{color:hsl(270,20%,60%);font-size:14px;margin-bottom:0;margin-top:.75em}
+/* the box for changing a favorite */
+.cl-fe-back{align-items:center;background-color:rgba(0,0,0,.72);display:flex;inset:0;justify-content:center;padding:12px;position:fixed;z-index:1000}
+.cl-fe-back[hidden]{display:none}
+.favEditPanel{background-color:hsl(240,25%,12%);border:3px solid #337;border-radius:10px;box-shadow:0 8px 30px rgba(0,0,0,.75);box-sizing:border-box;padding:12px 16px;text-align:left;width:min(420px,95vw)}
+.favEditPanel h3{color:hsl(240,30%,70%);font-size:16px;margin:0 0 10px;text-align:center}
+.favEditPanel label{color:#edc;display:block;margin-top:7px}
+.favEditPanel input[type=text]{border:2px solid hsl(240 40% 60%);box-sizing:border-box;font-size:14px;margin:2px 0 5px;padding:5px 7px;width:100%}
+.cl-fe-btns{margin-top:10px;text-align:center}
+.cl-fe-btns button{border-radius:3px;background-color:#444;color:#fff;font-family:Verdana,Arial,Helvetica,sans-serif;font-size:12px;font-style:normal;font-weight:normal;line-height:1.25;margin:2px 1px}
+.cl-fe-btns button:hover{background-color:#777}
+form,fieldset{display:inline-block}
+fieldset{border:3px solid #337;border-radius:10px;margin:3px;padding:3px}
+form + h2{margin-top:3px}
+#statmsg{border:3px solid #337;border-radius:10px;color:#ccc;display:inline-block;font-size:.9em;height:4.5em;line-height:1.2;margin:2px;max-width:750px;min-width:460px;overflow-y:scroll;padding:3px;white-space:pre-line}
+#scanmsg{color:#999;font-family:"Lucida Console",Courier,monospace;font-size:.9em;line-height:1.2;margin:2px auto;max-width:95%}
+/* StumpyWare marker: only this built-in panel has it */
+#sw-mark{-webkit-user-select:none;bottom:2px;color:#3a3a3a;font-family:system-ui,sans-serif;font-size:10px;font-style:normal;font-weight:normal;pointer-events:none;position:fixed;right:4px;user-select:none}
+.cl-now{text-decoration:underline}
+</style>
+</head>
+<body>
+<header>
+<a href="./" class="title"><?php echo h($title); ?></a>
+</header>
+<br>
+<h2 class="cl-sec">Connection Status</h2>
+<div class="twrap"><table id="table_<?php echo h(NODE); ?>" class="grid">
+<thead><tr><th colspan="6"><i><?php echo h($title2); ?></i></th></tr>
+<tr><?php foreach (['&nbsp;&nbsp;Node&nbsp;&nbsp;', 'Node Info', 'Received', 'Dir', 'Connected', 'Mode'] as $th) echo '<th>' . $th . '</th>'; ?></tr></thead>
+<tbody><tr><td colspan="6">Waiting for the node...</td></tr></tbody>
+</table></div><br>
+<?php if ($full) { ?>
+<form action="./" method="post" id="nodeForm"><fieldset>
+<input name="fav_old" id="cl-fav-old" type="hidden" value=""><input name="fav_label" id="cl-fav-label" type="hidden" value=""><input name="fav_pos" id="cl-fav-pos" type="hidden" value="">
+<label for="node">Node#</label><input id="node" name="node" type="text" maxlength="10" inputmode="tel" pattern="[0-9A-Da-d*#]*" value="">
+<input data-a="connect" type="button" value="Connect">
+<input data-a="disconnect" type="button" value="Disconnect">
+<input data-a="monitor" type="button" value="Monitor">
+<br>
+<input class="small" type="submit" value="Add Favorite" name="Submit">
+<input class="small" type="button" value="Edit Favorite" id="favedit">
+<input class="small" type="submit" value="Delete Favorite" name="Submit" id="favdel">
+<input data-a="localmonitor" type="button" value="Local Mon">
+<input data-a="dtmf" type="button" value="DTMF">
+<br>
+<span style="white-space:nowrap"><input type="checkbox" id="permanent"><label for="permanent">Permanent</label>&nbsp;
+<input id="autodisc" type="checkbox"><label for="autodisc">Drop links first</label>&nbsp;
+<input id="automondisc" type="checkbox"><label for="automondisc">Drop links before monitoring</label></span>
+
+<div id="cl-fe" class="cl-fe-back" hidden>
+<div role="dialog" aria-label="Change a favorite" aria-modal="true" class="favEditPanel">
+<h3>Change a favorite</h3>
+<label for="cl-fe-node">Node</label>
+<input id="cl-fe-node" type="text" maxlength="8" inputmode="numeric" pattern="[0-9]*">
+<label for="cl-fe-pos">Position in the list</label>
+<input id="cl-fe-pos" type="number" step="1" min="1">
+<label for="cl-fe-label">Label</label>
+<input id="cl-fe-label" type="text" maxlength="120">
+<div class="cl-fe-btns">
+<button id="favsave" class="small" name="Submit" value="Edit Favorite" type="submit">Save &amp; Close</button>
+<input id="favcancel" class="small" value="Cancel" type="button">
+</div></div></div>
+</fieldset></form>
+<?php } ?>
+<h2>Favorites</h2>
+<?php
+if ($favs === null) echo '<p>The favorites list (' . h(FAVS) . ') could not be read. Check its layout and permissions.</p>' . "\n";
+elseif (!$rows) echo '<p>No Favorites have yet been added</p>' . "\n";
+else {
+    // heading: the first five columns sort the list (the page is shown again sorted); Rx% and LCnt sort it here in the browser
+    $hd = explode('|', '#|Node|Name|Desc|Location');
+    echo '<table id="favs" class="favs"><thead><tr>';
+    foreach ($hd as $k => $t) {
+        if (count($rows) > 1) {
+            $cur = $fs === $keys[$k];
+            $t = '<a href="./?fs=' . $keys[$k] . '&amp;fso=' . (($cur && $asc) ? 'd' : 'a') . '">' . h($t) . '</a>' . ($cur ? '<span class="arrow">' . ($asc ? '&#9650;' : '&#9660;') . '</span>' : '');
+        }
+        echo '<th>' . $t . "</th>\n";
+    }
+    foreach ([5 => 'Rx%', 6 => 'LCnt'] as $col => $word) echo '<th><small><a data-sort="' . $col . '" href="#">' . $word . '<span id="cl-arrow' . $col . '"></span></a></small></th>' . "\n";
+    echo "</tr></thead>\n";
+    foreach ($rows as $r) {
+        [$i, $n, $nm, $de, $lo, $long] = $r;
+        $nmh = h($nm) . ($long ? '&hellip;' : '');
+        $pos = array_search($i, array_keys($favs), true) + 1;
+        echo '<tr><td>' . h($i) . "</td>\n";
+        echo '<td class="nodeNum" data-fav-label="' . h($nm) . '" data-fav-pos="' . $pos . '">' . h($n) . "</td>\n";
+        echo '<td>' . (((int)$n >= 2000 && (int)$n < 3000000) ? '<a href="http://stats.allstarlink.org/stats/' . h($n) . '" target="stats">' . $nmh . '</a>' : $nmh) . "</td>\n";
+        echo '<td>' . ($de === '' ? '-' : h($de)) . "</td>\n<td>" . ($lo === '' ? '-' : h($lo)) . "</td>\n<td>&nbsp;</td>\n<td>&nbsp;</td>\n</tr>\n";
+    }
+    echo "</table>\n";
+}
+?>
+<p id="scanmsg"></p><div id="statmsg"><?php echo h($msgIn); ?></div><br>
+<?php if ($temp !== '') echo '<span id="cputemp">' . $temp . '</span>&ensp;|&ensp;' . "\n"; ?>
+<input class="small" type="button" value="Node Stats" id="cl-nstats">
+<?php if ($full) echo '<input class="small" type="button" value="Restart Asterisk" id="astrestart">' . "\n"; ?>
+<div id="sw-mark">SW <?php echo h(VER); ?></div>
+<script>
+(function(){
+  var NODE = '<?php echo h(NODE); ?>';
+  var $ = function(id){ return document.getElementById(id); };
+  var tb = document.querySelector('table.grid > tbody');
+  var logBox = $('statmsg');
+  var sig = '', lastState = '';
+  var rnode = $('node'), perm = $('permanent');
+  var ns = $('cl-nstats'); if (ns) ns.addEventListener('click', function(){ window.open('https://stats.allstarlink.org/stats/' + NODE, 'stats'); });
+  function esc(s){ return String(s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+  function two(n){ return (n < 10 ? '0' : '') + n; }
+  // seconds since the station last transmitted, as hours:minutes:seconds, or Never
+  function ago(t){ t = Number(t); if (!(t >= 0)) return 'Never'; return two(Math.floor(t / 3600)) + ':' + two(Math.floor(t / 60) % 60) + ':' + two(t % 60); }
+  // the message box keeps a short log (newest at the bottom); the connection state is noted only when it changes
+  function say(t){
+    if (!logBox) return;
+    var lines = (logBox.textContent ? logBox.textContent.split('\n') : []).concat([t]);
+    logBox.textContent = lines.slice(Math.max(0, lines.length - 50)).join('\n');
+    logBox.scrollTop = 1e9;
+  }
+  function state(t){ if (t !== lastState) { lastState = t; say(t); } }
+  function modeText(m){ return m === 'R' ? 'Receive only' : m === 'T' ? 'Transceive' : m === 'C' ? 'Connecting' : String(m); }
+  function draw(d){
+    var L = Array.isArray(d.links) ? d.links : [];
+    // the table is built again only when something other than the two times changed; otherwise just the times are updated
+    var s = JSON.stringify([d.rx, d.tx, d.nl, d.na, L.map(function(x){ return [x.n, x.info, x.st, x.ip, x.dir, x.k, x.m, x.c, Number(x.lk) >= 0]; })]);
+    if (s !== sig) {
+      sig = s;
+      var h = '', cos = d.rx == 1, ptt = d.tx == 1;
+      if (cos && ptt) h += '<tr class="bColor"><td>' + esc(NODE) + '</td><td colspan="2">Receiving and transmitting</td><td colspan="3"></td></tr>';
+      else if (cos) h += '<tr class="lColor"><td>' + esc(NODE) + '</td><td>Receiving</td><td colspan="4"></td></tr>';
+      else if (ptt) h += '<tr class="tColor"><td>' + esc(NODE) + '</td><td>Transmitting</td><td colspan="4"></td></tr>';
+      else h += '<tr class="gColor"><td>' + esc(NODE) + '</td><td>Idle</td>' + '<td colspan="4"></td></tr>';
+      if (!L.length) h += '<tr><td colspan="6">Not linked to any node</td></tr>';
+      L.forEach(function(x, i){
+        var n = String(x.n);
+        h += '<tr' + (x.k == 1 ? ' class="rColor"' : (x.m === 'C' ? ' class="cColor"' : '')) + '>';
+        h += '<td id="t' + esc(NODE) + 'c0r' + i + '" class="nodeNum">' + esc(n) + '</td>';
+        if (x.info) h += '<td>' + (x.st == 1 ? '<a href="https://stats.allstarlink.org/stats/' + encodeURIComponent(n) + '" target="stats">' + esc(x.info) + '</a>' : esc(x.info)) + '</td>';
+        else h += '<td>' + esc(x.ip) + '</td>';
+        h += '<td id="lkey' + i + '">' + ago(x.lk) + '</td><td>' + esc(x.dir) + '</td><td id="elap' + i + '">' + esc(x.el) + '</td><td>' + esc(modeText(x.m)) + '</td></tr>';
+      });
+      if (L.length > 1) h += '<tr><td colspan="6">' + L.length + ' nodes linked (' + esc(d.na) + ' direct, ' + esc(d.nl) + ' adjacent)</td></tr>';
+      tb.innerHTML = h;
+    } else {
+      L.forEach(function(x, i){
+        var a = document.getElementById('lkey' + i), b = document.getElementById('elap' + i), t1 = ago(x.lk), t2 = String(x.el);
+        if (a && a.textContent !== t1) a.textContent = t1;
+        if (b && b.textContent !== t2) b.textContent = t2;
+      });
+    }
+  }
+  var busy = false;
+  function poll(){
+    if (busy || document.hidden || !tb) return;
+    busy = true;
+    fetch('?st=1', {cache: 'no-store'}).then(function(r){ return r.json(); }).then(function(d){
+      if (d && d.err) state('Error: ' + d.err);
+      else if (d && d.wait) state('Waiting for the panel service on the node...');
+      else if (d && d.node) { state('Live'); draw(d); favLinked(Array.isArray(d.lnodes) ? d.lnodes.map(String) : []); }
+    }).catch(function(){ state('Could not reach the node.'); }).then(function(){ busy = false; });
+  }
+  // the buttons (only there on Full control). The answer goes to the message box under the panel, as in the connect app.
+  function send(a, n){
+    var b = new URLSearchParams(); b.set('a', a); b.set('n', n); b.set('p', perm && perm.checked && a !== 'disconnect' && a !== 'dtmf' ? '1' : '0');
+    fetch('?cmd=1', {method: 'POST', cache: 'no-store', credentials: 'same-origin', headers: {'X-CL-Cmd': '1'}, body: b})
+      .then(function(r){ return r.json(); }).then(function(j){ say(j && j.msg ? j.msg : 'No answer from the node.'); })
+      .catch(function(){ say('Error response from server.'); });
+  }
+  function press(a){
+    if (!rnode) return;
+    var v = rnode.value.trim();
+    if (a === 'dtmf') { if (!v) { alert('Type a DTMF code in the Node# box first.'); return; } }
+    else if (a === 'disconnect') { if (!v) { alert('Type the node number to disconnect in the Node# box first.'); return; } }
+    else if (Number(v) < 1) { alert('Type a valid node number in the Node# box first.'); return; }   // as in the connect app: other wrong entries are refused by the node
+    send(a, v);
+  }
+  // Restart Asterisk (under the Favorites list, Full control only): Asterisk restarts and the node's links drop; the status table comes back by itself
+  var rst = document.getElementById('astrestart');
+  if (rst) rst.addEventListener('click', function(){ send('restart', ''); });
+  var form = document.getElementById('nodeForm');
+  if (form) form.addEventListener('click', function(e){ var t = e.target; if (t && t.getAttribute && t.getAttribute('data-a')) press(t.getAttribute('data-a')); });
+  // a node number in the Connection Status table: one click puts it in the Node# box, a double click disconnects it
+  if (tb) {
+    tb.addEventListener('click', function(e){ var c = e.target.closest ? e.target.closest('td.nodeNum') : null; if (c && rnode) rnode.value = c.textContent.trim(); });
+    tb.addEventListener('dblclick', function(e){ var c = e.target.closest ? e.target.closest('td.nodeNum') : null; if (c && rnode) { rnode.value = c.textContent.trim(); press('disconnect'); } });
+  }
+  // ---------- Favorites ----------
+  var ftbl = $('favs'), scanBox = $('scanmsg');
+  var fcells = ftbl ? ftbl.querySelectorAll('td.nodeNum') : [];
+  // the Node column: this node itself dark blue, a favorite that is linked right now green
+  var lastLinked = null;
+  function favLinked(ln){
+    var k = ln.join(',');
+    if (k === lastLinked) return;
+    lastLinked = k;
+    for (var i = 0; i < fcells.length; i++) {
+      var n = fcells[i].textContent.trim();
+      fcells[i].style.backgroundColor = n === NODE ? '#003377' : (ln.indexOf(n) >= 0 ? '#005010' : 'transparent');
+    }
+  }
+  // one click on a favorite's node number puts it in the Node# box (and remembers it for Edit Favorite); a double click connects it
+  var picked = null;
+  function pick(c){ if (!rnode) return; rnode.value = c.textContent.trim(); picked = c; }
+  if (ftbl) {
+    ftbl.addEventListener('click', function(e){
+      var a = e.target.closest ? e.target.closest('a[data-sort]') : null;
+      if (a) { e.preventDefault(); sortStats(Number(a.getAttribute('data-sort'))); return; }
+      var c = e.target.closest ? e.target.closest('td.nodeNum') : null; if (c) pick(c);
+    });
+    ftbl.addEventListener('dblclick', function(e){ var c = e.target.closest ? e.target.closest('td.nodeNum') : null; if (c && rnode) { pick(c); press('connect'); } });
+  }
+  // Rx% and LCnt headings: sort the rows here (largest first, a second click turns it round); rows with no number stay at the end
+  var sCol = -1, sAsc = true;
+  function sortStats(col){
+    if (!ftbl || !ftbl.tBodies.length || ftbl.tBodies[0].rows.length < 2) return;
+    if (sCol === col) sAsc = !sAsc; else { sCol = col; sAsc = false; }
+    var tb2 = ftbl.tBodies[0], list = Array.prototype.slice.call(tb2.rows).map(function(r, i){ var v = parseFloat(r.cells[col] ? r.cells[col].textContent.trim() : ''); return {r: r, i: i, v: v, x: isNaN(v)}; });
+    list.sort(function(a, b){ if (a.x || b.x) return a.x && b.x ? a.i - b.i : (a.x ? 1 : -1); return a.v === b.v ? a.i - b.i : (sAsc ? a.v - b.v : b.v - a.v); });
+    list.forEach(function(o){ tb2.appendChild(o.r); });
+    [5, 6].forEach(function(k){ var sp = $('cl-arrow' + k); if (sp) sp.textContent = k === col ? (sAsc ? '\u25B2' : '\u25BC') : ''; });
+  }
+  // Edit Favorite: a box to change the node number, its place in the list and its label
+  var modal = document.getElementById('cl-fe');
+  function findPicked(){
+    var v = rnode ? rnode.value.trim() : '';
+    if (picked && v && picked.textContent.trim() === v) return true;
+    for (var i = 0; i < fcells.length; i++) if (v && fcells[i].textContent.trim() === v) { pick(fcells[i]); return true; }
+    return false;
+  }
+  function closeEdit(){ if (modal) modal.hidden = true; }
+  var eb = document.getElementById('favedit');
+  if (eb && modal) eb.addEventListener('click', function(){
+    if (!findPicked()) { alert('Click a favorite\'s node number first, then Edit Favorite.'); return; }
+    var en = document.getElementById('cl-fe-node'), el = document.getElementById('cl-fe-label'), eo = document.getElementById('cl-fe-pos');
+    en.value = picked.textContent.trim(); el.value = picked.getAttribute('data-fav-label') || ''; eo.value = picked.getAttribute('data-fav-pos') || '';
+    modal.hidden = false; en.focus(); en.select();
+  });
+  if (modal) modal.addEventListener('click', function(e){ if (e.target === modal) closeEdit(); });
+  var cb = document.getElementById('favcancel'); if (cb) cb.addEventListener('click', closeEdit);
+  window.onkeydown = function(ev){ if (ev.key !== 'Escape' || !modal || modal.hidden) return; closeEdit(); };
+  var sv = document.getElementById('favsave');
+  if (sv) sv.addEventListener('click', function(e){
+    var nn = document.getElementById('cl-fe-node').value.trim(), nl = document.getElementById('cl-fe-label').value.trim(), no = document.getElementById('cl-fe-pos').value.trim();
+    if (!/^[0-9]{4,8}$/.test(nn)) { e.preventDefault(); alert('The node number needs 4 to 8 digits.'); return; }
+    if (!nl || nl.length > 120 || /["\r\n]/.test(nl)) { e.preventDefault(); alert('The label needs 1 to 120 characters, and no quote marks or line breaks.'); return; }
+    if (!/^[1-9][0-9]*$/.test(no)) { e.preventDefault(); alert('The position needs to be a whole number of 1 or more.'); return; }
+    document.getElementById('cl-fav-old').value = picked ? picked.textContent.trim() : '';
+    document.getElementById('cl-fav-label').value = nl; document.getElementById('cl-fav-pos').value = no;
+    rnode.value = nn;
+  });
+  var db = document.getElementById('favdel');
+  if (db) db.addEventListener('click', function(e){ var v = rnode ? rnode.value.trim() : ''; if (!v || !confirm('Remove node ' + v + ' from the Favorites list?')) e.preventDefault(); });
+  // ASL stats for the favorites, one node at a time (the stats site allows about 30 questions a minute from a node):
+  // quickly at first, then more slowly the longer the page stays open, and never the same node more than about every 30 seconds
+  var sIdx = 0, sCnt = 0, tx = {}, mark = null;
+  function favNodes(){ var a = []; for (var i = 0; i < fcells.length; i++) { var n = Number(fcells[i].textContent.trim()); if (n >= 2000 && n < 3000000) a.push(String(n)); } return a; }
+  function gap(total){ return sCnt > 9000 ? 10000 : sCnt > 4000 ? 6000 : sCnt > 600 ? 4000 : sCnt > 200 ? 3000 : (sCnt > 2 * total || sCnt > 20) ? 2000 : 1000; }
+  function hsl(hue, sat, light){ return 'hsl(' + hue + ' ' + sat + '% ' + light + '%)'; }
+  function shade(v, lo, hi){ v = Math.max(0, Math.min(100, v)); return Math.round(v * (hi - lo) / 100 + lo); }
+  function nextStats(ms){ setTimeout(askFavStats, ms); }
+  function askFavStats(){
+    var list = favNodes(); if (!list.length) return;
+    if (document.hidden) { nextStats(2000); return; }
+    if (sIdx >= list.length) sIdx = 0;
+    var n = list[sIdx]; sCnt++;
+    fetch('?fstats=' + encodeURIComponent(n), {cache: 'no-store'}).then(function(r){ if (!r.ok) throw r.status; return r.json(); }).then(function(j){
+      if (!j.stats) {
+        if (j.retcode == 404) { if (scanBox) scanBox.textContent = 'The stats site does not know node ' + j.node + '.'; sIdx++; nextStats(gap(list.length)); return; }
+        if (j.retcode != 429) { if (scanBox) scanBox.textContent = (j.status || '') + ' (asking again in 15 s)'; sIdx++; }
+        nextStats(15000); return;
+      }
+      sIdx++;
+      paint(j.stats, j.status);
+      var t = gap(list.length);
+      if (t * list.length < 30000 && sCnt >= 2 * list.length) t = 30000 / list.length;
+      nextStats(t);
+    }).catch(function(e){ say('The stats site did not answer (' + e + '); asking again in 15 s.'); nextStats(15000); });
+  }
+  // the # column: red when the favorite is transmitting (fading as its activity drops), dark green when it is up, plain when it is not;
+  // Rx% (green) and LCnt (blue) get deeper colors for bigger numbers
+  function paint(st, status){
+    var now = Math.floor(Date.now() / 1000), n = String(st.node);
+    for (var i = 0; i < fcells.length; i++) {
+      if (fcells[i].textContent.trim() !== n) continue;
+      var row = fcells[i].parentNode, c0 = row.cells[0], o = tx[n];
+      if (!o || st.keyups < o.cnt || st.txtime < o.tt) o = tx[n] = {cnt: st.keyups, tt: st.txtime, t: 0, avg: 0};
+      var kd = st.keyups - o.cnt, td = st.txtime - o.tt, dt = now - o.t;
+      if (td > 2 * dt || kd > dt / 3) kd = td = 0;
+      o.t = now;
+      var p = dt > 0 ? Math.min(Math.round(td / dt * 100), 100) : 0;
+      o.avg = st.keyed == 1 ? 100 : (o.avg + p > 2 ? Math.round(o.avg / 2 + p / 2) : 0);
+      if (mark) mark.classList.remove('cl-now');
+      mark = c0; c0.classList.add('cl-now');
+      if (scanBox) scanBox.textContent = c0.textContent + ': ' + status + ((st.keyed != 1 && o.avg) ? ' Tx%=' + o.avg + ' ' + kd + '/' + td : '');
+      c0.style.backgroundColor = o.avg > 5 ? hsl(0, 100, shade(o.avg, 15, 29)) : (st.active != 1 ? 'transparent' : hsl(150, 50, st.wt == 1 ? 20 : 15));
+      var bc = row.cells[5], lc = row.cells[6];
+      bc.textContent = st.busyPct; bc.style.backgroundColor = st.busyPct > 2 ? hsl(125, 40, shade(2 * st.busyPct, 10, 30)) : 'transparent';
+      lc.textContent = st.linkCnt; lc.style.backgroundColor = st.linkCnt > 2 ? hsl(240, 40, shade(3 * st.linkCnt, 15, 30)) : 'transparent';
+      o.cnt = st.keyups; o.tt = st.txtime;
+    }
+  }
+  if (ftbl) setTimeout(askFavStats, 250);
+  poll();
+  setInterval(poll, 500);
+  document.addEventListener('visibilitychange', function(){ if (!document.hidden) poll(); });
+  // the CPU temperature line is read again once a minute
+  var ct = document.getElementById('cputemp');
+  if (ct) setInterval(function(){ if (document.hidden) return; fetch('?temp=1', {cache: 'no-store'}).then(function(r){ return r.json(); }).then(function(j){ if (j && typeof j.t === 'string' && j.t) ct.innerHTML = j.t; }).catch(function(){}); }, 60000);
+})();
+</script>
+</body>
+</html>
+CL_EOF_FB_PAGE
+}
+
+emit_fb_ami() { cat <<'CL_EOF_FB_AMI'
+#!/usr/bin/php
+<?php
+// connect-lookup-installer-v1
+// StumpyWare - Copyright (C) 2026 K4JLB. Free software under the GNU General Public License,
+// version 3 or (at your option) any later version, WITHOUT ANY WARRANTY. See the LICENSE file,
+// or https://www.gnu.org/licenses/
+// StumpyWare built-in panel, status reader (used ONLY on a node where the connect app is not installed).
+// Runs as the asterisk user. It logs in to this node's Asterisk Manager port with the login in /etc/asterisk/manager.conf
+// (the same way other node panels do) and, every half second while the built-in panel is open in a browser, asks Asterisk
+// for this node's link status (RptStatus XStat and SawStat). The answer is written to /run/connect-lookup-panel/status.json,
+// which the panel page reads. Nothing is sent to Asterisk while no panel is open (it checks again every half second).
+// It also runs the panel's buttons (Connect, Disconnect, Monitor, Local Mon, DTMF): the page leaves each press in that folder
+// as a small file; it is checked again here and runs only while the switch is on Full control.
+declare(strict_types=1);
+error_reporting(E_ALL & ~E_WARNING & ~E_NOTICE & ~E_DEPRECATED);
+const NODE = '@NODE@';
+$RUN = getenv('CL_FBRUN') ?: '/run/connect-lookup-panel';
+$MGR = getenv('CL_MGR') ?: '/etc/asterisk/manager.conf';
+$DBS = array_map(function ($d) { return $d . '/astdb.txt'; }, ['/var/lib/asterisk', '/var/log/asterisk']);
+$SETDB = getenv('CL_FBDB') ?: '/var/lib/connect-lookup/panel/settings.db';   // the switch's own setting (2 = Full control)
+$FAVS = getenv('CL_FBFAVS') ?: '/var/lib/connect-lookup/panel/favorites.ini';   // the panel's Favorites list (only read here)
+
+// manager.conf: the port and address from [general], and the first user section that has a secret
+function mgr_cfg(string $f): array {
+    $t = @file($f, FILE_IGNORE_NEW_LINES);
+    if ($t === false) return ['err' => "Cannot read $f"];
+    $sec = ''; $g = []; $user = ''; $pass = '';
+    foreach ($t as $l) {
+        $l = trim(preg_replace('/(?<!\\\\);.*$/', '', $l));
+        if ($l === '' || $l[0] === '#') continue;
+        if (preg_match('/^\[([^\]]+)\]/', $l, $m)) { $sec = trim($m[1]); continue; }
+        if (!preg_match('/^([A-Za-z0-9_]+)\s*=>?\s*(.*)$/', $l, $m)) continue;
+        $k = strtolower($m[1]); $v = trim($m[2]);
+        if ($sec === 'general') $g[$k] = $v;
+        elseif ($sec !== '' && $k === 'secret' && $user === '' && $v !== '') { $user = $sec; $pass = $v; }
+    }
+    if (isset($g['enabled']) && !preg_match('/^(yes|true|y|t|1|on)$/i', $g['enabled'])) return ['err' => 'The Asterisk Manager is turned off in manager.conf'];
+    $host = $g['bindaddr'] ?? '127.0.0.1';
+    if ($host === '' || $host === '0.0.0.0' || $host === '::') $host = '127.0.0.1';
+    $port = (int)($g['port'] ?? 5038);
+    if ($user === '' || $port < 1 || $port > 65535) return ['err' => 'No Asterisk Manager login was found in manager.conf'];
+    return ['host' => $host, 'port' => $port, 'user' => $user, 'pass' => $pass];
+}
+
+// one request; returns the lines of the answer that carries our ActionID, or false (connection lost or no answer in 5 seconds)
+function ami_req($fp, array $lines) {
+    static $n = 0;
+    $id = 'clfb' . getmypid() . '-' . (++$n);
+    $out = '';
+    foreach ($lines as $l) $out .= $l . "\r\n";
+    if (@fwrite($fp, $out . 'ActionID: ' . $id . "\r\n\r\n") === false) return false;
+    $t0 = time();
+    while (time() - $t0 < 6) {
+        $pk = [];
+        while (true) {
+            $l = @fgets($fp, 8192);
+            if ($l === false) { $md = stream_get_meta_data($fp); if ($md['timed_out'] || $md['eof']) return false; continue; }
+            $l = rtrim($l, "\r\n");
+            if ($l === '') { if ($pk) break; continue; }
+            $pk[] = $l;
+            if (count($pk) > 2000) return false;
+        }
+        if (in_array('ActionID: ' . $id, $pk, true)) return $pk;
+        // anything else (an event, or an answer to an older request) is skipped
+    }
+    return false;
+}
+
+function ami_open(array $c) {
+    $fp = @fsockopen($c['host'], $c['port'], $en, $es, 5);
+    if (!$fp) return [null, 'Could not connect to the Asterisk Manager at ' . $c['host'] . ':' . $c['port']];
+    stream_set_timeout($fp, 5);
+    @fgets($fp, 512);   // the greeting line
+    $r = ami_req($fp, ['Action: Login', 'Username: ' . $c['user'], 'Secret: ' . $c['pass'], 'Events: off']);
+    if ($r === false || !in_array('Response: Success', $r, true)) { @fclose($fp); return [null, 'The Asterisk Manager did not accept the login in manager.conf']; }
+    return [$fp, ''];
+}
+
+// node list from astdb.txt (node|call|description|location), read again when the file changes
+function astdb(array $files): array {
+    static $db = [], $src = '', $mt = 0;
+    $f = ''; $m = 0;
+    foreach ($files as $x) { $y = @filemtime($x); if ($y !== false && $y > $m && @filesize($x) > 100) { $f = $x; $m = $y; } }
+    if ($f === '' || ($f === $src && $m === $mt)) return $db;
+    $db = []; $src = $f; $mt = $m;
+    $fh = @fopen($f, 'r');
+    if ($fh) {
+        while (($l = fgets($fh)) !== false) {
+            $p = explode('|', rtrim($l, "\r\n"));
+            if (count($p) >= 4 && ctype_digit($p[0])) $db[$p[0]] = [$p[1], $p[2], $p[3]];
+        }
+        fclose($fh);
+    }
+    return $db;
+}
+
+// an EchoLink station's callsign from this node's EchoLink list ('-' if it is not known); kept 5 minutes (30 seconds when not known)
+function el_call($fp, string $e): string {
+    static $el = [];
+    if (!isset($el[$e]) || $el[$e][0] < time()) {
+        $c = '-';
+        $r = ami_req($fp, ['Action: Command', 'Command: echolink dbget nodename ' . $e]);
+        if ($r !== false) foreach ($r as $l) {
+            if (preg_match('/^(?:Output: )?' . $e . '\|([^|]*)\|/', $l, $m) && trim($m[1]) !== '') { $c = trim($m[1]); break; }
+        }
+        $el[$e] = [time() + ($c === '-' ? 30 : 300), $c];
+        if (count($el) > 200) array_shift($el);
+    }
+    return $el[$e][1];
+}
+
+// what the Node Info column shows for a connected station: [text, 1 if it gets the stats-site link]
+function info($fp, string $n, array $db): array {
+    if (isset($db[$n])) return [trim($db[$n][0] . ' ' . $db[$n][1] . ' ' . $db[$n][2]), ((int)$n >= 2000 && (int)$n < 3000000) ? 1 : 0];
+    if (ctype_digit($n) && (int)$n >= 3000000) {
+        $e = (string)(int)substr($n, 1);
+        return [el_call($fp, $e) . ' [EchoLink ' . $e . ']', 0];
+    }
+    if (ctype_digit($n)) return ['Unknown node', 0];
+    if (filter_var($n, FILTER_VALIDATE_IP)) return ['Phone portal or web transceiver', 0];
+    if (preg_match('/-P$/', $n)) return ['AllStar phone portal', 0];
+    return ['IaxRpt or web transceiver', 0];
+}
+
+function status($fp, array $x, array $s, array $db): array {
+    $conns = []; $modes = []; $ln = []; $rx = 0; $tx = 0; $nl = ''; $na = '';
+    foreach ($x as $l) {
+        if (strpos($l, 'Conn: ') === 0) {
+            $a = preg_split('/\s+/', trim(substr($l, 6)));
+            if (ctype_digit($a[0]) && (int)$a[0] > 3000000) array_splice($a, 1, 0, ['']);   // EchoLink stations have no address
+            $conns[] = $a;
+        } elseif (preg_match('/^Var: RPT_RXKEYED=(.)/', $l, $m)) $rx = $m[1] === '1' ? 1 : 0;
+        elseif (preg_match('/^Var: RPT_TXKEYED=(.)/', $l, $m)) $tx = $m[1] === '1' ? 1 : 0;
+        elseif (preg_match('/^Var: RPT_NUMLINKS=(.*)$/', $l, $m)) $nl = trim($m[1]);
+        elseif (preg_match('/^Var: RPT_NUMALINKS=(.*)$/', $l, $m)) $na = trim($m[1]);
+        elseif (preg_match('/^LinkedNodes: (.*)$/', $l, $m)) {
+            foreach (preg_split('/,\s*/', trim($m[1])) as $e) {
+                if (strlen($e) < 2) continue;
+                $n = substr($e, 1); $modes[$n] = $e[0];
+                if (ctype_digit($n) && (int)$n >= 2000 && (int)$n < 1000000) $ln[] = $n;
+            }
+        }
+    }
+    $keys = [];
+    foreach ($s as $l) {
+        if (strpos($l, 'Conn: ') !== 0) continue;
+        $a = preg_split('/\s+/', trim(substr($l, 6)));
+        if (count($a) >= 3) $keys[$a[0]] = [$a[1] === '1' ? 1 : 0, is_numeric($a[2]) ? (int)$a[2] : -1];
+    }
+    $heard = []; $never = []; $links = [];
+    foreach ($conns as $a) {
+        $n = (string)$a[0];
+        if ($n === '' || isset($links[$n])) continue;
+        if (count($a) >= 6) { $dir = $a[3]; $el = $a[4]; $st = strtoupper($a[5]); }
+        else { $dir = $a[2] ?? ''; $el = $a[3] ?? ''; $st = (($modes[$n] ?? '') === 'C') ? 'CONNECTING' : 'ESTABLISHED'; }
+        [$it, $sl] = info($fp, $n, $db);
+        $k = $keys[$n] ?? [0, -1];
+        $links[$n] = ['n' => $n, 'info' => $it, 'st' => $sl, 'ip' => (string)($a[1] ?? ''), 'dir' => (string)$dir, 'el' => (string)$el,
+            'lk' => $k[1], 'k' => $k[0], 'm' => $modes[$n] ?? 'Local Monitor', 'c' => $st === 'CONNECTING' ? 1 : 0];
+        if ($k[1] < 0) $never[$n] = $n; else $heard[$n] = $k[1];
+    }
+    // most recently heard first, then the ones never heard (by node number)
+    asort($heard, SORT_NUMERIC);
+    ksort($never, SORT_NATURAL);
+    $out = [];
+    foreach (array_keys($heard) as $n) $out[] = $links[(string)$n];
+    foreach (array_keys($never) as $n) $out[] = $links[(string)$n];
+    return ['t' => time(), 'node' => NODE, 'rx' => $rx, 'tx' => $tx, 'nl' => $nl, 'na' => $na, 'lnodes' => $ln, 'links' => $out];
+}
+
+// true only while the switch is on Full control (the settings file is read, never changed, here)
+function full_on(string $db): bool {
+    try {
+        $p = new PDO('sqlite:' . $db, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::SQLITE_ATTR_OPEN_FLAGS => PDO::SQLITE_OPEN_READONLY]);
+        $p->exec('PRAGMA busy_timeout=2000');
+        return (string)$p->query('select val from cfg where cfg_id = 1')->fetchColumn() === '2';
+    } catch (Throwable $e) { return false; }
+}
+
+// button presses waiting in the folder, oldest first; each file is removed as it is read (at most 20 at a time, the rest are dropped)
+function take_cmds(string $run): array {
+    $fs = glob($run . '/cmd-*.json') ?: [];
+    if (!$fs) return [];
+    sort($fs, SORT_STRING);
+    $out = [];
+    foreach ($fs as $i => $f) {
+        $j = ($i < 20) ? @file_get_contents($f, false, null, 0, 2000) : false;
+        @unlink($f);
+        $o = ($j !== false) ? json_decode((string)$j, true) : null;
+        if (is_array($o)) $out[] = $o;
+    }
+    return $out;
+}
+
+// the Asterisk command for one press, or null if anything about it is not right (or it is older than 15 seconds)
+function cmd_line(array $o): ?string {
+    $a = (string)($o['a'] ?? ''); $n = (string)($o['n'] ?? ''); $pm = (int)($o['p'] ?? 0) === 1; $t = (int)($o['t'] ?? 0);
+    if (abs(time() - $t) > 15) return null;
+    // app_rpt link functions: 3/13 connect (transceive), 2/12 monitor, 8/18 local monitor (the second number of each pair is the permanent one),
+    // 11 disconnect one node, 6 disconnect all
+    $k = ['connect' => [3, 13], 'monitor' => [2, 12], 'localmonitor' => [8, 18]];
+    if (isset($k[$a])) return preg_match('/^[1-9][0-9]{0,6}$/', $n) ? 'rpt cmd ' . NODE . ' ilink ' . $k[$a][$pm ? 1 : 0] . ' ' . $n : null;
+    if ($a === 'disconnect') return preg_match('/^[A-Za-z0-9]{1,7}$/', $n) ? 'rpt cmd ' . NODE . ' ilink ' . ($n === '0' ? 6 : 11) . ' ' . $n : null;
+    if ($a === 'restart') return 'core restart now';
+    if ($a === 'dtmf') return preg_match('/^[0-9A-D*#]{1,10}$/', $n) ? 'rpt fun ' . NODE . ' ' . $n : null;
+    return null;
+}
+
+// the callsigns of the EchoLink stations in the panel's Favorites list, for the panel page (echolink.json; node => callsign or '-')
+function put_el_favs($fp, string $run, string $favs): void {
+    $ini = @parse_ini_file($favs, true);
+    $out = [];
+    if (is_array($ini)) foreach ($ini as $sec) {
+        if (!is_array($sec)) continue;
+        foreach ((array)($sec['cmd'] ?? []) as $c) {
+            if (!preg_match('/[0-9]{4,8}/', (string)$c, $m) || strlen($m[0]) !== 7 || $m[0][0] !== '3' || isset($out[$m[0]])) continue;
+            $out[$m[0]] = el_call($fp, (string)(int)substr($m[0], 1));
+            if (count($out) >= 50) break 2;
+        }
+    }
+    $f = $run . '/echolink.json'; $t = $run . '/.echolink.tmp';
+    if (@file_put_contents($t, json_encode($out)) !== false) { @chmod($t, 0640); @rename($t, $f); }
+}
+
+function put_status(string $run, array $o): void {
+    $f = $run . '/status.json'; $t = $run . '/.status.tmp';
+    if (@file_put_contents($t, json_encode($o, JSON_INVALID_UTF8_SUBSTITUTE)) !== false) { @chmod($t, 0640); @rename($t, $f); }
+}
+
+$fp = null; $last = 0; $used = 0; $errAt = 0; $elAt = 0; $elM = 0;
+while (true) {
+    $t0 = microtime(true);
+    clearstatcache();
+    $q = take_cmds($RUN);
+    if ($q) {
+        if (!full_on($SETDB)) { echo "button press ignored: the switch is not on Full control\n"; $q = []; }
+        elseif (!$fp) {
+            $c = mgr_cfg($MGR);
+            if (!isset($c['err'])) [$fp, $e] = ami_open($c);
+            if (!$fp) { echo "button press not run: no Asterisk Manager connection\n"; $q = []; }
+        }
+        foreach ($q as $o) {
+            $cl = cmd_line($o);
+            if ($cl === null) { echo "button press ignored: not valid\n"; continue; }
+            echo "button press: $cl\n";
+            $used = time();
+            if (ami_req($fp, ['Action: Command', 'Command: ' . $cl]) === false) { @fclose($fp); $fp = null; echo "  no answer from Asterisk\n"; break; }
+            // Asterisk is restarting: this manager connection ends; a new one is made when Asterisk is back (any other press sent in the same instant is dropped)
+            if ($cl === 'core restart now') { @fclose($fp); $fp = null; $last = time(); break; }
+        }
+    }
+    $v = @filemtime($RUN . '/viewed');
+    if ($v === false || time() - $v > 30) {
+        // no panel open: nothing is asked; the manager connection is closed after 5 idle minutes
+        if ($fp && time() - $used > 300) { @fwrite($fp, "Action: Logoff\r\n\r\n"); @fclose($fp); $fp = null; }
+        usleep(500000);
+        continue;
+    }
+    if (!$fp) {
+        if (time() - $last < 3) { usleep(300000); continue; }
+        $last = time();
+        $c = mgr_cfg($MGR);
+        if (isset($c['err'])) { put_status($RUN, ['t' => time(), 'node' => NODE, 'err' => $c['err']]); continue; }
+        [$fp, $e] = ami_open($c);
+        if (!$fp) { put_status($RUN, ['t' => time(), 'node' => NODE, 'err' => $e]); continue; }
+    }
+    $used = time();
+    $x = ami_req($fp, ['Action: RptStatus', 'Command: XStat', 'Node: ' . NODE]);
+    $s = ($x !== false) ? ami_req($fp, ['Action: RptStatus', 'Command: SawStat', 'Node: ' . NODE]) : false;
+    if ($x === false || $s === false) {
+        @fclose($fp); $fp = null;
+        put_status($RUN, ['t' => time(), 'node' => NODE, 'err' => 'Lost the connection to the Asterisk Manager (Asterisk may be restarting)']);
+        continue;
+    }
+    if (in_array('Response: Error', $x, true)) {
+        $msg = 'Asterisk did not give the status of node ' . NODE;
+        foreach ($x as $l) if (strpos($l, 'Message: ') === 0) $msg .= ': ' . substr($l, 9);
+        put_status($RUN, ['t' => time(), 'node' => NODE, 'err' => $msg]);
+    } else {
+        put_status($RUN, status($fp, $x, $s, astdb($DBS)));
+        // EchoLink favorites: looked up again every minute, or at once when the list changed
+        $fm = (int)@filemtime($FAVS);
+        if ($fp && (time() - $elAt >= 60 || $fm !== $elM)) { $elAt = time(); $elM = $fm; put_el_favs($fp, $RUN, $FAVS); }
+    }
+    $w = 500000 - (int)((microtime(true) - $t0) * 1000000);
+    if ($w > 0) usleep($w);
+}
+CL_EOF_FB_AMI
+}
+
+emit_unit_fb() { cat <<'CL_EOF_UNIT7'
+# connect-lookup-installer-v1
+[Unit]
+Description=StumpyWare built-in panel (node status for the panel; used only where the connect app is not installed)
+After=asterisk.service
+
+[Service]
+User=asterisk
+# the status folder in RAM: written by this service (asterisk), read by the web server (www-data), which also leaves a "panel is open" mark there
+ExecStartPre=+/usr/bin/install -d -m 2770 -o asterisk -g www-data /run/connect-lookup-panel
+ExecStart=/usr/bin/php /etc/asterisk/custom/panel-ami.php
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+CL_EOF_UNIT7
+}
+
 # ----------------------------------------------------------------------
 #  Optional right-hand panel (the node's own connect / favorites page, shown beside StumpyWare)
 # ----------------------------------------------------------------------
@@ -2589,6 +3602,168 @@ seed_macros() {
   note "quick actions: empty button list made in $f (add buttons with Edit macros in the panel)"
 }
 
+# ----------------------------------------------------------------------
+#  Built-in panel (StumpyWare 1.7): used ONLY when the connect app is NOT installed on this node.
+#  With the connect app installed, none of this runs and nothing of it is written.
+# ----------------------------------------------------------------------
+# fb_access_info: points the Full control / Read-only switch at the built-in panel's own settings file (same layout the
+# switch already uses: a cfg table with one row). Returns 1 if that file is missing or not right.
+fb_access_info() {
+  PA_DB=""; PA_ID=""; PA_FULL=""; PA_RO=""
+  [ -s "$FBDB" ] && grep -aq 'CREATE TABLE cfg' "$FBDB" 2>/dev/null || return 1
+  PA_DB=$FBDB; PA_ID=1; PA_FULL=2; PA_RO=1
+  return 0
+}
+
+# Sets up the built-in panel: its page, its small status service, its own switch settings file, and panel.txt pointing at it.
+setup_fallback_panel() {
+  local cur ok=1 s
+  note "the connect app was not found on this node - StumpyWare's built-in panel is used instead"
+  note "AllScan is recommended (optional): https://github.com/davidgsd/AllScan - install it, then run this installer again to use it"
+  [ "$FBWEB" = /var/www/html/connect-lookup/panel ] && [ "$FBRUN" = /run/connect-lookup-panel ] || { warn "built-in panel: unexpected folder names - not set up"; return 0; }
+  id www-data >/dev/null 2>&1 || { warn "built-in panel: no www-data web user was found, so the panel stays off"; return 0; }
+  # the switch keeps its setting in a small SQLite file (the StumpyWare page reads it that way), so PHP needs its SQLite part
+  if ! php -m 2>/dev/null | grep -qix 'pdo_sqlite'; then
+    note "PHP's SQLite part is missing - installing php-sqlite3 (a small, standard package)"
+    if apt-get install -y php-sqlite3 >/dev/null 2>&1; then
+      systemctl reload apache2 >/dev/null 2>&1 || warn "could not reload Apache; run:  sudo systemctl reload apache2"
+      for s in $(systemctl list-units --type=service --state=active --no-legend 'php*-fpm.service' 2>/dev/null | awk '{print $1}'); do systemctl restart "$s" >/dev/null 2>&1; done
+    else
+      warn "could not install php-sqlite3, so the built-in panel's Full control / Read-only switch will not work (run:  sudo apt install php-sqlite3  and run this installer again)"
+      ok=0
+    fi
+  fi
+  install -d -m 755 "$FBWEB" || { warn "built-in panel: could not make $FBWEB"; return 0; }
+  put 644 "$FBWEB/index.php" emit_fb_page
+  install -d -m 755 "$CUSTOM" && put 755 "$CUSTOM/panel-ami.php" emit_fb_ami
+  put 644 "$UNITDIR/connect-lookup-panel.service" emit_unit_fb
+  note "$FBWEB/index.php, $CUSTOM/panel-ami.php, connect-lookup-panel.service"
+  # the switch's own settings file (Full control / Read-only), owned by the web server; a new one starts on Read-only
+  install -d -m 755 -o www-data -g www-data "$FBDATA" || { warn "built-in panel: could not make $FBDATA"; ok=0; }
+  if [ "$ok" = 1 ] && ! fb_access_info; then
+    local code='try { $p = new PDO("sqlite:" . $argv[1]); $p->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION); $p->exec("PRAGMA busy_timeout=5000");
+      $p->exec("CREATE TABLE IF NOT EXISTS cfg (cfg_id INTEGER PRIMARY KEY, val TEXT NOT NULL, updated INTEGER NOT NULL)");
+      $s = $p->prepare("INSERT OR IGNORE INTO cfg (cfg_id, val, updated) VALUES (1, ?, ?)"); $s->execute(["1", time()]); echo "ok";
+    } catch (Throwable $e) { echo "error"; exit(1); }'
+    [ "$(runuser -u www-data -- php -r "$code" "$FBDB" 2>/dev/null)" = ok ] && chmod 644 "$FBDB" || warn "built-in panel: could not make the switch settings file $FBDB"
+  fi
+  fb_access_info || { PA_DB=""; PA_RO=""; }
+  # the built-in panel's Favorites list (in its own settings folder): the same default favorites as with the app, added once only
+  # favorites the app's panel had before (its list, or the safety copy of it) come over first, if this list is empty
+  [ "$ok" = 1 ] && fb_favs_from_app
+  [ "$ok" = 1 ] && seed_favorites "$FBDATA"
+  # panel.txt: the page shows the built-in panel. A path to another page that is really there is the owner's choice and is left alone.
+  cur=$(head -n1 "$WEB/panel.txt" 2>/dev/null | tr -d '\r')
+  if [ -z "$cur" ] || [ "$cur" = "$FBPATH" ] || [ ! -d "/var/www/html${cur%/}" ]; then
+    printf '%s\n' "$FBPATH" > "$WEB/panel.txt" && chmod 644 "$WEB/panel.txt"
+    note "built-in panel available ($FBPATH) - it shows on the right of the page"
+  else
+    note "panel.txt points at $cur, which is there - left alone (the built-in panel is at $FBPATH)"
+  fi
+  setup_switch
+  seed_macros
+  systemctl daemon-reload >/dev/null 2>&1
+  if systemctl enable connect-lookup-panel.service >/dev/null 2>&1 && systemctl restart connect-lookup-panel.service; then
+    note "connect-lookup-panel.service running (node status for the built-in panel)"
+  else
+    warn "could not start the built-in panel's service (see: journalctl -u connect-lookup-panel.service); the rest of StumpyWare is not affected"
+  fi
+  # the panel reads the node's status through the Asterisk Manager, with the login in manager.conf
+  if ! grep -Eq '^[[:space:]]*secret[[:space:]]*=' /etc/asterisk/manager.conf 2>/dev/null; then
+    warn "no Asterisk Manager login was found in /etc/asterisk/manager.conf; the built-in panel's status table will show Waiting... until one is set up (asl-menu can do that)"
+  fi
+}
+
+# The connect app is installed now: if the built-in panel was used before, it is switched off and removed (its settings
+# folder is kept), and the page goes back to the app's panel. On a node that never used the built-in panel this does nothing.
+FB_RETIRED=0
+fb_retire() {
+  local cur db
+  [ "$FBWEB" = /var/www/html/connect-lookup/panel ] && [ "$FBRUN" = /run/connect-lookup-panel ] || return 0
+  cur=$(head -n1 "$WEB/panel.txt" 2>/dev/null | tr -d '\r')
+  db=$(sed -n "s/^[[:space:]]*'db'[[:space:]]*=>[[:space:]]*'\([^']*\)'.*/\1/p" "$WEB/$ACCESS" 2>/dev/null | head -n1)
+  [ "$cur" = "$FBPATH" ] || [ "$db" = "$FBDB" ] || [ -e "$FBWEB" ] || [ -e "$UNITDIR/connect-lookup-panel.service" ] || return 0
+  FB_RETIRED=1
+  if [ -e "$UNITDIR/connect-lookup-panel.service" ]; then
+    systemctl disable --now connect-lookup-panel.service >/dev/null 2>&1
+    rm -f "$UNITDIR/connect-lookup-panel.service"
+    systemctl daemon-reload >/dev/null 2>&1
+  fi
+  rm -f "$CUSTOM/panel-ami.php"
+  rm -rf "$FBWEB" "$FBRUN"
+  [ "$cur" = "$FBPATH" ] && rm -f "$WEB/panel.txt"
+  note "the connect app is installed now: the built-in panel was switched off and the app's panel is used again"
+}
+
+# --password on a node that uses the built-in panel
+do_password_fb() {
+  fb_access_info || die "The built-in panel's settings file ($FBDB) was not found. Run the installer for your node again first."
+  [ -r /dev/tty ] || die "This needs a keyboard to type the password. Run it from your SSH window, not from a script."
+  ask_switch_password || { say "No password was set. Nothing was changed."; exit 0; }
+  write_access_file "$PW_HASH" || die "Could not save the switch settings."
+  say ""
+  say "Switch password saved. Browsers that had unlocked the switch with the old password"
+  say "must enter the new one. Open the panel and use the switch at the top of it."
+}
+
+
+# ---- Favorites kept across a switch between the app's panel and the built-in panel (1.7) ----
+# Nothing here ever deletes or empties a favorites list. Each import is a one-time copy, done only into an empty list.
+fb_fav_count() { local c; c=$(grep -c '^[[:space:]]*label\[\]' "$1" 2>/dev/null || true); printf '%s' "${c:-0}"; }
+# the list the app is using, picked the way the app picks it: favorites.ini in its folder, then the supermon one, then the one in
+# its /etc folder (named like its web folder); if none of those is there, the first other favorites*.ini file in either folder
+app_favs_file() {
+  local ad=$1 ed f LC_ALL=C
+  ed=/etc/$(basename "$ad")
+  for f in "$ad/favorites.ini" "$(dirname "$ad")/supermon/favorites.ini" "$ed/favorites.ini" "$ad"/favorites*.ini "$ed"/favorites*.ini; do
+    [ -f "$f" ] && { printf '%s' "$f"; return 0; }
+  done
+  return 1
+}
+# with the app: keep a safety copy of the app's favorites in the built-in panel's settings folder (nothing in the page changes)
+fb_save_app_favs() {
+  local src cp="$FBDATA/app-favorites-copy.ini"
+  src=$(app_favs_file "$1") || return 0
+  is_untouched_sample "$src" && return 0   # the app's own unedited sample list is not the owner's list
+  [ "$(fb_fav_count "$src")" -gt 0 ] || return 0
+  cmp -s "$src" "$cp" && return 0
+  install -d -m 755 -o www-data -g www-data "$FBDATA" 2>/dev/null || return 0
+  install -m 644 "$src" "$cp.tmp" && mv -f "$cp.tmp" "$cp" && note "favorites: a safety copy of the panel's favorites was saved in $cp"
+}
+# app installed after the built-in panel was used: the built-in panel's favorites go into the app's list, if that list is empty
+fb_favs_to_app() {
+  local ad=$1 src="$FBDATA/favorites.ini" dst mk="$FBDATA/.favorites-copied-to-app"
+  [ -e "$mk" ] && return 0
+  [ "$(fb_fav_count "$src")" -gt 0 ] || return 0
+  dst=$(app_favs_file "$ad") || dst=""
+  # the app's own unedited sample list counts as no list: a favorites.ini is made, which the app then uses instead
+  if [ -n "$dst" ] && is_untouched_sample "$dst"; then dst=""; fi
+  if [ -n "$dst" ]; then
+    if [ "$(fb_fav_count "$dst")" -gt 0 ]; then note "favorites: the panel already has its own favorites ($dst) - the built-in panel's list was not copied in"; : > "$mk"; return 0; fi
+    if [ "$(grep -c '^\[' "$dst")" = 1 ] && grep -q '^\[general\]' "$dst"; then
+      cp -p "$dst" "$dst.before-copy" 2>/dev/null
+      grep -v '^\[' "$src" | grep -v '^[[:space:]]*;' >> "$dst" && : > "$mk" && note "favorites: the built-in panel's favorites were copied into $dst (the old file is kept as $dst.before-copy)"
+    else
+      note "favorites: $dst has an unusual layout - the built-in panel's favorites were not copied in (they are still in $src)"
+    fi
+  elif [ ! -e "$ad/favorites.ini" ]; then
+    dst="$ad/favorites.ini"
+    install -m 664 -o "$(stat -c %U "$ad")" -g "$(stat -c %G "$ad")" "$src" "$dst" && : > "$mk" && note "favorites: the built-in panel's favorites were copied into $dst"
+  fi
+}
+# built-in panel set up after the app was used: the app's favorites (or the safety copy of them) go into the built-in panel's list, if that is empty
+fb_favs_from_app() {
+  local src="" dst="$FBDATA/favorites.ini" f mk="$FBDATA/.favorites-copied-from-app"
+  [ -e "$mk" ] && return 0
+  [ "$(fb_fav_count "$dst")" -gt 0 ] && return 0
+  for f in /var/www/html/supermon/favorites.ini "$FBDATA/app-favorites-copy.ini"; do
+    [ "$(fb_fav_count "$f")" -gt 0 ] && { src=$f; break; }
+  done
+  [ -n "$src" ] || return 0
+  [ -e "$dst" ] && cp -p "$dst" "$dst.before-copy" 2>/dev/null
+  install -m 664 -o www-data -g www-data "$src" "$dst.tmp" && mv -f "$dst.tmp" "$dst" && : > "$mk" \
+    && note "favorites: the panel's earlier favorites were copied into the built-in panel ($src)"
+}
 setup_panel() {
   put 644 "$WEB/panel.css"        emit_panel_css
   put 644 "$WEB/panel.js"         emit_panel_js
@@ -2598,10 +3773,14 @@ setup_panel() {
   note "$WEB/panel.css, panel.js, panel-words.txt, panel-remove.txt, panel-macros.js"
   local app
   app=$(find_panel_app) || app=""
+  # 1.7: no connect app on this node -> StumpyWare's own built-in panel (the two lines after this are then not reached)
+  if [ -z "$app" ]; then setup_fallback_panel; return 0; fi
   if [ -z "$app" ]; then
     note "the connect app was not found on this node - the panel stays off (run this installer again after you install it)"
     return 0
   fi
+  # 1.7: if the built-in panel was used before the app was installed, it is switched off now (does nothing otherwise)
+  fb_retire
   if [ -e "$WEB/panel.txt" ]; then
     note "panel.txt already present - left alone"
   else
@@ -2612,12 +3791,17 @@ setup_panel() {
   if [ -e "$WEB/$ACCESS" ]; then
     # the switch was set up by an earlier install: its current Full control / Read-only choice is the owner's, so it is not reset
     panel_access_info "$ad" || true
+    # 1.7: coming back from the built-in panel: the app's visitor level is set to Read-only, as on a first install
+    [ "$FB_RETIRED" = 1 ] && set_panel_access "$ad"
     note "panel access: left as the Full control / Read-only switch has it"
   else
     set_panel_access "$ad"
   fi
   setup_switch
   seed_favorites "$ad"
+  # 1.7: favorites kept when switching between the app's panel and the built-in panel
+  fb_favs_to_app "$ad"
+  fb_save_app_favs "$ad"
   seed_macros
 }
 
@@ -2629,6 +3813,7 @@ do_password() {
   id www-data >/dev/null 2>&1 || die "No www-data web user was found, so the switch cannot be used on this node."
   local app ad
   app=$(find_panel_app) || app=""
+  if [ -z "$app" ] && [ -f "$FBWEB/index.php" ]; then do_password_fb; return 0; fi
   [ -n "$app" ] || die "The connect app was not found on this node, so there is no panel and no switch."
   ad="/var/www/html$(printf '%s' "$app" | sed 's:/$::')"
   panel_access_info "$ad" || die "Could not read the app's access setting or find its settings file."
@@ -2700,6 +3885,11 @@ preflight() {
            "$UNITDIR/connect-lookup-checkver.timer" "$WEB/index.php" "$TMPF"; do
     if [ -e "$f" ] && ! grep -q "$MARK" "$f" 2>/dev/null; then
       die "$f already exists and was not created by this installer (it looks like a hand-made StumpyWare). I will not overwrite it."
+    fi
+  done
+  for f in "$CUSTOM/panel-ami.php" "$UNITDIR/connect-lookup-panel.service" "$FBWEB/index.php"; do
+    if [ -e "$f" ] && ! grep -q "$MARK" "$f" 2>/dev/null; then
+      die "$f already exists and was not created by this installer. I will not overwrite it."
     fi
   done
   if grep -q "$MARK" "$CUSTOM/live.sh" 2>/dev/null; then
@@ -2887,6 +4077,9 @@ do_install() {
   else
     warn "quick actions service is not running. See: journalctl -u connect-lookup-macro.service"
   fi
+  if [ -e "$UNITDIR/connect-lookup-panel.service" ]; then
+    if systemctl is-active --quiet connect-lookup-panel.service; then note "built-in panel service: running"; else warn "built-in panel service is not running. See: journalctl -u connect-lookup-panel.service"; fi
+  fi
   if [ -n "$(find "$RUNDIR/live.txt" -mmin -1 2>/dev/null)" ]; then
     note "live list: being written (in RAM)"
     # the copies earlier versions kept in the log folder are not used any more
@@ -2942,6 +4135,11 @@ do_install() {
   say "  - Quick actions: a row of saved buttons above the panel's Favorites list. Each node has its own"
   say "    list ($MACROS$NODE.txt). They ask \"Run this?\" first and work only on Full control."
   say "    Change them with the Edit macros link at the right end of that row (asks for the switch password once)."
+  if [ -f "$FBWEB/index.php" ]; then
+    say "  - The connect app is not installed here, so the panel on the right is StumpyWare's own"
+    say "    built-in one (it looks and works the same; a faint 'SW $VERSION' in its bottom corner"
+    say "    tells them apart). If you install the app later, run this installer again to use it."
+  fi
   say "  - Once a day the node reads one line from GitHub (the newest version number). If a"
   say "    newer version than this one exists, the 'Version' line at the top of the page"
   say "    says so, with a red 'get it on GitHub' link that fades slowly in and out. It only"
@@ -2973,11 +4171,13 @@ do_uninstall() {
   systemctl disable --now connect-lookup-live.service connect-lookup-clean.timer connect-lookup-checkver.timer connect-lookup-macro.service >/dev/null 2>&1
   rm -f "$UNITDIR/connect-lookup-live.service" "$UNITDIR/connect-lookup-clean.service" "$UNITDIR/connect-lookup-clean.timer" \
         "$UNITDIR/connect-lookup-checkver.service" "$UNITDIR/connect-lookup-checkver.timer" "$UNITDIR/connect-lookup-macro.service"
+  if [ -e "$UNITDIR/connect-lookup-panel.service" ]; then systemctl disable --now connect-lookup-panel.service >/dev/null 2>&1; rm -f "$UNITDIR/connect-lookup-panel.service"; fi
   systemctl daemon-reload
   note "services removed"
 
   # 3. scripts and page
   rm -f "$CUSTOM/conlog.sh" "$CUSTOM/live.sh" "$CUSTOM/track.sh" "$CUSTOM/names.sh" "$CUSTOM/topology.php" "$CUSTOM/checkver.sh" "$CUSTOM/macro.sh" "$CUSTOM/qrz.conf"
+  rm -f "$CUSTOM/panel-ami.php"
   rmdir "$CUSTOM" 2>/dev/null
   # the Full control / Read-only switch goes away with the page: leave the panel on Read-only, never on Full control with no switch
   local ro_set=0 adb aid aro
@@ -2994,6 +4194,7 @@ do_uninstall() {
 
   grep -q "$MARK" "$TMPF" 2>/dev/null && rm -f "$TMPF"
   rm -rf "$RUNDIR"
+  rm -rf "$FBRUN"
   rm -rf "$LOGDIR/stats-cache" "$LOGDIR/topology.json" "$LOGDIR/topology.lock" "$LOGDIR/keyed.txt" "$LOGDIR/keyed.tmp" "$LOGDIR/monitor.txt" "$LOGDIR/monitor.tmp" "$LOGDIR/latest-version.txt" "$LOGDIR/latest-version.txt.tmp" 2>/dev/null
 
   # 4. history is only deleted when asked (the daily logs are in $HIST; older versions, or a node that could not write there, kept them in $LOGDIR)
@@ -3008,10 +4209,14 @@ do_uninstall() {
   say ""
   say "StumpyWare has been removed. Other pages on this node, and your favorites, were not touched."
   compgen -G "$MACROS*.txt" >/dev/null && say "Your Quick actions button list was kept in $MACRODIR (it is used again if you reinstall)."
+  if [ "$adb" = "$FBDB" ]; then
+    [ "$ro_set" = 1 ] && say "The built-in panel was left on Read-only. Its settings file stays in $FBDATA."
+  else
   if [ "$ro_set" = 1 ]; then
     say "The app's visitor level was set to Read-only; you can change it in the app's own settings."
   else
     say "The app's visitor level (Full control or Read-only) was left as it is; you can change it in the app's own settings."
+  fi
   fi
   say "Check:  sudo grep -n conlog $RPT   (no output is correct)"
 }
@@ -3070,6 +4275,8 @@ say "  5. Add a Full control / Read-only switch at the top of the panel and offe
 say "     password (press Enter to skip). On a first install the app's visitor level is set to Read-only."
 say "  6. Add a Quick actions row of saved buttons above the panel's Favorites list (they work only"
 say "     on Full control), with a small service that runs them; the list is kept in $MACRODIR"
+say "  7. If the connect app is NOT installed: put StumpyWare's own built-in panel there instead"
+say "     (same look; a small service reads the node's status), with its own switch setting"
 say "Nothing else is changed. The connect app and your other pages are left alone."
 say ""
 ask "Install StumpyWare for node $NODE?" || cancelled

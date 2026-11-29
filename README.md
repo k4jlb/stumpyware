@@ -21,9 +21,10 @@ right now, and who connected during the last 24 hours. Built by K4JLB.
   letters above the title
 - An optional checkbox at the top of the page that also outlines, faintly, the
   stations behind that link while it is transmitting (off until you tick it)
-- A panel on the right with your node's own connect / disconnect / monitor /
-  favorites page, so you can do all of it on one page (always shown, but only if
-  that web app is already installed on your node)
+- A panel on the right where you connect, disconnect, monitor and keep
+  favorites, so you can do all of it on one page (always shown). If your node
+  has the connect app installed, the panel is that app; if it does not,
+  StumpyWare puts in its own built-in panel
 - A count beside each heading; the page refreshes itself every few seconds
 - A notice when a newer version is published here: once a day the node reads one
   line from this repository (`VERSION`), and if it is newer than the one you run,
@@ -32,6 +33,15 @@ right now, and who connected during the last 24 hours. Built by K4JLB.
 
 It installs by typing one thing: **your own node number**. It does not touch
 any other page on your node, and you can remove it completely with one command.
+
+## Before you install
+
+**AllScan is recommended (optional):** https://github.com/davidgsd/AllScan.
+If AllScan is installed on your node, StumpyWare shows its panel on the right.
+Without it, StumpyWare uses its own built-in panel instead, so everything
+still works. Install AllScan first, or run the StumpyWare installer again
+after you install it to switch to its panel. A reboot does not switch panels;
+only running the installer again does.
 
 ## BubbaWare quick install (one line)
 
@@ -60,7 +70,7 @@ What it does, in order:
 
 The **connect / disconnect password** question (the installer calls it the
 **Panel switch password**; see below) comes during step 6, only on
-a first install on a node that has the connect app. Type it twice; it is not
+a first install. Type it twice; it is not
 shown. Press Enter to skip it, and the panel stays on Read-only until you set one
 later (see below). On an update it is not asked, because your saved password is kept. The
 password is never part of the one line, on purpose.
@@ -117,7 +127,7 @@ curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connec
 ```
 
 Check the download is intact. It should print exactly this:
-`fdfc29d25bf43698f0ae0abb00f800912ce0137e958a44ca718e10f8348766f1`
+`d0c78a9ca59ae931b6bd9bb8ee16a1da7a896dc8208fb0e76b44031cef34fd1f`
 
 ```
 sha256sum install-connect-lookup.sh
@@ -143,24 +153,38 @@ You can read the whole script in any text editor before running it. It
 contains no passwords and nothing that belongs to anyone else's node; your
 node number is the only thing that is filled in.
 
-## The optional panel on the right
+## The panel on the right
 
-If your node already has the web app where you connect, disconnect, monitor and
-keep favorites, the installer finds it (by what it contains) and the page always
-shows it in a panel on the right (below the lists on a narrow screen or a phone).
+The page always shows a panel on the right (below the lists on a narrow screen
+or a phone) where you connect, disconnect, monitor and keep favorites.
 
-- The panel shows that app beside StumpyWare, restyled to match, so you can
-  connect, disconnect, monitor, use DTMF and add, edit or delete favorites without
-  leaving the page. In the Favorites list the Name column shows just the callsign, and callsigns open their QRZ page in a new tab (EchoLink callsigns are shown in white so they are easy to tell apart). EchoLink favorites show the callsign. The CPU temperature is
-  shown at the top right and refreshes every 10 seconds, in your local time.
-- If that app is not installed, nothing is added and the panel stays off. Install
-  it, then run this installer again.
+- **If your node has the connect app** (the web app where you connect,
+  disconnect, monitor and keep favorites), the installer finds it (by what it
+  contains) and the panel shows that app beside StumpyWare, restyled to match.
+- **If it does not,** StumpyWare puts in its own **built-in panel** in the same
+  place, with the same look and the same buttons: Connect, Disconnect, Monitor,
+  Local Mon, DTMF, the Permanent checkbox, Node Stats and **Restart Asterisk**
+  (the last one only on Full control), the node status table, and Favorites
+  (Add, Edit and Delete Favorite, sorted by any column). A faint "SW 1.7.0" in
+  the bottom right corner tells you it is StumpyWare's built-in panel. It uses
+  a small service of its own (`connect-lookup-panel.service`) that reads the
+  node's status from Asterisk.
+- **Which one you get is decided when you install.** If you add or remove the
+  connect app later, run this installer again and it switches panels by itself.
+  When it switches, your favorites go along: the built-in panel's favorites are
+  copied into the app if the app has none yet (the app's own list is never
+  overwritten), and the app's favorites are copied into the built-in panel when
+  the app is removed. A safety copy is kept in `/var/lib/connect-lookup/panel/`.
+- In the Favorites list the Name column shows just the callsign, and callsigns
+  open their QRZ page in a new tab (EchoLink callsigns are shown in white so they
+  are easy to tell apart). EchoLink favorites show the callsign. The CPU
+  temperature is shown at the top right and refreshes every 10 seconds, in your
+  local time.
 - **Default favorites.** If the node has no favorites yet (the long sample list that
   comes with the app, if it was never edited, does not count), a few default ones
-  are added once, in a new favorites list; the sample file itself is not touched.
-  Change or delete them any way you like: they are never put back, and updating
-  this installer never touches your favorites. Removing StumpyWare leaves your
-  favorites alone too.
+  are added once. Change or delete them any way you like: they are never put back,
+  and updating this installer never touches your favorites. Removing StumpyWare
+  leaves your favorites alone too.
 
 ## The Full control / Read-only switch
 
@@ -249,7 +273,7 @@ It puts `rpt.conf` back the way it was and keeps your saved history. Add
 ## What it changes on your node (and nothing else)
 
 - Adds the page in `/var/www/html/connect-lookup/`
-- Adds seven small scripts in `/etc/asterisk/custom/`
+- Adds seven small scripts in `/etc/asterisk/custom/` (eight with the built-in panel)
 - Adds a background service, a daily cleanup job (deletes logs over 30 days old) and
   a daily version check (reads the one-line `VERSION` file from this repository;
   nothing about your node is sent, and nothing is installed by it)
@@ -260,9 +284,13 @@ It puts `rpt.conf` back the way it was and keeps your saved history. Add
   (`/etc/tmpfiles.d/connect-lookup.conf`). Your connection history stays on the card.
 - Adds two lines (`connpgm` and `discpgm`) to your node's section of
   `/etc/asterisk/rpt.conf`, after saving a backup copy next to it
-- If the connect panel is available: on a first install it sets the app's visitor
+- If the connect app is installed: on a first install it sets the app's visitor
   level to Read-only, and it adds `panel-access.php` (the switch's settings and
   the password hash) in the same page folder
+- If it is not: it adds the built-in panel (`/var/www/html/connect-lookup/panel/`),
+  its service (`connect-lookup-panel.service`), its settings and favorites folder
+  `/var/lib/connect-lookup/panel/` (kept when you remove StumpyWare), and
+  `panel-access.php` as above. It installs `php-sqlite3` only if it is missing
 - Adds the Quick actions service (`connect-lookup-macro.service`) and your button
   list folder `/var/lib/connect-lookup/macros/` (it starts empty)
 - Installs two small standard packages (`curl`, `php-cli`) only if missing
@@ -290,3 +318,24 @@ only by the asterisk user.
 - Step-by-step instructions for beginners (copying the file from a PC, what each
   prompt means, troubleshooting) are in
   [docs/STEP-BY-STEP-GUIDE.txt](docs/STEP-BY-STEP-GUIDE.txt).
+
+## License
+
+StumpyWare Copyright (C) 2026 K4JLB. StumpyWare is free software under the
+GNU General Public License v3.0 (GPL-3.0), version 3 or (at your option) any
+later version. It comes with NO WARRANTY. See the LICENSE file.
+
+StumpyWare can show AllScan's panel (https://github.com/davidgsd/AllScan,
+also GPL-3.0) beside it when AllScan is installed on the node. StumpyWare also
+includes its own built-in panel for nodes that do not run AllScan. This panel
+was independently implemented for StumpyWare and does not incorporate AllScan
+source code. The StumpyWare user interface was inspired by the appearance and
+functionality of AllScan. Special thanks to davidgsd and the AllScan project.
+
+Portions of this software were developed with AI-assisted coding tools,
+including Claude by Anthropic. All design decisions, testing, review and
+release approvals were performed by K4JLB.
+
+All product and project names mentioned (including AllScan, AllStarLink and
+Claude) are the property of their respective owners and are named only for
+attribution and compatibility; no endorsement or affiliation is implied.
