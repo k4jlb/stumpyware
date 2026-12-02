@@ -127,7 +127,7 @@ curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connec
 ```
 
 Check the download is intact. It should print exactly this:
-`d0c78a9ca59ae931b6bd9bb8ee16a1da7a896dc8208fb0e76b44031cef34fd1f`
+`b891782420b66e2afa8169d443a3341d3e1ed720e871060372531d2e5fc2ae1a`
 
 ```
 sha256sum install-connect-lookup.sh
@@ -165,7 +165,7 @@ or a phone) where you connect, disconnect, monitor and keep favorites.
   place, with the same look and the same buttons: Connect, Disconnect, Monitor,
   Local Mon, DTMF, the Permanent checkbox, Node Stats and **Restart Asterisk**
   (the last one only on Full control), the node status table, and Favorites
-  (Add, Edit and Delete Favorite, sorted by any column). A faint "SW 1.7.0" in
+  (Add, Edit and Delete Favorite, sorted by any column). A faint "SW 1.7.1" in
   the bottom right corner tells you it is StumpyWare's built-in panel. It uses
   a small service of its own (`connect-lookup-panel.service`) that reads the
   node's status from Asterisk.
@@ -305,9 +305,20 @@ node's other web pages already use), `sudo`, and internet access from the node
 ("Connected through" uses AllStarLink's public stats feed).
 
 Names come from callook.info (free US FCC records) and EchoLink's public node
-lookup page; no login is needed. For names of callsigns outside the US you can
+lookup page; no login is needed. Callsigns outside the US (and US ones callook
+does not know) are looked up on HamDB and RadioID, also without a login; they
+give the name and the town / country. For callsigns none of these know you can
 optionally add your own free QRZ.com login with `--qrz`; it is stored readable
 only by the asterisk user.
+
+Third-party data: names and locations come from the public lookup services
+callook.info, HamDB (hamdb.org) and RadioID (radioid.net) (and QRZ.com if you
+add your login). The data belongs to those services. StumpyWare asks them only
+about callsigns seen on your node, a few at a time (at most 6 new callsigns a
+minute, one request a second, and it stops for that minute after a rate-limit
+or error answer), and keeps the answers on the node so each callsign is asked
+once. Only the name and the town / state / country are kept; a street address
+is never used.
 
 ## Good to know
 
