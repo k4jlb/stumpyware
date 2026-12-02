@@ -3,6 +3,132 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-02 (version 1.7.1)
+- The Callsign column shows only a callsign. Many hubs and repeaters have a
+  frequency or a place as their AllStarLink label (for example
+  "147.375/Blk Mtn" or "POWELL"), which used to show as the callsign with no
+  name. Now the node owner's real callsign is shown, taken from the
+  AllStarLink stats record the node already reads for "Connected through"
+  (no extra requests); a label that starts with a callsign ("KN4TRV HUB2")
+  shows that callsign. The label moves to "Description / Location", so it is
+  still shown, and the name (and town) is looked up for the real callsign as
+  for any other station, in "Connected now" and "Last 24 hours". Where no real
+  callsign is known, the Callsign cell is left empty and the label is shown in
+  "Description / Location". EchoLink stations and callsign labels are
+  unchanged.
+- The owner's callsign is also used when a label only looks like a callsign
+  (for example "P0WELL", with a zero, on a node owned by KN4TRV).
+- A location that is only punctuation (".", "-", ",") is no longer shown.
+- Names and locations for non-US callsigns from HamDB and RadioID (cached,
+  polite, optional QRZ stays). Callsigns callook.info does not know are looked
+  up on HamDB (api.hamdb.org) and then RadioID (radioid.net): the name, and the
+  town / state / country, which the page shows in "Description / Location" only
+  where AllStarLink gives no location. At most 6 such callsigns per minute, one
+  request a second, nothing more that minute after a rate-limit or error
+  answer; answers are saved on the node (not found: asked again after 7 days).
+  A street address is never read or stored. The optional QRZ login is still
+  asked last, as before.
+- Lighter on the node: the background check of who is transmitting (about five
+  times a second while a page is open) now reads Asterisk's answer with bash's
+  own tools instead of starting grep, tr, tail, sed and sleep every time. It
+  starts about 2 processes per check instead of about 12. It writes exactly the
+  same keyed.txt as before.
+- When no page has been open for 30 seconds that check now runs once every
+  3 seconds (was once a second). Opening the page brings it back to five times a
+  second within about 3 seconds.
+- Lighter on the node: the connection-history check (every 3
+  seconds, all the time) now reads Asterisk's answers, the "right now" files and
+  the daily logs with bash's own tools instead of starting grep, tr, cut, awk,
+  cat, ls, tail, date and sleep every round: about 6 processes per round instead
+  of about 50. The history logs and the live, monitor and direct lists it writes
+  are byte-for-byte the same as before. Unusual input (anything that is not
+  plain text) is still handed to the old commands, and on a very busy node (more
+  than 128 KB in the three newest daily logs) the logs are read the old way,
+  which is cheaper there.
+- Lighter on the node: the Quick actions service waits between its
+  looks at the button queue without starting the sleep program (it did that
+  about three times a second, all the time). A button press is still picked up
+  within 0.3 seconds, as before.
+- Lighter on the node: the page remembers the connection history it has read
+  (in a small folder in RAM, /run/connect-lookup/web) and reads a daily log
+  again only when that log changed. Several tabs or viewers open at the same
+  moment share one finished list for up to a second. Any change to the files
+  the list is made from is shown at once, as before.
+- Less data: the page's updates are sent gzip-compressed when the browser
+  accepts it (about 80% smaller). When nothing changed since the last update the
+  node sends only a tiny "nothing changed" answer (about 60 bytes instead of
+  about 15 KB).
+- Clearer "Node isn't answering" message. It now says which part is not
+  answering: the page could not reach the node at all (including an update that
+  got no answer within 10 seconds); or the node's web page answered but its
+  status service has not updated for a while (Asterisk may be restarting or
+  stopped). On nodes with the built-in panel it also shows the panel service's
+  own reason, for example "The Asterisk Manager did not accept the login in
+  manager.conf".
+- Built-in panel (nodes without AllScan): Local Mon moved up
+  beside Monitor, and the Permanent checkbox moved to the right of DTMF, so the
+  panel is about 24 px shorter. Connect has a double green outline, Disconnect
+  a double red one, Monitor and Local Mon a single amber one (Local Mon a touch more
+  orange). AllScan's panel is not changed.
+- Built-in panel (nodes without AllScan): in "Change a favorite"
+  (Edit Favorite) the Label box is now a Description box. It shows the
+  description from the Favorites table, and what you type there is shown in the
+  Description column instead of the AllStarLink one. Leave it empty (or put the
+  AllStarLink text back) to show the AllStarLink description again. Up to 120
+  characters; quote marks and accented letters are fine. Your descriptions are
+  kept in /var/lib/connect-lookup/panel/favorites-desc.txt; favorites.ini keeps
+  its usual layout and is not rewritten when only the description or the
+  position changes. Delete Favorite also removes the description, and
+  changing a favorite's node number takes its own description along.
+  AllScan's panel is not changed.
+- Built-in panel: the outlines of Connect and Disconnect are a
+  little less bright, and those of Monitor and Local Mon softer still.
+- Built-in panel: the button of the mode the node reports for the
+  node in the Node# box keeps a faint tint: Connect green while that link is
+  Transceive, Monitor amber while it is Receive only, Local Mon amber while it
+  is Local Monitor, Disconnect red while that node is not connected. It follows
+  the node's own status (every half second) and the Node# box, not the last
+  button pressed. No tint while the box is empty or holds a DTMF code, while
+  the link is still connecting, or while the panel's status is not live.
+- AllScan's panel, while it is shown inside the StumpyWare page:
+  the same outlines and the same mode tint (read from AllScan's own Connection
+  Status table). A button AllScan names differently, or a table it shows
+  differently, simply keeps AllScan's own look. No button changes size.
+  AllScan opened on its own is not changed.
+- Built-in panel: a button press shows sooner. The panel service
+  now runs a press as soon as it arrives (it could wait up to half a second),
+  and after a press the page looks for the result three times in the next
+  second. In a test, press to table update went from about 0.5 s (worst 0.9 s)
+  to about 0.2 s (worst 0.26 s), not counting the time the link itself takes.
+- Built-in panel set up on a node that had the connect app:
+  favorites of the app's list that are not in the built-in list yet are now
+  added to the end of it (1.7.0 copied them only into an empty list, so some
+  could be left behind). Nothing already in the built-in list is changed or
+  removed, and this is done once, so favorites you delete later are not put back.
+- Built-in panel and AllScan's panel inside the StumpyWare page: the red
+  Disconnect tint (that node is not connected) now fades out about 30 seconds
+  after it appears. Another number in the Node# box, or the node dropping
+  again, brings it back for another 30 seconds. The Connect, Monitor and
+  Local Mon tints stay as long as that mode lasts. The colors are unchanged.
+- Favorites list: the node number of a favorite whose link is in Monitor
+  (Receive only) or Local Monitor mode is shown amber (Local Monitor a slightly
+  more orange amber than Monitor) instead of green. Transceive links stay green as before;
+  the red of a station that is transmitting is unchanged. On AllScan's panel
+  this is read from AllScan's own Connection Status table and is left out
+  (AllScan's own look) when that table shows something it does not recognise.
+- Built-in panel: switching a linked node between Connect, Monitor and Local
+  Mon no longer needs Disconnect first. Press the button of the new mode: the
+  panel drops that link, waits about a second and links it again in the new
+  mode (the message box shows "Switching mode..."; other presses are ignored
+  for that second). Pressing the mode the link already has, a node that is not
+  linked, or a link still connecting works as before. With Permanent ticked the
+  new link is made permanent, as before. AllScan's panel is not changed.
+- Built-in panel and AllScan's panel inside the StumpyWare page: Local Monitor
+  is shown in a slightly different amber than Monitor (a little more orange),
+  both on the Local Mon button's outline and on the Favorites node number.
+- The left side of the page (Connected now, Last 24 hours) looks and works the
+  same. Its page code is unchanged.
+
 ## 2026-11-29 (version 1.7.0)
 - New: a built-in panel for nodes that do not have the connect app installed.
   The panel on the right is now always there: on nodes with the app it is the

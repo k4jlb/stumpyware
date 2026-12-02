@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.7.0"
+VERSION="1.7.1"
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
 CUSTOM=/etc/asterisk/custom
@@ -151,42 +151,151 @@ LASTN=0
 LASTP=0
 # keyed.txt: which directly linked stations are transmitting right now (checked about five times a second; used by the page's red outline)
 # plus a line RX while this node's own receiver is keyed (someone talking into this node's own radio or microphone)
-# when no page has been open for 30 seconds (the page refreshes $RUN/viewed while it is open), this check slows to once a second; the history logging below is not affected
-( CK=0; SLOW=0
+# when no page has been open for 30 seconds (the page refreshes $RUN/viewed while it is open), this check slows to once every 3 seconds; the history logging below is not affected
+# 1.7.1: the answer is read with bash's own string tools (no grep, tr, tail or sed started five times a second), "exec" saves a second
+# process for asterisk and stat, and the pause uses bash's read with a time limit on an empty pipe instead of starting the sleep program
+# (if that pipe cannot be made, sleep is used as before)
+( CK=0; SLOW=0; SFD=
+  { exec {SFD}<> <(:); } 2>/dev/null || SFD=
+  nap() { if [ -n "$SFD" ]; then read -r -t "$1" -u "$SFD" _; [ $? -gt 128 ] && return; SFD=; fi; sleep "$1"; }
   while true; do
     R=$D; [ -d $RUN ] && [ -w $RUN ] && R=$RUN
-    v=$(/usr/sbin/asterisk -rx "rpt show variables @NODE@" 2>/dev/null)
-    k=$(grep -m1 'RPT_ALINKS=' <<< "$v")
+    v=$(exec /usr/sbin/asterisk -rx "rpt show variables @NODE@" 2>/dev/null)
+    k=
+    case $v in *RPT_ALINKS=*) a=${v%%RPT_ALINKS=*}; b=${v#*RPT_ALINKS=}; k=${a##*$'\n'}RPT_ALINKS=${b%%$'\n'*};; esac
     if [ -n "$k" ]; then
-      { echo "${k#*=}" | tr ',' '\n' | tail -n +2 | grep -E '[TR]K$' | sed 's/[TR]K$//'; grep -q 'RPT_RXKEYED=1' <<< "$v" && echo RX; } > $R/keyed.tmp
+      # the same lines as before: every link after the count that ends in TK or RK (without those two letters), then RX if this node's receiver is keyed
+      o=; a=${k#*=}
+      if [[ $a == *,* ]]; then
+        a=${a#*,},
+        while [[ $a == *,* ]]; do b=${a%%,*}; a=${a#*,}; [[ $b == *[TR]K ]] && o+=${b%??}$'\n'; done
+      fi
+      [[ $v == *RPT_RXKEYED=1* ]] && o+=RX$'\n'
+      printf '%s' "$o" > $R/keyed.tmp
       mv -f $R/keyed.tmp $R/keyed.txt
     fi
     printf -v t '%(%s)T' -1
     if [ "$t" -ge "$CK" ]; then
       CK=$((t + 1)); SLOW=0
-      m=$(stat -c %Y $RUN/viewed 2>/dev/null)
+      m=$(exec stat -c %Y $RUN/viewed 2>/dev/null)
       [[ $m =~ ^[0-9]+$ ]] && [ $((t - m)) -ge 30 ] && SLOW=1
     fi
-    if [ "$SLOW" = 1 ]; then sleep 1; else sleep 0.2; fi
+    if [ "$SLOW" = 1 ]; then nap 3; else nap 0.2; fi
   done ) &
+# 1.7.1: the history loop below (every 3 seconds) reads Asterisk's answers and the small "right now" files with bash's own tools
+# (cl_* functions here and in track.sh) instead of starting grep, tr, cut, awk, cat, date and sleep every round. The files it writes
+# are byte-for-byte the same as before. Anything unusual (an answer or file that is not plain ASCII text, a file that cannot be read
+# the normal way, two or more listen-only links whose order the old awk decided) is handed to the same commands as before.
+# the live and monitor lists from $raw ("rpt nodes"), as the old grep/tr/cut/awk pipelines made them: CL_LV = the live list,
+# CL_MI = the lines the old monitor awk read, CL_MC = how many listen-only names there are, CL_MN = that name when there is one
+cl_nodes() {
+  local a l f x
+  local -A seen=() tt=() rr=()
+  CL_LV=; CL_MI=; CL_MN=; CL_MC=0
+  a=$raw$'\n'
+  while [[ $a == *$'\n'* ]]; do
+    l=${a%%$'\n'*}; a=${a#*$'\n'}
+    [[ $l == *'*'* ]] && continue
+    l+=,
+    while [[ $l == *,* ]]; do
+      f=${l%%,*}; l=${l#*,}; f=${f//[$' \t']/}
+      [[ $f == [TR]?* ]] && cl_an "${f:1}" || continue
+      x=${f:1}
+      [ "$x" = "@NODE@" ] && continue
+      [ -n "${seen[$x]}" ] || { seen[$x]=1; CL_LV+=$x$'\n'; }
+      CL_MI+=$f$'\n'
+      if [[ $f == T* ]]; then tt[$x]=1; else rr[$x]=1; fi
+    done
+  done
+  for x in "${!rr[@]}"; do [ -n "${tt[$x]}" ] && continue; CL_MC=$((CL_MC + 1)); CL_MN=$x$'\n'; done
+}
+# true when every start time kept in OLD is a plain number, so the time arithmetic in cl_direct cannot fail
+cl_oldok() { local o; for o in "${OLD[@]}"; do [[ $o =~ ^(0|-?[123456789][0123456789]{0,17})$ ]] || return 1; done; }
+# direct.txt lines from $LST ("rpt lstats"): the body of the old grep | while loop, without the grep and the subshell
+cl_direct() {
+  local a l n ct h m s ms t o d
+  local -a f
+  a=$LST$'\n'
+  while [[ $a == *$'\n'* ]]; do
+    l=${a%%$'\n'*}; a=${a#*$'\n'}
+    [[ $l == *' IN '* || $l == *' OUT '* ]] || continue
+    read -r -a f <<< "$l"
+    n=${f[0]}; ct=${f[${#f[@]}-2]}
+    [[ $ct =~ ^[0-9]+:[0-9]+:[0-9]+:[0-9]+$ ]] || continue
+    IFS=: read -r h m s ms <<< "$ct"
+    t=$((now - 10#$h*3600 - 10#$m*60 - 10#$s))
+    o=${OLD[$n]:-0}; d=$((t-o)); if [ ${d#-} -le 3 ]; then t=$o; fi
+    echo "$n $t"
+  done
+  return 0
+}
+# direct-starts.txt as text (CL_DS) when it can be read plainly (CL_DSOK=1), so "is this line already in it" needs no grep
+cl_ds_load() {
+  local f=$D/direct-starts.txt
+  CL_DS=; CL_DSOK=0
+  if [ ! -e "$f" ] && [ ! -L "$f" ]; then CL_DSOK=1
+  elif [ -f "$f" ] && [ -r "$f" ]; then
+    IFS= read -r -d '' CL_DS < "$f" && { CL_DS=; return; }
+    if cl_txt "$CL_DS"; then CL_DSOK=1; else CL_DS=; fi
+  fi
+}
+# lm: the listen-only links found only in lstats, as the old grep | awk | grep | grep | grep -f live.txt pipeline made it;
+# CL_LVF = live.txt as read (CL_LVOK=1), used instead of cat when lm is added to it
+cl_lm() {
+  local a l x
+  local -A have=()
+  CL_LVOK=0; CL_LVF=; lm=
+  [[ $LST != *$'\r'* ]] || return 1
+  [ -f $R/live.txt ] && [ -r $R/live.txt ] || return 1
+  IFS= read -r -d '' CL_LVF < $R/live.txt && return 1
+  cl_txt "$CL_LVF" || return 1
+  a=$CL_LVF$'\n'
+  while [[ $a == *$'\n'* ]]; do l=${a%%$'\n'*}; a=${a#*$'\n'}; have[x$l]=1; done
+  a=$LST$'\n'
+  while [[ $a == *$'\n'* ]]; do
+    l=${a%%$'\n'*}; a=${a#*$'\n'}
+    [[ $l == *' IN '*ESTABLISHED* || $l == *' OUT '*ESTABLISHED* ]] || continue
+    x=${l#"${l%%[!$' \t']*}"}; x=${x%%[$' \t']*}
+    cl_an "$x" && [ "$x" != "@NODE@" ] && [ -z "${have[x$x]}" ] || continue
+    lm+=$x$'\n'
+  done
+  lm=${lm%$'\n'}; CL_LVOK=1
+}
+# the pause between rounds: bash's read with a time limit on an empty pipe instead of the sleep program (as in the keyed loop);
+# if that pipe cannot be made, or the read ever ends early, sleep is used for good
+CL_SFD=
+{ exec {CL_SFD}<> <(:); } 2>/dev/null || CL_SFD=
+cl_nap() { if [ -n "$CL_SFD" ]; then read -r -t "$1" -u "$CL_SFD" _; [ $? -gt 128 ] && return; CL_SFD=; fi; sleep "$1"; }
 while true; do
   R=$D; [ -d $RUN ] && [ -w $RUN ] && R=$RUN
   H=$D; [ -d $HIST ] && [ -w $HIST ] && H=$HIST
   # OKLIVE=1 only when Asterisk really answered (the answer has its CONNECTED NODES heading, even if it says <NONE>)
   OKLIVE=0
-  raw=$(/usr/sbin/asterisk -rx "rpt nodes @NODE@" 2>/dev/null); rc=$?
-  if [ $rc -eq 0 ] && grep -q 'CONNECTED NODES' <<< "$raw"; then
+  raw=$(exec /usr/sbin/asterisk -rx "rpt nodes @NODE@" 2>/dev/null); rc=$?
+  CL_RAW=0; cl_txt "$raw" && CL_RAW=1
+  if [ $rc -eq 0 ] && if [ $CL_RAW = 1 ]; then [[ $raw == *'CONNECTED NODES'* ]]; else grep -q 'CONNECTED NODES' <<< "$raw"; fi; then
     OKLIVE=1
-    grep -v '\*' <<< "$raw" | tr ',' '\n' | tr -d ' \t' | grep -E '^[TR][0-9A-Za-z-]+$' | cut -c2- | grep -vx @NODE@ | awk '!seen[$0]++' > $R/live.tmp
+    if [ $CL_RAW = 1 ]; then cl_nodes; printf '%s' "$CL_LV" > $R/live.tmp
+    else grep -v '\*' <<< "$raw" | tr ',' '\n' | tr -d ' \t' | grep -E '^[TR][0-9A-Za-z-]+$' | cut -c2- | grep -vx @NODE@ | awk '!seen[$0]++' > $R/live.tmp; fi
     mv -f $R/live.tmp $R/live.txt
     # monitor.txt: stations connected listen-only (shown R, never also T), for the (M) mark beside the node number on the page
-    grep -v '\*' <<< "$raw" | tr ',' '\n' | tr -d ' \t' | grep -E '^[TR][0-9A-Za-z-]+$' | grep -vx '[TR]@NODE@' | awk '{m=substr($0,1,1); n=substr($0,2); if (m=="T") t[n]=1; else r[n]=1} END {for (n in r) if (!(n in t)) print n}' > $R/monitor.tmp
+    # (with two or more of them the old awk still writes the list, so their order stays the same)
+    if [ $CL_RAW = 1 ] && [ $CL_MC -le 1 ]; then printf '%s' "$CL_MN" > $R/monitor.tmp
+    elif [ $CL_RAW = 1 ]; then printf '%s' "$CL_MI" | awk '{m=substr($0,1,1); n=substr($0,2); if (m=="T") t[n]=1; else r[n]=1} END {for (n in r) if (!(n in t)) print n}' > $R/monitor.tmp
+    else grep -v '\*' <<< "$raw" | tr ',' '\n' | tr -d ' \t' | grep -E '^[TR][0-9A-Za-z-]+$' | grep -vx '[TR]@NODE@' | awk '{m=substr($0,1,1); n=substr($0,2); if (m=="T") t[n]=1; else r[n]=1} END {for (n in r) if (!(n in t)) print n}' > $R/monitor.tmp; fi
     mv -f $R/monitor.tmp $R/monitor.txt
   fi
-  now=$(date +%s)
+  printf -v now '%(%s)T' -1
   OLD=()
-  while read -r n s; do OLD[$n]=$s; done < <(if [ -e $R/direct.txt ]; then cat $R/direct.txt; else cat $D/direct.txt; fi 2>/dev/null)
-  LST=$(/usr/sbin/asterisk -rx "rpt lstats @NODE@" 2>/dev/null) || LST=FAIL
+  if [ -e $R/direct.txt ]; then CL_F=$R/direct.txt; else CL_F=$D/direct.txt; fi
+  if [ -f "$CL_F" ] && [ -r "$CL_F" ]; then while read -r n s; do OLD[$n]=$s; done < "$CL_F"
+  elif [ ! -e "$CL_F" ] && [ ! -L "$CL_F" ]; then :
+  else while read -r n s; do OLD[$n]=$s; done < <(if [ -e $R/direct.txt ]; then cat $R/direct.txt; else cat $D/direct.txt; fi 2>/dev/null); fi
+  LST=$(exec /usr/sbin/asterisk -rx "rpt lstats @NODE@" 2>/dev/null) || LST=FAIL
+  : > $R/direct.tmp
+  CL_LS=0; [ "$LST" != FAIL ] && cl_txt "$LST" && CL_LS=1
+  if [ $CL_LS = 1 ] && cl_oldok && cl_direct > $R/direct.tmp; then :
+  else
   : > $R/direct.tmp
   [ "$LST" != FAIL ] && grep -E " (IN|OUT) " <<< "$LST" | while read -r -a f; do
     n=${f[0]}; ct=${f[${#f[@]}-2]}
@@ -196,12 +305,19 @@ while true; do
     o=${OLD[$n]:-0}; d=$((t-o)); if [ ${d#-} -le 3 ]; then t=$o; fi
     echo "$n $t"
   done > $R/direct.tmp
-  while read -r n t; do grep -qx "$n $t" $D/direct-starts.txt 2>/dev/null || echo "$n $t" >> $D/direct-starts.txt; done < $R/direct.tmp
+  fi
+  cl_ds_load
+  while read -r n t; do
+    if [ "$CL_DSOK" = 1 ] && [[ $n != -* ]] && cl_an "$n" && [[ $t =~ ^-?[0123456789]+$ ]]; then
+      [[ $'\n'$CL_DS$'\n' == *$'\n'"$n $t"$'\n'* ]] || { echo "$n $t" >> $D/direct-starts.txt && CL_DS+="$n $t"$'\n' || CL_DSOK=0; }
+    else CL_DSOK=0; grep -qx "$n $t" $D/direct-starts.txt 2>/dev/null || echo "$n $t" >> $D/direct-starts.txt; fi
+  done < $R/direct.tmp
   if [ "$LST" != FAIL ]; then mv -f $R/direct.tmp $R/direct.txt; else [ -e $R/direct.txt ] || cp -p $D/direct.txt $R/direct.txt 2>/dev/null; touch $R/direct.txt; OKLIVE=0; fi
   # a listen-only link (local monitor) is left out of "rpt nodes" by Asterisk but is in lstats: add every fully connected link from lstats to the live list
   if [ "$OKLIVE" = 1 ]; then
-    lm=$(grep -E " (IN|OUT) .*ESTABLISHED" <<< "$LST" | awk '{print $1}' | grep -E '^[0-9A-Za-z-]+$' | grep -vx @NODE@ | grep -vxF -f $R/live.txt)
-    if [ -n "$lm" ]; then { cat $R/live.txt; echo "$lm"; } > $R/live.tmp && mv -f $R/live.tmp $R/live.txt; echo "$lm" >> $R/monitor.txt; fi
+    if [ $CL_LS = 1 ] && cl_lm; then :
+    else CL_LVOK=0; lm=$(grep -E " (IN|OUT) .*ESTABLISHED" <<< "$LST" | awk '{print $1}' | grep -E '^[0-9A-Za-z-]+$' | grep -vx @NODE@ | grep -vxF -f $R/live.txt); fi
+    if [ -n "$lm" ]; then { if [ "$CL_LVOK" = 1 ]; then printf '%s' "$CL_LVF"; else cat $R/live.txt; fi; echo "$lm"; } > $R/live.tmp && mv -f $R/live.tmp $R/live.txt; echo "$lm" >> $R/monitor.txt; fi
   fi
   if [ $((now - LAST)) -ge 60 ]; then
     LAST=$now
@@ -231,7 +347,7 @@ while true; do
   if [ "${NEWC:-0}" = 1 ]; then NEWC=0; LASTSCAN=0; LAST=0; /usr/bin/flock $D/names.lock /etc/asterisk/custom/names.sh >/dev/null 2>&1 & fi
   if [ "${SCANUNTIL:-0}" -gt "$now" ]; then IVL=15; else IVL=120; fi
   if [ $((now - LASTSCAN)) -ge $IVL ]; then LASTSCAN=$now; /usr/bin/php /etc/asterisk/custom/topology.php @NODE@ >/dev/null 2>&1 & fi
-  sleep 3
+  cl_nap 3
 done
 CL_EOF_LIVE
 }
@@ -239,11 +355,101 @@ CL_EOF_LIVE
 emit_track() { cat <<'CL_EOF_TRACK'
 # connect-lookup-installer-v1
 declare -A LT
+# 1.7.1: helpers so the history loop (live.sh, every 3 seconds) and track() below need no grep, cut, tr, ls, tail, cat, awk or date
+# each round. Every one of them gives exactly what the old commands gave; when they cannot be sure (text that is not plain ASCII,
+# a file that cannot be read the normal way) they say so and the old commands are used.
+# CL_TXT: plain printable ASCII, tab, CR and LF only (every character written out, so the locale does not matter)
+CL_TXT=$'^[] !"#$%&\'()*+,./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\^_`abcdefghijklmnopqrstuvwxyz{|}~\t\r\n-]*$'
+CL_AN=0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-
+cl_txt() { [ -n "$CL_TXT" ] && [[ $1 =~ $CL_TXT ]]; }
+# true for a name made only of letters, digits and dashes (what the old grep -E '[0-9A-Za-z-]+' allowed)
+cl_an() { [ -n "$1" ] && [[ $1 != *[!$CL_AN]* ]]; }
 # start time (epoch) of the running Asterisk, taken from Asterisk itself (the process start time shown by ps can be several seconds off), or nothing if it is not running; every link dies with the process
 ast_start() {
   local u
   u=$(${CL_ASTERISK:-/usr/sbin/asterisk} -rx "core show uptime seconds" 2>/dev/null | awk '/^System uptime:/ {print $3; exit}')
   [[ $u =~ ^[0-9]+$ ]] && echo $((now - u))
+}
+# 1.7.1: sets AST to what $(ast_start) gave, without the extra processes (the answer is read by awk only if it is not plain text;
+# an answer with a NUL byte in it, which "read" stops at, is asked for again and read by awk exactly as before)
+cl_ast() {
+  local x a l u
+  local -a w
+  local - IFS=$' \t\n'
+  x=
+  if IFS= read -r -d '' x < <(exec ${CL_ASTERISK:-/usr/sbin/asterisk} -rx "core show uptime seconds" 2>/dev/null); then
+    u=$(${CL_ASTERISK:-/usr/sbin/asterisk} -rx "core show uptime seconds" 2>/dev/null | awk '/^System uptime:/ {print $3; exit}')
+  elif cl_txt "$x" && [[ $x != *$'\r'* ]]; then
+    a=$x$'\n'
+    while [[ $a == *$'\n'* ]]; do
+      l=${a%%$'\n'*}; a=${a#*$'\n'}
+      [[ $l == 'System uptime:'* ]] || continue
+      set -f; IFS=$' \t'; w=( $l ); u=${w[2]}; break
+    done
+  else
+    u=$(awk '/^System uptime:/ {print $3; exit}' <<< "$x")
+  fi
+  AST=
+  if [ -z "$u" ]; then :
+  elif [[ $u =~ ^(0|[123456789][0123456789]{0,17})$ ]]; then AST=$((now - u))
+  else AST=$([[ $u =~ ^[0-9]+$ ]] && echo $((now - u))); fi
+}
+# 1.7.1: DIR as the old cut | tr made it from direct.txt (false: use the old way)
+cl_dir() {
+  local x l f=${R:-$D}/direct.txt
+  if [ ! -e "$f" ] && [ ! -L "$f" ]; then DIR="  "; return 0; fi
+  [ -f "$f" ] && [ -r "$f" ] || return 1
+  IFS= read -r -d '' x < "$f" && return 1
+  cl_txt "$x" || return 1
+  DIR=" "
+  [[ -n $x && $x != *$'\n' ]] && x+=$'\n'
+  while [[ $x == *$'\n'* ]]; do l=${x%%$'\n'*}; x=${x#*$'\n'}; DIR+="${l%% *} "; done
+  DIR+=" "
+}
+# 1.7.1: LE and LT as the old ls | tail | cat | awk pipeline made them (the last logged C or D event of every node and its time,
+# from the newest three daily logs). The logs only grow during a day, so the text already read is kept (CL_LA, CL_LE, CL_LT) and
+# only lines added since are read; any other change reads all three again. False: use the old way. Inside it the C locale is used
+# (only byte-for-byte string work and names of the form 20YY-MM-DD.log, so nothing changes but speed: big strings are not decoded).
+# Big logs (more than 128 KB in the three, a very busy node): there the old awk is cheaper than reading them in bash every round, so
+# the old way is used until the set of the three newest log files changes (CL_BIG holds their names).
+declare -A CL_LE CL_LT
+CL_LA=; CL_BIG=
+cl_lreset() { CL_LA=; CL_LE=(); CL_LT=(); }
+cl_last() {
+  local f x k all new l
+  local -a fs w L
+  local - IFS=$' \t\n' LC_ALL=C
+  fs=( ${H:-$D}/20??-??-??.log )
+  if [ ${#fs[@]} = 1 ] && [ "${fs[0]}" = "${H:-$D}/20??-??-??.log" ]; then
+    if [ -e "${fs[0]}" ] || [ -L "${fs[0]}" ]; then cl_lreset; return 1; fi
+    fs=()
+  fi
+  for f in "${fs[@]}"; do
+    [[ ${f##*/} =~ ^20[0123456789]{2}-[0123456789]{2}-[0123456789]{2}\.log$ ]] && [ -f "$f" ] || { cl_lreset; return 1; }
+  done
+  [ ${#fs[@]} -gt 3 ] && fs=( "${fs[@]: -3}" )
+  [ -n "$CL_BIG" ] && [ "$CL_BIG" = "${fs[*]}" ] && return 1
+  all=
+  for f in "${fs[@]}"; do
+    x=
+    if [ -r "$f" ]; then IFS= read -r -d '' x < "$f" && { cl_lreset; return 1; }; fi
+    all+=$x
+  done
+  if [ ${#all} -gt 131072 ]; then cl_lreset; CL_BIG=${fs[*]}; return 1; fi
+  CL_BIG=
+  if [ -n "$CL_LA" ] && [[ $all == "$CL_LA"* ]]; then new=${all:${#CL_LA}}; else cl_lreset; new=$all; fi
+  if [ -n "$new" ]; then
+    cl_txt "$new" && [[ $new != *$'\r'* ]] || { cl_lreset; return 1; }
+    set -f; IFS=$'\n'; L=( $new ); IFS=$' \t'
+    for l in "${L[@]}"; do
+      w=( $l )
+      [ "${w[3]}" = "@NODE@" ] && { [ "${w[2]}" = C ] || [ "${w[2]}" = D ]; } || continue
+      cl_an "${w[4]}" || { cl_lreset; return 1; }
+      CL_LE[${w[4]}]=${w[2]}; CL_LT[${w[4]}]=${w[0]}
+    done
+  fi
+  if [[ -z $all || ${all: -1} == $'\n' ]]; then CL_LA=$all; else CL_LA=; fi
+  for k in "${!CL_LE[@]}"; do LE[$k]=${CL_LE[$k]}; LT[$k]=${CL_LT[$k]}; done
 }
 track() {
   local n ts LOG DIR t
@@ -251,12 +457,12 @@ track() {
   [ "${OKLIVE:-1}" = 1 ] || return
   CUR=()
   while read -r n; do [ -n "$n" ] && CUR[$n]=1; done < ${R:-$D}/live.txt
-  DIR=" $(cut -d" " -f1 ${R:-$D}/direct.txt | tr "\n" " ") "
-  LOG=${H:-$D}/$(date +%F).log
-  ts="$now $(date +%F_%T)"
+  cl_dir || DIR=" $(cut -d" " -f1 ${R:-$D}/direct.txt | tr "\n" " ") "
+  printf -v LOG '%s/%(%F)T.log' "${H:-$D}" -1
+  printf -v ts '%s %(%F_%T)T' "$now" -1
   # last logged event (C or D) of every node, read once per round from the newest three daily logs (the page reads the same three)
   LE=(); LT=()
-  while read -r n e t; do LE[$n]=$e; LT[$n]=$t; done < <(cat $(ls ${H:-$D}/20??-??-??.log 2>/dev/null | tail -n 3) /dev/null 2>/dev/null | awk '$4=="@NODE@" && ($3=="C" || $3=="D") {l[$5]=$3; t[$5]=$1} END {for (k in l) print k, l[k], t[k]}')
+  cl_last || while read -r n e t; do LE[$n]=$e; LT[$n]=$t; done < <(cat $(ls ${H:-$D}/20??-??-??.log 2>/dev/null | tail -n 3) /dev/null 2>/dev/null | awk '$4=="@NODE@" && ($3=="C" || $3=="D") {l[$5]=$3; t[$5]=$1} END {for (k in l) print k, l[k], t[k]}')
   if [ -z "$PINIT" ]; then
     PINIT=1
     for n in "${!CUR[@]}"; do PREV[$n]=1; done
@@ -268,7 +474,7 @@ track() {
   fi
   # a visit still open in the log from before Asterisk (re)started cannot be real: all links died with the old process (reboot, Asterisk restart).
   # End it when Asterisk started and open a new one now, so a station that came back without a logged D/C does not keep its old start time.
-  AST=$(ast_start)
+  cl_ast
   if [[ $AST =~ ^[0-9]+$ ]]; then
     for n in "${!CUR[@]}"; do
       t=${LT[$n]}
@@ -318,19 +524,102 @@ now=$(date +%s)
 L=/run/connect-lookup/live.txt; [ $L -nt $D/live.txt ] || L=$D/live.txt
 # a value made safe to put between double quotes in a curl config (backslash and double quote escaped)
 cq() { local s=${1//\\/\\\\}; printf '%s' "${s//\"/\\\"}"; }
+# Callsigns callook.info does not know (outside the US, or not found) are looked up on HamDB (api.hamdb.org) and then RadioID
+# (radioid.net, DMR then NXDN user lists): public lookups, no login. Only the name and the town / state / country are kept (never a
+# street address). Gentle: at most NMAX such callsigns per run, 1 s before every request, and a service that answers with an error
+# (rate limit 429, server error, timeout, unreadable answer) is not asked again in this run. A callsign that could not be asked
+# because of that (or the limit) is asked again in about an hour, not in 7 days; QRZ is still asked as before. The answers are read by /usr/bin/php (as topology.php);
+# without it these two lookups are skipped and everything works as before. Towns go to peopleloc.txt (CALL|Town, State, Country).
+UA="StumpyWare-names/1.7 (AllStarLink node tool; https://github.com/k4jlb/stumpyware)"
+NMAX=6; NL=0; HOFF=0; ROFF=0; [ -x /usr/bin/php ] || { HOFF=2; ROFF=2; }
+# fetch URL: waits 1 s, then j = the answer, hc = its HTTP code (000 if there was no answer)
+fetch() { sleep 1; j=$(curl -s -L --max-redirs 3 -m 10 -A "$UA" -w '\n%{http_code}' "$1" 2>/dev/null); hc=${j##*$'\n'}; j=${j%$'\n'*}; [[ $hc =~ ^[0-9]{3}$ ]] || hc=000; }
+# reads one answer (stdin) of HamDB (hamdb) or RadioID (radioid) for callsign $2; prints HIT|Name|Place, MISS or BAD.
+# Everything is cleaned: valid UTF-8 only, letters / digits / space . , ' - ( ) / only (no | < > & " or control characters), short.
+PJ='$m = $argv[1]; $cs = strtoupper($argv[2]); $j = json_decode(stream_get_contents(STDIN), true);
+function cl($v, $max) { if (!is_string($v) && !is_int($v)) return ""; $v = (string)$v; if (!preg_match("//u", $v)) $v = preg_replace("/[\\x80-\\xff]/", "", $v);
+  $v = trim(preg_replace("/\\s+/u", " ", preg_replace("/[^\\p{L}\\p{M}\\p{N} .,\x27()\\/-]/u", " ", $v)));
+  if (preg_match("/^.{" . ($max + 1) . "}/us", $v)) { preg_match("/^.{0," . $max . "}/us", $v, $q); $v = rtrim($q[0]); } return $v; }
+function lo($s) { return function_exists("mb_strtolower") ? mb_strtolower($s, "UTF-8") : strtolower($s); }
+function up($s) { return function_exists("mb_strtoupper") ? mb_strtoupper($s, "UTF-8") : strtoupper($s); }
+function tc($s) { if (!function_exists("mb_strtolower") && preg_match("/[\\x80-\\xff]/", $s)) return $s; return preg_replace_callback("/(?<![\\p{L}\\p{M}\\p{N}_])\\p{L}/u", fn($x) => up($x[0]), lo($s)); }
+function pick($a, $ks) { foreach ($ks as $k) if (isset($a[$k]) && cl($a[$k], 60) !== "") return $a[$k]; return ""; }
+function place($a) { $o = []; foreach ([pick($a, ["addr2", "city"]), pick($a, ["state"]), pick($a, ["country"])] as $p) { $p = cl($p, 40);
+  if (preg_match("/^[^\\p{Ll}]{4,}$/u", $p)) $p = tc($p); if ($p !== "" && !in_array(lo($p), array_map("lo", $o))) $o[] = $p; } return cl(implode(", ", $o), 60); }
+function out($a, $lk) { $n = tc(cl(trim(pick($a, ["fname", "first_name", "firstname"]) . " " . pick($a, $lk)), 40)); if ($n === "") $n = tc(cl(pick($a, ["name"]), 40));
+  echo $n === "" ? "MISS" : "HIT|" . $n . "|" . place($a), "\n"; exit; }
+if (!is_array($j)) { echo "BAD\n"; exit; }
+if ($m === "hamdb") {
+  $h = $j["hamdb"] ?? null; if (!is_array($h)) { echo "BAD\n"; exit; }
+  $st = strtoupper((string)($h["messages"]["status"] ?? "")); $c = $h["callsign"] ?? null;
+  if ($st === "NOT_FOUND" || !is_array($c) || strtoupper((string)($c["call"] ?? "")) !== $cs) { echo $st === "NOT_FOUND" || $st === "OK" ? "MISS\n" : "BAD\n"; exit; }
+  out($c, ["name", "lname", "last_name", "surname"]);
+}
+$r = $j["results"] ?? null; if (!is_array($r)) { echo isset($j["count"]) && (int)$j["count"] === 0 ? "MISS\n" : "BAD\n"; exit; }
+foreach ($r as $x) if (is_array($x) && strtoupper(trim((string)($x["callsign"] ?? ""))) === $cs) out($x, ["surname", "last_name", "lname"]);
+echo "MISS\n";'
+# asks one service: $1 = hamdb or radioid, $2 = URL; sets p (name) and q (place) on a hit; on an error answer the service is off for this run
+ask() { local r; fetch "$2"
+  if [ "$hc" = 404 ]; then r=MISS; elif [[ $hc =~ ^2 ]]; then r=$(printf '%s' "$j" | /usr/bin/php -r "$PJ" "$1" "$b" 2>/dev/null); else r=BAD; fi
+  case "$r" in
+    HIT\|*) r=${r#HIT|}; p=${r%%|*}; q=${r#*|} ;;
+    MISS) ;;
+    *) [ "$1" = hamdb ] && HOFF=1 || ROFF=1; inc=1 ;;
+  esac; }
+# 1.7.1: node -> its owner's callsign, where the node's label is a frequency or a place (topology.php keeps them as "owners" in
+# topology.json, from the AllStarLink stats records it already reads; one grep, no php). Used only when the label is not callsign-shaped.
+# Lines NODE|CALL|LABEL (the label as topology.php saw it, JSON-escaped). An entry is used only while the node's label is still that label
+# (case-insensitive), so a node whose label changed (for example a new owner) never gets the old owner's callsign.
+OW=$(grep -oE '"[0-9]+":\{"call":"[A-Z0-9]+","label":"([^"\\]|\\.)*"' $D/topology.json 2>/dev/null | sed 's/^"\([0-9]*\)":{"call":"\([A-Z0-9]*\)","label":"\(.*\)"$/\1|\2|\3/')
+# callsign shape: a prefix of 1 to 3 letters/digits with at least one letter, a digit, then 1 to 4 letters (so 70CM, 146RPT, 10M are not callsigns)
+CSRE="^([A-Z][A-Z0-9]{0,2}|[0-9][A-Z][A-Z0-9]?|[0-9]{2}[A-Z])[0-9][A-Z]{1,4}$"
+# the owner's callsign of node $1 while its label is still $2 (a node not in astdb, $2 empty, shows the stats label on the page, which is
+# the label topology.php saved: accepted as it is)
+owner_of() { printf '%s\n' "$OW" | awk -F"|" -v n="$1" -v c="$2" 'function t(x) { gsub(/^[ \t]+|[ \t]+$/, "", x); return tolower(x) }
+  $1 == n { l = substr($0, length($1) + length($2) + 3); if (c == "" || t(l) == t(c)) print $2; exit }'; }
+# rc11 tie-break (as the page's cs_swap4 and topology.php): label base $1 gives way to owner $2 only when both are callsign-shaped, they
+# differ, and $1 ends in a digit and exactly four letters (P0WELL, N0NAME)
+sw4() { [ -n "$2" ] && [ "$1" != "$2" ] && [[ "$1" =~ [0-9][A-Z]{4}$ ]] && echo "$1" | grep -qE "$CSRE" && echo "$2" | grep -qE "$CSRE"; }
 for n in $( { cat $L; cat $H/$(date +%F).log $H/$(date -d yesterday +%F).log 2>/dev/null | awk '{print $5}'; } | sort -u ); do
   c=$(grep -m1 "^$n|" /var/lib/asterisk/astdb.txt | cut -d"|" -f2)
   [ -z "$c" ] && c=$(grep -m1 "^${n#3}|" $D/elnames.txt 2>/dev/null | cut -d"|" -f2)
 [ -z "$c" ] && [[ ! "$n" =~ ^[0-9]+$ ]] && c=$n
   b=$(echo "${c%%-*}" | tr a-z A-Z)
-  echo "$b" | grep -qE "^[A-Z0-9]{1,3}[0-9][A-Z]{1,4}$" || continue
+  asl=0; [[ "$n" =~ ^[0-9]+$ ]] && [[ ! "$n" =~ ^3[0-9]{6}$ ]] && asl=1
+  # not callsign-shaped (as the page): a first word that is a callsign ("KN4TRV HUB2"), else the owner's callsign from the stats record
+  if ! echo "$b" | grep -qE "$CSRE"; then
+    w=""; case "$c" in *" "*) w=${c%% *}; w=$(echo "${w%%-*}" | tr a-z A-Z) ;; esac
+    if echo "$w" | grep -qE "$CSRE"; then b=$w
+      if [ $asl = 1 ] && [[ "$b" =~ [0-9][A-Z]{4}$ ]]; then o=$(owner_of "$n" "$c"); sw4 "$b" "$o" && b=$o; fi
+    elif [ $asl = 1 ]; then
+      b=$(owner_of "$n" "$c")
+    fi
+  # rc11: a callsign-shaped label ending in a digit and four letters ("P0WELL", a zero) that differs from the owner's callsign gives way to it
+  elif [ $asl = 1 ] && [[ "$b" =~ [0-9][A-Z]{4}$ ]]; then
+    o=$(owner_of "$n" "$c"); sw4 "$b" "$o" && b=$o
+  fi
+  echo "$b" | grep -qE "$CSRE" || continue
   grep -q "^$b|" $D/people.txt 2>/dev/null && continue
   m=$(grep "^$b " $D/peoplemiss.txt 2>/dev/null | cut -d" " -f2)
   if [ -n "$m" ] && [ $((now - m)) -lt 604800 ]; then continue; fi
+  # w=1: HamDB / RadioID cannot be asked any more in this run (limit reached, or both answered with an error). When the limit is reached
+  # a callsign that does not look like a US one waits for the next run (nothing asked, nothing written). Otherwise callook.info and QRZ
+  # are asked as before; if they do not know it, it is asked again in about an hour (not in 7 days), with HamDB / RadioID then.
+  w=0; if [ $HOFF$ROFF != 22 ] && { [ $NL -ge $NMAX ] || { [ $HOFF != 0 ] && [ $ROFF != 0 ]; }; }; then w=1; fi
+  [ $w = 1 ] && [ $NL -ge $NMAX ] && ! echo "$b" | grep -qE "^([KNW][A-Z]?|A[A-L])[0-9][A-Z]{1,3}$" && continue
   j=$(curl -s -m 10 "https://callook.info/$b/json" | tr -d "\n")
-  p=""
+  p=""; q=""; inc=0
   if echo "$j" | grep -q '"status": "VALID"'; then
     p=$(echo "$j" | grep -oE '"name": "[^"]+"' | tail -1 | cut -d'"' -f4 | sed 's/.*/\L&/; s/\b\(.\)/\u\1/g')
+  fi
+  if [ -z "$p" ] && [ $HOFF$ROFF != 22 ]; then
+    if [ $w = 1 ]; then inc=1; else
+      NL=$((NL + 1))
+      [ $HOFF = 0 ] && ask hamdb "https://api.hamdb.org/$b/json/stumpyware"
+      [ -z "$p" ] && [ $ROFF = 0 ] && ask radioid "https://radioid.net/api/dmr/user/?callsign=$b"
+      [ -z "$p" ] && [ $ROFF = 0 ] && ask radioid "https://radioid.net/api/nxdn/user/?callsign=$b"
+      { [ $HOFF = 1 ] || [ $ROFF = 1 ]; } && inc=1
+    fi
   fi
   if [ -z "$p" ] && [ -r /etc/asterisk/custom/qrz.conf ]; then
     . /etc/asterisk/custom/qrz.conf
@@ -340,12 +629,15 @@ for n in $( { cat $L; cat $H/$(date +%F).log $H/$(date -d yesterday +%F).log 2>/
     f=$(echo "$x" | grep -oP '(?<=<fname>)[^<]+')
     l=$(echo "$x" | grep -oP '(?<=<name>)[^<]+')
     p=$(echo "$f $l" | sed 's/^ *//; s/ *$//')
+    q=""
   fi
   if [ -n "$p" ]; then
     echo "$b|$p" >> $D/people.txt
+    if [ -n "$q" ]; then sed -i "/^$b|/d" $D/peopleloc.txt 2>/dev/null; echo "$b|$q" >> $D/peopleloc.txt; fi
   else
     sed -i "/^$b /d" $D/peoplemiss.txt 2>/dev/null
-    echo "$b $now" >> $D/peoplemiss.txt
+    # inc=1: HamDB or RadioID was not (fully) asked: the miss is dated so that it is asked again in about an hour instead of 7 days
+    if [ $inc = 0 ]; then echo "$b $now"; else echo "$b $((now - 604800 + 3600))"; fi >> $D/peoplemiss.txt
   fi
 done
 CL_EOF_NAMES
@@ -428,7 +720,13 @@ foreach (array_keys($wanted) as $n) {
 if ($fast) $OK_TTL = 8;
 
 $fetches = 0;
+$got = [];   // the stats answers used in this run (from the cache or the feed), by node: read again for the owners' callsigns below
 function get_stats(string $node): ?array {
+    $c = get_stats1($node);
+    if ($c !== null) $GLOBALS['got'][$node] = $c;
+    return $c;
+}
+function get_stats1(string $node): ?array {
     global $CACHE, $BASE, $OK_TTL, $FAIL_TTL, $MAX_FETCH, $PAUSE_US, $fetches;
     $cf = "$CACHE/" . preg_replace('/[^0-9A-Za-z_-]/', '_', $node) . '.json';
     $c = is_readable($cf) ? json_decode((string)@file_get_contents($cf), true) : null;
@@ -459,15 +757,25 @@ function get_stats(string $node): ?array {
         $entries[] = [
             'name' => trim((string)($e['name'] ?? '')),
             'call' => trim((string)($e['callsign'] ?? ($e['User_ID'] ?? ''))),
+            'uid'  => is_scalar($e['User_ID'] ?? null) ? trim((string)$e['User_ID']) : '',
             'desc' => trim((string)($e['node_frequency'] ?? '')),
-            'loc'  => trim((string)($srv['Location'] ?? ($srv['SiteName'] ?? ''))),
+            // rc11: a Location made only of dots, dashes, commas, slashes and spaces (for example ".") is stored as no location
+            'loc'  => preg_replace('#^[\s.,/-]+$#u', '', trim((string)($srv['Location'] ?? ($srv['SiteName'] ?? '')))),
         ];
+    }
+    // the node's own record (its label 'callsign' and its owner's login 'User_ID'), if the answer has one for this node
+    $self = null;
+    foreach ([$j['stats']['user_node'] ?? null, $j['node'] ?? null, $j['stats']['node'] ?? null, $j['user_node'] ?? null] as $u) {
+        if (!is_array($u) || !is_scalar($u['User_ID'] ?? null)) continue;
+        if (isset($u['name']) && trim((string)$u['name']) !== $node) continue;
+        $self = ['call' => is_scalar($u['callsign'] ?? null) ? trim((string)$u['callsign']) : '', 'uid' => trim((string)$u['User_ID'])];
+        break;
     }
     $links = [];
     foreach (($data['links'] ?? []) as $l) $links[] = trim((string)$l);
     // each link with its mode letter as that node reports it (T = full, R = listen-only), and when it reported
     $modes = is_string($data['nodes'] ?? null) ? trim($data['nodes']) : '';
-    $c = ['ts' => time(), 'ok' => true, 'entries' => $entries, 'links' => $links, 'modes' => $modes, 'posted' => (int)($data['time'] ?? 0)];
+    $c = ['ts' => time(), 'ok' => true, 'entries' => $entries, 'links' => $links, 'modes' => $modes, 'posted' => (int)($data['time'] ?? 0), 'self' => $self];
     @file_put_contents($cf, json_encode($c));
     return $c;
 }
@@ -541,6 +849,42 @@ foreach ([$old['display_nodes'] ?? [], $old['remembered_routes'] ?? []] as $list
 uasort($remembered, fn($a, $b) => (int)$b['confirmed_at'] <=> (int)$a['confirmed_at']);
 $remembered = array_slice(array_values($remembered), 0, $REMEMBER_MAX);
 
+// 1.7.1: the node owner's real callsign. Many hubs and repeaters have a frequency or a place as their 'callsign' label (for example
+// "147.375/Blk Mtn"); the stats record also carries the owner's login, User_ID, which is the callsign. Only from the answers this run
+// already used (no extra lookups): a direct link's own record, and the linkedNodes entries of each node looked at. Kept only where the
+// label is not callsign-shaped and User_ID is (the same test as names.sh). names.sh and the page use it only where the label they show
+// is not callsign-shaped. Entries are kept for 3 days (for the "Last 24 hours" list), at most 1000.
+function cs_base(string $s): string { return strtoupper(preg_replace('/-.*/s', '', trim($s))); }
+function cs_shaped(string $s): bool { return preg_match('/^([A-Z][A-Z0-9]{0,2}|[0-9][A-Z][A-Z0-9]?|[0-9]{2}[A-Z])[0-9][A-Z]{1,4}$/', cs_base($s)) === 1; }
+// rc11 tie-break (as the page's cs_swap4 and names.sh): a callsign-shaped label that differs from a callsign-shaped User_ID and ends in a
+// digit and exactly four letters ("P0WELL", a zero) only looks like a callsign: the owner is kept for it too (with that label)
+function cs_swap4(string $lab, string $uid): bool { return cs_shaped($lab) && cs_shaped($uid) && cs_base($lab) !== cs_base($uid) && preg_match('/[0-9][A-Z]{4}$/', cs_base($lab)) === 1; }
+$cand = [];
+foreach ($got as $src => $c) {
+    foreach (($c['entries'] ?? []) as $e) { if (is_array($e) && ($e['name'] ?? '') !== '' && !isset($cand[(string)$e['name']])) $cand[(string)$e['name']] = [(string)($e['call'] ?? ''), (string)($e['uid'] ?? '')]; }
+}
+foreach ($got as $src => $c) { if (is_array($c['self'] ?? null)) $cand[(string)$src] = [(string)($c['self']['call'] ?? ''), (string)($c['self']['uid'] ?? '')]; }
+$owners = []; $noOwner = [];
+foreach ($cand as $n => [$lab, $uid]) {
+    $n = (string)$n;
+    if ((!isset($wanted[$n]) && !isset($direct[$n])) || $n === $LOCAL || !ctype_digit($n) || preg_match('/^3[0-9]{6}$/', $n)) continue;
+    if ($uid !== '' && cs_shaped($uid) && (!cs_shaped($lab) || cs_swap4($lab, $uid))) {
+        $lab = trim(preg_replace('/\s+/u', ' ', preg_replace('/[\x00-\x1f\x7f]/', ' ', $lab)));
+        if (!preg_match('//u', $lab)) $lab = preg_replace('/[\x80-\xff]/', '', $lab);
+        if (strlen($lab) > 60) $lab = rtrim(preg_match('/^.{0,60}/us', $lab, $q) ? $q[0] : substr($lab, 0, 60));
+        $owners[$n] = ['call' => cs_base($uid), 'label' => $lab, 'seen' => time()];
+    } else {
+        $noOwner[$n] = true;   // the stats data says this node has a callsign label, or no callsign-shaped owner: an older entry is dropped
+    }
+}
+foreach ((is_array($old['owners'] ?? null) ? $old['owners'] : []) as $n => $o) {
+    $n = (string)$n; $age = time() - (int)($o['seen'] ?? 0);
+    if (isset($owners[$n]) || isset($noOwner[$n]) || !is_array($o) || !cs_shaped((string)($o['call'] ?? '')) || $age > 259200 || $age < -60) continue;
+    $owners[$n] = ['call' => cs_base((string)$o['call']), 'label' => (string)($o['label'] ?? ''), 'seen' => (int)$o['seen']];
+}
+uasort($owners, fn($a, $b) => $b['seen'] <=> $a['seen']);
+$owners = array_slice($owners, 0, 1000, true);
+
 $out = [
     'updated' => time(),
     'source' => 'stats.allstarlink.org',
@@ -550,6 +894,7 @@ $out = [
     'seen_at' => $seenAt,
     'monitoring' => $monitoring,
     'remembered_routes' => $remembered,
+    'owners' => (object)$owners,
 ];
 $tmp = "$OUT.tmp";
 if (@file_put_contents($tmp, json_encode($out, JSON_UNESCAPED_SLASHES)) !== false) {
@@ -674,6 +1019,8 @@ emit_tmpfiles() { cat <<'CL_EOF_TMPF'
 # "viewed" is refreshed by the page while it is open.
 d /run/connect-lookup 0755 asterisk asterisk -
 f /run/connect-lookup/viewed 0664 asterisk www-data -
+# 1.7.1: the web page's own small RAM copies (the parsed history and the last finished list, shared by open tabs for a second)
+d /run/connect-lookup/web 0750 www-data www-data -
 # The log folder (stats lists, names, version notice). On some nodes /var/log/asterisk is a RAM disk (tmpfs) that is
 # emptied at every boot, so the folder is made again here. Boot runs this after the local file systems from /etc/fstab
 # are mounted (systemd-tmpfiles-setup.service comes after local-fs.target); if a RAM disk is mounted later than that by
@@ -733,12 +1080,18 @@ run_one() {
   fi
 }
 LASTC=0
+# 1.7.1: the 0.3-second wait between looks at the queue uses bash's read with a time limit on an empty pipe instead of starting
+# the sleep program about three times a second (as the keyed loop in live.sh does); if that pipe cannot be made, or the read ever
+# ends early, sleep is used for good, so the loop can never spin. The queue is still looked at every 0.3 seconds, page open or not.
+SFD=
+{ exec {SFD}<> <(:); } 2>/dev/null || SFD=
+nap() { if [ -n "$SFD" ]; then read -r -t "$1" -u "$SFD" _; [ $? -gt 128 ] && return; SFD=; fi; sleep "$1"; }
 while true; do
   for f in "$Q"/req-*; do [ -f "$f" ] && run_one "$f"; done
   printf -v t '%(%s)T' -1
   # answers the page never picked up are cleared once a minute
   if [ $((t - LASTC)) -ge 60 ]; then LASTC=$t; find "$Q" -maxdepth 1 -type f \( -name 'res-*' -o -name 'w-*' \) -mmin +2 -delete 2>/dev/null; fi
-  sleep 0.3
+  nap 0.3
 done
 CL_EOF_MACRO
 }
@@ -786,22 +1139,56 @@ function hist_dir() {
     $h = $newest(HISTDIR); $o = $newest(LOGDIR);
     return ($o > $h) ? LOGDIR : HISTDIR;
 }
+// 1.7.1: small copies the page keeps in RAM (RUNDIR/web, a folder made by the installer for the web server), so work done for one
+// request is not done again for the next. If that folder is missing or cannot be written, or a copy cannot be read, nothing is kept
+// and everything is worked out every time, as before. A copy made by another version or for another node number is not used.
+const WEBRUN = RUNDIR . '/web';
+function ram_get($name) {
+    $s = @file_get_contents(WEBRUN . '/' . $name);
+    if ($s === false || $s === '') return null;
+    $v = @unserialize($s, ['allowed_classes' => false]);
+    return (is_array($v) && ($v['k'] ?? null) === '@VERSION@ @NODE@' && is_array($v['d'] ?? null)) ? $v['d'] : null;
+}
+function ram_put($name, $v) {
+    // written to a temporary name first, then renamed, so another request never reads half a file
+    if (!is_dir(WEBRUN) || !is_writable(WEBRUN)) return;
+    $t = WEBRUN . '/.' . $name . '.' . bin2hex(random_bytes(4)) . '.tmp';
+    if (@file_put_contents($t, serialize(['k' => '@VERSION@ @NODE@', 'd' => $v])) !== false && @rename($t, WEBRUN . '/' . $name)) return;
+    @unlink($t);
+}
+// size, times and inode of a file ('' if it is not there): a file whose mark is unchanged has not been written to (or replaced, or had its permissions changed)
+function fmark($f) { $st = @stat($f); return $st ? $st['size'] . ':' . $st['mtime'] . ':' . $st['ctime'] . ':' . $st['ino'] : ''; }
 function load_events() {
     $files = glob(hist_dir() . '/20??-??-??.log') ?: [];
     sort($files);
     $files = array_slice($files, -3);
-    $ev = [];
+    // 1.7.1: the finished list is kept in RAM (events.ser) until one of the three logs changes; then only the log that changed is
+    // read again (the events of each log are kept apart, in events-per.ser, which is read only then)
+    $sig = [];
+    foreach ($files as $f) $sig[$f] = fmark($f);
+    $c = ram_get('events.ser');
+    if ($c !== null && ($c['sig'] ?? null) === $sig && is_array($c['out'] ?? null)) return $c['out'];
+    $c = ram_get('events-per.ser');
+    $per = ($c !== null && is_array($c['per'] ?? null)) ? $c['per'] : [];
+    $ev = []; $keep = [];
     foreach ($files as $f) {
-        $fh = @fopen($f, 'r');
-        if (!$fh) continue;
-        while (($line = fgets($fh)) !== false) {
-            $p = preg_split('/\s+/', trim($line));
-            if (count($p) < 5 || !ctype_digit($p[0])) continue;
-            if ($p[2] !== 'C' && $p[2] !== 'D') continue;
-            if ($p[4] === '@NODE@') continue;   // never list this node itself
-            $ev[] = ['t' => (int)$p[0], 'e' => $p[2], 'n' => $p[4]];
+        if ($sig[$f] !== '' && is_array($per[$f] ?? null) && ($per[$f][0] ?? null) === $sig[$f] && is_array($per[$f][1] ?? null)) {
+            $fe = $per[$f][1];
+        } else {
+            $fh = @fopen($f, 'r');
+            if (!$fh) continue;
+            $fe = [];
+            while (($line = fgets($fh)) !== false) {
+                $p = preg_split('/\s+/', trim($line));
+                if (count($p) < 5 || !ctype_digit($p[0])) continue;
+                if ($p[2] !== 'C' && $p[2] !== 'D') continue;
+                if ($p[4] === '@NODE@') continue;   // never list this node itself
+                $fe[] = ['t' => (int)$p[0], 'e' => $p[2], 'n' => $p[4]];
+            }
+            fclose($fh);
         }
-        fclose($fh);
+        if ($sig[$f] !== '') $keep[$f] = [$sig[$f], $fe];
+        foreach ($fe as $x) $ev[] = $x;
     }
     usort($ev, fn($a, $b) => $a['t'] <=> $b['t']);
     // the same connect can be logged twice within a second or two (Asterisk's own connect program and the tracker): keep the first
@@ -811,6 +1198,8 @@ function load_events() {
         if ($x['e'] === 'C' && $l && $l['e'] === 'C' && $x['t'] - $l['t'] <= 3) continue;
         $last[$x['n']] = $x; $out[] = $x;
     }
+    ram_put('events-per.ser', ['per' => $keep]);
+    ram_put('events.ser', ['sig' => $sig, 'out' => $out]);
     return $out;
 }
 function newer_version() {
@@ -957,11 +1346,41 @@ function add_via($r) {
         $e = $em[$n] ?? null;
         if ($e && $s['call'] === '') {
             $r['sessions'][$k]['call'] = $e['callsign'];
-            if (($s['loc'] ?? '') === '') $r['sessions'][$k]['loc'] = $e['location'] ?? '';
+            if (($s['loc'] ?? '') === '') $r['sessions'][$k]['loc'] = clean_loc($e['location'] ?? '');
         }
+    }
+    // 1.7.1: the Callsign column holds only a callsign, never a frequency or place label (for example "147.375/Blk Mtn"). For an
+    // AllStarLink node (not EchoLink, not a web transceiver) whose label is not callsign-shaped: a label that starts with a callsign and a
+    // space ("KN4TRV HUB2") shows that first word; otherwise the owner's callsign from the AllStarLink stats record (User_ID, saved by
+    // topology.php as "owners" in topology.json); otherwise the Callsign cell is left empty, as for a node with no callsign. The label
+    // itself moves to the description (plain text), so it is still shown. An empty label stays as it was (empty) unless an owner is known.
+    // rc11: a label that only looks like a callsign (for example "P0WELL", a zero) gives way to the owner's callsign when the label (or its
+    // first word) ends in a digit and exactly four letters and differs from the owner's callsign (cs_swap4, the same rule as names.sh/topology.php).
+    $ow = owner_map();
+    foreach ($r['sessions'] as $k => $s) {
+        $n = (string)$s['node']; $lab = trim((string)$s['call']);
+        if (!ctype_digit($n) || preg_match('/^3[0-9]{6}$/', $n)) continue;
+        // the owner's callsign only while the label shown is the label topology.php saw with it (or the page has no label for the node)
+        $own = isset($ow[$n]) && ($lab === '' || strtolower($lab) === strtolower($ow[$n][1])) ? $ow[$n][0] : '';
+        if (preg_match(CSRE, strtoupper(preg_replace('/-.*/s', '', $lab)))) {
+            if (!cs_swap4($lab, $own)) continue;
+            $nc = $own;
+        } else {
+            $w = strpos($lab, ' ') !== false ? explode(' ', $lab)[0] : '';
+            if ($w !== '' && preg_match(CSRE, strtoupper(preg_replace('/-.*/s', '', $w)))) $nc = cs_swap4($w, $own) ? $own : strtoupper($w);
+            else $nc = $own;
+        }
+        if ($lab === '' && $nc === '') continue;
+        $r['sessions'][$k]['call'] = $nc;
+        $d = trim((string)($s['desc'] ?? ''));
+        if ($lab !== '' && stripos($d, $lab) === false) $r['sessions'][$k]['desc'] = $d === '' ? $lab : $lab . ', ' . $d;
     }
     $pp = []; foreach ([LOGDIR . "/people.txt", "/var/www/html/connect-lookup/people.txt"] as $pf) { if (is_readable($pf)) foreach (file($pf, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $pl) { $pq = explode("|", $pl, 2); if (count($pq) == 2) $pp[strtoupper(trim($pq[0]))] = trim($pq[1]); } }
     foreach ($r["sessions"] as $k => $s) { $bc = strtoupper(preg_replace("/-.*/", "", (string)$s["call"])); $r["sessions"][$k]["name"] = rtrim($pp[$bc] ?? "", " ."); }
+    // town / state / country of callsigns found on HamDB or RadioID (names.sh writes peopleloc.txt, CALL|Place); shown only where the
+    // Location part of "Description / Location" would otherwise be empty (the AllStarLink / EchoLink location always comes first)
+    $pl = []; $plf = LOGDIR . "/peopleloc.txt"; if (is_readable($plf)) foreach (file($plf, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $ln) { $pq = explode("|", $ln, 2); if (count($pq) == 2 && trim($pq[1]) !== "") $pl[strtoupper(trim($pq[0]))] = trim($pq[1]); }
+    if ($pl) foreach ($r["sessions"] as $k => $s) { $bc = strtoupper(preg_replace("/-.*/", "", (string)$s["call"])); if (trim((string)($s["loc"] ?? "")) === "" && isset($pl[$bc], $pp[$bc])) $r["sessions"][$k]["loc"] = $pl[$bc]; }
     // the faded yellow (M) beside the node number marks the station that is actually doing the monitoring:
     // a monitored direct link, or a station further out that is itself connected listen-only. Stations that are only
     // heard through one of this node's monitored links are listen-only too, but they are not marked (the (M) is on that link).
@@ -981,6 +1400,26 @@ function add_via($r) {
     return $r;
 }
 function add_keyed($r) { $k = []; $f = sfile('keyed.txt'); if (is_readable($f) && time() - filemtime($f) < 10) foreach (file($f, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $l) { $l = trim($l); if ($l !== '') $k[] = $l; } $r['keyed'] = $k; mark_viewed(); return $r; }
+// callsign shape (as names.sh and topology.php): a prefix of 1 to 3 letters/digits with at least one letter, a digit, 1 to 4 letters
+const CSRE = '/^([A-Z][A-Z0-9]{0,2}|[0-9][A-Z][A-Z0-9]?|[0-9]{2}[A-Z])[0-9][A-Z]{1,4}$/';
+// rc11 tie-break: true when a callsign-shaped label (or the first word of one) gives way to the owner's callsign: both callsign-shaped
+// (uppercased, -SUFFIX dropped), different, and the label ends in a digit and exactly four letters (P0WELL, N0NAME). Never otherwise.
+function cs_swap4($lab, $own) {
+    $b = strtoupper(preg_replace('/-.*/s', '', trim((string)$lab))); $o = strtoupper(preg_replace('/-.*/s', '', trim((string)$own)));
+    return $o !== '' && preg_match(CSRE, $b) && preg_match(CSRE, $o) && $b !== $o && preg_match('/[0-9][A-Z]{4}$/', $b);
+}
+// rc11: a location made only of dots, dashes, commas, slashes and whitespace ("." "-" "," "..") counts as no location; others unchanged
+function clean_loc($s) { $s = (string)$s; return preg_match('#^[\s.,/-]*$#u', $s) ? '' : $s; }
+// node => [owner's callsign, the label topology.php saw with it], from topology.json "owners" (topology.php keeps them 3 days)
+function owner_map() {
+    $f = LOGDIR . '/topology.json'; $o = [];
+    $j = is_readable($f) ? json_decode((string)@file_get_contents($f), true) : null;
+    foreach ((is_array($j) && is_array($j['owners'] ?? null) ? $j['owners'] : []) as $n => $e) {
+        $c = is_array($e) ? strtoupper(trim((string)($e['call'] ?? ''))) : '';
+        if (preg_match(CSRE, $c) && time() - (int)($e['seen'] ?? 0) <= 259200) $o[(string)$n] = [$c, trim((string)($e['label'] ?? ''))];
+    }
+    return $o;
+}
 function ei_map() { $f = "/var/log/asterisk/node-history/topology.json"; $o = []; $j = is_readable($f) ? json_decode(@file_get_contents($f), true) : null; foreach (($j["display_nodes"] ?? []) as $d) { if (($d["callsign"] ?? "") === "") continue; foreach ([$d["node"] ?? "", $d["reported_node"] ?? ""] as $k) { if ($k !== "") $o[(string)$k] = $d; } } $ef = LOGDIR . "/elnames.txt"; if (is_readable($ef)) foreach (file($ef, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $ln) { $p = explode("|", $ln); if (count($p) >= 2) $o["3" . trim($p[0])] = ["callsign" => trim($p[1]), "location" => ""]; } $nf = "/var/www/html/connect-lookup/names.txt"; if (is_readable($nf)) foreach (file($nf, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $ln) { $p = explode("|", $ln); if (count($p) >= 2) $o[trim($p[0])] = ["callsign" => trim($p[1]), "location" => trim($p[3] ?? "")]; } return $o; }
 function build() {
     $now = time();
@@ -1039,7 +1478,7 @@ function build() {
         $s['desc'] = $i['desc'] ?? '';
         if ($s["desc"] === "" && preg_match("/^3[0-9]{6}$/", (string)$s["node"])) $s["desc"] = "EchoLink node " . substr((string)$s["node"], 1);
         if ($s["desc"] === "" && !ctype_digit((string)$s["node"])) $s["desc"] = "Web Transceiver";
-        $s['loc']  = $i['loc'] ?? '';
+        $s['loc']  = clean_loc($i['loc'] ?? '');
     }
     unset($s);
     return ['now' => $now, 'sessions' => $sess];
@@ -1251,12 +1690,82 @@ if (isset($_GET['macro'])) {
     $res(false, 'The node took the press but has not answered yet. It may still run.');
 }
 if (isset($_GET['echo'])) { header('Content-Type: application/json'); header('Cache-Control: no-store'); echo json_encode(echo_lookup((string)$_GET['echo']), JSON_FORCE_OBJECT); exit; }
-if (isset($_GET['keyed'])) { header('Content-Type: application/json'); header('Cache-Control: no-store'); echo json_encode(add_keyed([])); exit; }
+// 1.7.1: the finished connection list (build() and add_via()) is shared by every open page for up to one second, so several open
+// tabs do not each work it out again. A mark made from the files it is read from is kept with it: when any of them changed, the list
+// is worked out again at once. "now", the keyed list, the version notice and liveAge are always fresh.
+function view_mark() {
+    $hd = hist_dir();
+    $fs = glob($hd . '/20??-??-??.log') ?: [];
+    sort($fs);
+    $m = [$hd];
+    foreach (array_slice($fs, -3) as $f) $m[] = $f . '=' . fmark($f);
+    foreach (['live.txt', 'monitor.txt', 'direct.txt'] as $n) { $m[] = fmark(RUNDIR . '/' . $n); $m[] = fmark(LOGDIR . '/' . $n); }
+    foreach ([LOGDIR . '/topology.json', ASTDB, LOGDIR . '/direct-starts.txt', LOGDIR . '/elnames.txt', LOGDIR . '/people.txt', LOGDIR . '/peopleloc.txt',
+              '/var/www/html/connect-lookup/names.txt', '/var/www/html/connect-lookup/people.txt'] as $f) $m[] = fmark($f);
+    return md5(implode('|', $m));
+}
+function shared_view() {
+    $mk = view_mark();
+    $c = ram_get('view.ser');
+    if ($c !== null && ($c['mark'] ?? null) === $mk && is_array($c['r'] ?? null) && is_array($c['r']['sessions'] ?? null)) {
+        $age = microtime(true) - (float)($c['t'] ?? 0);
+        if ($age >= 0 && $age < 1.0) { $r = $c['r']; $r['now'] = time(); return $r; }
+    }
+    $r = add_via(build());
+    ram_put('view.ser', ['t' => microtime(true), 'mark' => $mk, 'r' => $r]);
+    return $r;
+}
+// 1.7.1: true when this answer may be sent gzip-compressed: the browser accepts gzip, PHP has zlib, and nothing in PHP is compressing
+// already. Web servers (Apache's mod_deflate, nginx, lighttpd) leave an answer that already has a Content-Encoding alone, so it is
+// never packed twice.
+function gzip_ok() {
+    if (!function_exists('gzencode') || headers_sent()) return false;
+    if (!in_array(strtolower(trim((string)ini_get('zlib.output_compression'))), ['', '0', 'off', 'no', 'false'], true)) return false;
+    foreach (ob_list_handlers() as $hn) { if (stripos($hn, 'gz') !== false || stripos($hn, 'zlib') !== false) return false; }
+    foreach (explode(',', (string)($_SERVER['HTTP_ACCEPT_ENCODING'] ?? '')) as $p) {
+        $q = explode(';', $p);
+        if (strtolower(trim($q[0])) !== 'gzip') continue;
+        foreach (array_slice($q, 1) as $a) { $a = strtolower(str_replace(' ', '', $a)); if (strncmp($a, 'q=', 2) === 0 && (float)substr($a, 2) <= 0) return false; }
+        return true;
+    }
+    return false;
+}
+// sends a JSON answer; one of 1 KB or more goes gzip-compressed when gzip_ok() (a small one, such as the keyed list, would only get
+// bigger, so it is always sent as it is, with no extra header)
+function send_json($s) {
+    $s = (string)$s;
+    if (strlen($s) >= 1024) {
+        header('Vary: Accept-Encoding');
+        if (gzip_ok()) {
+            $z = gzencode($s, 3);   // level 3: nearly as small as the default level 6, for about a third of the CPU time
+            if ($z !== false) { header('Content-Encoding: gzip'); header('Content-Length: ' . strlen($z)); echo $z; return; }
+        }
+    }
+    echo $s;
+}
+// 1.7.1: when this node's live status is old or missing, the built-in panel's own service may know why (its status file has an "err"
+// such as 'The Asterisk Manager did not accept the login in manager.conf'); that text is passed on, if the file is fresh (8 seconds)
+function ast_err($la) {
+    if ($la !== null && $la <= 30) return '';
+    $f = '/run/connect-lookup-panel/status.json';
+    $mt = @filemtime($f);
+    if ($mt === false || time() - $mt > 8) return '';
+    $j = json_decode((string)@file_get_contents($f, false, null, 0, 200000), true);
+    $e = is_array($j) && is_string($j['err'] ?? null) ? trim(preg_replace('/[^\x20-\x7E]+/', ' ', $j['err'])) : '';
+    return substr($e, 0, 200);
+}
+if (isset($_GET['keyed'])) { header('Content-Type: application/json'); header('Cache-Control: no-store'); send_json(json_encode(add_keyed([]))); exit; }
 if (isset($_GET['json'])) {
     header('Content-Type: application/json');
     header('Cache-Control: no-store');
-    $o = add_keyed(add_via(build())); $o['newer'] = newer_version(); $o['liveAge'] = live_age();
-    echo json_encode($o, JSON_INVALID_UTF8_SUBSTITUTE);
+    $o = add_keyed(shared_view()); $o['newer'] = newer_version(); $o['liveAge'] = live_age();
+    $ae = ast_err($o['liveAge']); if ($ae !== '') $o['astErr'] = $ae;
+    // 1.7.1: v = a short mark of everything in the answer except the clock ("now", "liveAge"). The page sends back the v of the last
+    // full answer it got; if it is still the same, only the clock is sent ({"same":1,...}) and the page uses its saved copy
+    $c = $o; unset($c['now'], $c['liveAge']);
+    $o['v'] = substr(md5((string)json_encode($c, JSON_INVALID_UTF8_SUBSTITUTE)), 0, 16);
+    if (is_string($_GET['v'] ?? null) && $_GET['v'] === $o['v']) { send_json(json_encode(['same' => 1, 'now' => $o['now'], 'liveAge' => $o['liveAge'], 'v' => $o['v']])); exit; }
+    send_json(json_encode($o, JSON_INVALID_UTF8_SUBSTITUTE));
     exit;
 }
 $PANEL = panel_path();
@@ -1663,13 +2172,26 @@ function applyKeyed(){ var t = Date.now(); var rows = document.querySelectorAll(
 function pollKeyed(){ fetch('?keyed=1', {cache:'no-store'}).then(function(r){ return r.json(); }).then(function(j){ if (data) { data.keyed = j.keyed; data.kat = Date.now(); } noteKeyed(j.keyed || []); applyKeyed(); }).catch(function(){}); }
 // the extra keyed check is needed unless the panel is reporting who is keyed; while the panel shows this node's own transmitter keyed it is still needed (the panel then reads RX from it)
 function keyedNeeded(){ return Date.now() - kfeed >= 1500 || window.clOwn === true; }
-// "Node isn't answering": the page could not reach the node for at least 4 seconds (two or more failed tries), or the node's Asterisk has not answered for more than 30 seconds
+// "Node isn't answering": the page could not reach the node for at least 4 seconds (two or more failed tries, or no answer within 10 seconds),
+// or the node's web page answered but its status service (the live list) has not been updated for more than 30 seconds
 var fails = 0, firstFail = 0, lastOk = 0;
+// 1.7.1: the page sends back the short mark (v) of the last full answer it got; when nothing but the clock changed the node answers only
+// {"same":1, now, liveAge} and the page uses its saved copy of that last answer (lastTxt), so the same list is not sent again every 3 seconds
+var lastTxt = '', lastV = '';
 function setStatus(t, bad){ var e = $('status'); e.textContent = t; e.classList.toggle('warn', !!bad); }
 function poll(){
-  fetch('?json=1', {cache:'no-store'})
-    .then(function(r){ return r.json(); })
-    .then(function(j){
+  var ac = typeof AbortController === 'function' ? new AbortController() : null;
+  var to = ac ? setTimeout(function(){ ac.abort(); }, 10000) : 0;
+  var o = {cache:'no-store'}; if (ac) o.signal = ac.signal;
+  fetch('?json=1' + (lastV ? '&v=' + encodeURIComponent(lastV) : ''), o)
+    .then(function(r){ return r.text(); })
+    .then(function(t){
+      clearTimeout(to);
+      var j = JSON.parse(t);
+      if (j && j.same === 1) {
+        if (!lastTxt || j.v !== lastV) { lastTxt = ''; lastV = ''; throw new Error('no saved answer'); }
+        var sm = j; j = JSON.parse(lastTxt); j.now = sm.now; j.liveAge = sm.liveAge;
+      } else { lastTxt = t; lastV = (j && typeof j.v === 'string') ? j.v : ''; }
       j.fetched = Date.now(); j.kat = j.fetched;
       noteKeyed(j.keyed || []);
       data = j;
@@ -1681,11 +2203,14 @@ function poll(){
       relabel();
       fails = 0; firstFail = 0; lastOk = Date.now();
       var la = j.liveAge;
-      if (la === null) setStatus("Node isn't answering: no answer from Asterisk on this node yet (it may be starting up). Checking again...", true);
-      else if (typeof la === 'number' && la > 30) setStatus("Node isn't answering: Asterisk on this node has not answered for " + dur(la) + " (it may be restarting). Checking again...", true);
+      // 1.7.1: the built-in panel's service, when it knows why Asterisk is not answering, gives its own words (astErr)
+      var ae = (typeof j.astErr === 'string' && j.astErr) ? ' The panel service says: ' + j.astErr.replace(/\.*$/, '') + '.' : '';
+      if (la === null) setStatus("Node isn't answering: the node's web page is up but its status service has not written a status yet (it may be starting up, or Asterisk may be stopped)." + ae + " Checking again...", true);
+      else if (typeof la === 'number' && la > 30) setStatus("Node isn't answering: the node's web page is up but its status service has not updated for " + dur(la) + " (Asterisk may be restarting or stopped)." + ae + " Checking again...", true);
       else setStatus('Live - last update ' + new Date().toLocaleTimeString(), false);
     })
     .catch(function(){
+      clearTimeout(to);
       fails++; if (!firstFail) firstFail = Date.now();
       if (fails >= 2 && Date.now() - firstFail >= 4000) setStatus("Node isn't answering: the page could not reach the node" + (lastOk ? ' since ' + new Date(lastOk).toLocaleTimeString() : '') + '. Retrying...', true);
       else setStatus('Update failed - retrying...', false);
@@ -1881,6 +2406,42 @@ table.favs tbody tr:hover td.cl-fn{background-image:linear-gradient(#1c1c1c,#1c1
 /* node numbers (Favorites list and Node Connection table): the same green as the So far times on the page (#5fe08a); a linked favorite's lit cell uses a dark fill of that same green, fading with the app's own fade */
 td.nodeNum,td.nodeNum a{color:#5fe08a !important}
 table.favs td.cl-gn{background-image:linear-gradient(var(--clgn,#14402a),var(--clgn,#14402a)) !important}
+/* 1.7.1: button outlines of the built-in panel only (body:has(#sw-mark) is true only on the built-in panel page, never on the AllScan panel):
+   Connect double green, Disconnect double red, Monitor and Local Mon single amber (a little less bright than in rc3/rc4; 1.7.1-rc8: Local Mon a little more orange); Permanent sits beside DTMF */
+body:has(#sw-mark) #nodeForm input[data-a="connect"]{border:3px double #36a465 !important}
+body:has(#sw-mark) #nodeForm input[data-a="disconnect"]{border:3px double #c14d4d !important}
+body:has(#sw-mark) #nodeForm input[data-a="monitor"]{border:2px solid #96743a !important}
+body:has(#sw-mark) #nodeForm input[data-a="localmonitor"]{border:2px solid #a26e34 !important}
+/* 1.7.1: the button of the mode the node reports for the link in the Node# box keeps a faint tint (data-cl-mode is set only by the built-in panel's own script):
+   T Transceive = Connect green, R Receive only = Monitor amber, L Local Monitor = Local Mon amber, N not connected = Disconnect red */
+body:has(#sw-mark) #nodeForm[data-cl-mode="T"] input[data-a="connect"]{background:#1f3d2b !important}
+body:has(#sw-mark) #nodeForm[data-cl-mode="T"] input[data-a="connect"]:hover{background:#28503a !important}
+body:has(#sw-mark) #nodeForm[data-cl-mode="R"] input[data-a="monitor"],body:has(#sw-mark) #nodeForm[data-cl-mode="L"] input[data-a="localmonitor"]{background:#3d3320 !important}
+body:has(#sw-mark) #nodeForm[data-cl-mode="R"] input[data-a="monitor"]:hover,body:has(#sw-mark) #nodeForm[data-cl-mode="L"] input[data-a="localmonitor"]:hover{background:#4d412a !important}
+body:has(#sw-mark) #nodeForm[data-cl-mode="N"] input[data-a="disconnect"]{background:#452424 !important}
+body:has(#sw-mark) #nodeForm[data-cl-mode="N"] input[data-a="disconnect"]:hover{background:#563030 !important}
+/* 1.7.1: the same outlines and mode tint on AllScan's panel while it is shown inside the StumpyWare page (this file is used only there;
+   AllScan opened on its own stays plain). Its buttons are found by their words: a button AllScan does not have, or names differently,
+   simply keeps AllScan's own look. The padding is made smaller by as much as the outline is wider, so no button changes size.
+   data-cl-mode is set by panel.js from AllScan's own Connection Status table, only when everything in it is recognised. */
+body:not(:has(#sw-mark)) #nodeForm input[type=button][value="Connect"]{border:3px double #36a465 !important;padding:8px 14px !important}
+body:not(:has(#sw-mark)) #nodeForm input[type=button][value="Disconnect"]{border:3px double #c14d4d !important;padding:8px 14px !important}
+body:not(:has(#sw-mark)) #nodeForm input[type=button]:is([value="Monitor"],[value="Local Monitor"],[value="Local Mon"]){border:2px solid #96743a !important;padding:9px 15px !important}
+body:not(:has(#sw-mark)) #nodeForm input[type=button]:is([value="Local Monitor"],[value="Local Mon"]){border-color:#a26e34 !important}
+body:not(:has(#sw-mark)) #nodeForm[data-cl-mode="T"] input[type=button][value="Connect"]{background:#1f3d2b !important}
+body:not(:has(#sw-mark)) #nodeForm[data-cl-mode="T"] input[type=button][value="Connect"]:hover{background:#28503a !important}
+body:not(:has(#sw-mark)) #nodeForm[data-cl-mode="R"] input[type=button][value="Monitor"],body:not(:has(#sw-mark)) #nodeForm[data-cl-mode="L"] input[type=button]:is([value="Local Monitor"],[value="Local Mon"]){background:#3d3320 !important}
+body:not(:has(#sw-mark)) #nodeForm[data-cl-mode="R"] input[type=button][value="Monitor"]:hover,body:not(:has(#sw-mark)) #nodeForm[data-cl-mode="L"] input[type=button]:is([value="Local Monitor"],[value="Local Mon"]):hover{background:#4d412a !important}
+body:not(:has(#sw-mark)) #nodeForm[data-cl-mode="N"] input[type=button][value="Disconnect"]{background:#452424 !important}
+body:not(:has(#sw-mark)) #nodeForm[data-cl-mode="N"] input[type=button][value="Disconnect"]:hover{background:#563030 !important}
+/* 1.7.1: the Disconnect tint fades out softly about 30 s after it appears (data-cl-nf is set by the panel's script when the 30 s are up) */
+#nodeForm[data-cl-nf] input[data-a="disconnect"]:not(:hover),body:not(:has(#sw-mark)) #nodeForm[data-cl-nf] input[type=button][value="Disconnect"]:not(:hover){transition:background-color 1.5s ease !important}
+/* 1.7.1: AllScan's panel: a favorite linked in Receive Only (cl-fmr) or Local Monitor (cl-fml) mode gets an amber node-number cell instead of the green
+   (set by panel.js from AllScan's Connection Status table; the built-in panel paints the same two ambers itself; 1.7.1-rc8: Local Monitor a little more orange) */
+table.favs td.nodeNum.cl-fmr{background-image:linear-gradient(#6a5014,#6a5014) !important}
+table.favs td.nodeNum.cl-fml{background-image:linear-gradient(#724a14,#724a14) !important}
+body:has(#sw-mark) #cl-permwrap{margin-left:14px !important;vertical-align:middle !important}
+body:has(#sw-mark) #cl-echo-note{margin:2px 0 0 !important}
 CL_EOF_PANEL_CSS
 }
 
@@ -1894,7 +2455,8 @@ if (!doc.getElementById('cl-echo-note')) {
     var note = doc.createElement('div');
     note.id = 'cl-echo-note';
     note.textContent = 'Note: EchoLink favorites only work if EchoLink is installed on this node.';
-    var after = anchor.nextElementSibling && anchor.nextElementSibling.tagName === 'BR' ? anchor.nextElementSibling : anchor;
+    var base = anchor; if (base.nextElementSibling && base.nextElementSibling.id === 'cl-permwrap') base = base.nextElementSibling;
+    var after = base.nextElementSibling && base.nextElementSibling.tagName === 'BR' ? base.nextElementSibling : base;
     after.parentNode.insertBefore(note, after.nextSibling);
   }
 }
@@ -2074,6 +2636,80 @@ try {
     else { ka = (window.clSrc && window.clSrc.length) ? window.clSrc.slice() : ((data && data.keyed && data.keyed.indexOf('RX') >= 0 && Date.now() - (data.kat || 0) < 1000) ? all : []); }
     window.panelKeyed(ka);
   }
+} catch (e) {}
+// 1.7.1: AllScan's panel (the built-in panel does this itself): the button of the mode AllScan's own Connection Status table shows for the
+// node in its Node# box keeps a faint tint (panel.css): Transceive = Connect, Receive Only = Monitor, Local Monitor = Local Mon, a node not
+// in the table = Disconnect. Used only when everything is recognised: a #nodeForm with a Node# box, a status table with a Mode heading,
+// and every link row's mode one of those words (or Connecting). Anything else: no tint, AllScan's own look.
+try {
+  (function () {
+    var nf = doc.getElementById('nodeForm');
+    if (!nf || doc.getElementById('sw-mark')) return;
+    var box = doc.getElementById('node') || nf.querySelector('input[name="node"]');
+    var v = box ? String(box.value || '').trim() : '', md = '';
+    var words = { 'transceive': 'T', 'receive only': 'R', 'local monitor': 'L', 'connecting': '' };
+    if (/^[0-9]{1,7}$/.test(v)) {
+      var key = String(Number(v)), seen = false, good = true, hit = null, own = false;
+      var grids = doc.querySelectorAll('table.grid');
+      for (var g = 0; g < grids.length && good; g++) {
+        if (grids[g].id === 'table_' + key) own = true;
+        var hr = grids[g].querySelectorAll('thead tr'); hr = hr.length ? hr[hr.length - 1].cells : [];
+        var mc = -1;
+        for (var h = 0; h < hr.length; h++) if (/^mode$/i.test((hr[h].textContent || '').trim())) mc = h;
+        if (mc < 0) continue;
+        seen = true;
+        var rows = grids[g].querySelectorAll('tbody tr');
+        for (var r = 0; r < rows.length; r++) {
+          // a link row has one cell per heading; the node's own line and the "nodes linked" line are skipped
+          if (rows[r].cells.length !== hr.length) continue;
+          var nn = (rows[r].cells[0].textContent || '').trim(), mt = (rows[r].cells[mc].textContent || '').trim().toLowerCase();
+          if (!Object.prototype.hasOwnProperty.call(words, mt)) { good = false; break; }
+          if (nn === key) hit = words[mt];
+        }
+      }
+      if (seen && good && !own) md = hit !== null ? hit : 'N';
+    }
+    // the Disconnect tint (not connected) fades out about 30 s after it appears; another number in the box or a new not-connected state starts it again
+    var S = window.__clNFade || (window.__clNFade = { k: null, t0: 0 }), done = false;
+    if (md === 'N') { if (S.k !== key) { S.k = key; S.t0 = Date.now(); } done = Date.now() - S.t0 >= 30000; if (done) md = ''; }
+    else S.k = null;
+    if (nf.hasAttribute('data-cl-nf') !== done) { if (done) nf.setAttribute('data-cl-nf', '1'); else nf.removeAttribute('data-cl-nf'); }
+    if ((nf.getAttribute('data-cl-mode') || '') !== md) { if (md) nf.setAttribute('data-cl-mode', md); else nf.removeAttribute('data-cl-mode'); }
+  })();
+} catch (e) {}
+// 1.7.1: AllScan's panel (the built-in panel does this itself): a favorite whose link AllScan's Connection Status table shows as Receive Only
+// gets an amber node-number cell (cl-fmr), as Local Monitor a slightly different amber (cl-fml), instead of the green. Same rule as above:
+// used only when every link row's mode is a known word; anything else, or a node shown with two different modes, keeps the app's own look.
+try {
+  (function () {
+    if (doc.getElementById('sw-mark')) return;
+    var fc = doc.querySelectorAll('table.favs tbody tr td.nodeNum');
+    if (!fc.length) return;
+    var words = { 'transceive': 'T', 'receive only': 'R', 'local monitor': 'L', 'connecting': '' }, map = {}, seen = false, good = true;
+    var nk = function (t) { t = (t || '').trim(); return /^[0-9]{1,7}$/.test(t) ? String(Number(t)) : ''; };
+    var grids = doc.querySelectorAll('table.grid');
+    for (var g = 0; g < grids.length && good; g++) {
+      var hr = grids[g].querySelectorAll('thead tr'); hr = hr.length ? hr[hr.length - 1].cells : [];
+      var mc = -1;
+      for (var h = 0; h < hr.length; h++) if (/^mode$/i.test((hr[h].textContent || '').trim())) mc = h;
+      if (mc < 0) continue;
+      seen = true;
+      var rows = grids[g].querySelectorAll('tbody tr');
+      for (var r = 0; r < rows.length; r++) {
+        if (rows[r].cells.length !== hr.length) continue;
+        var nn = nk(rows[r].cells[0].textContent), mt = (rows[r].cells[mc].textContent || '').trim().toLowerCase();
+        if (!Object.prototype.hasOwnProperty.call(words, mt)) { good = false; break; }
+        if (!nn) continue;
+        var m = words[mt];
+        map[nn] = (Object.prototype.hasOwnProperty.call(map, nn) && map[nn] !== m) ? 'x' : m;
+      }
+    }
+    for (var i = 0; i < fc.length; i++) {
+      var a = (seen && good) ? (map[nk(fc[i].textContent)] || '') : '';
+      if (fc[i].classList.contains('cl-fmr') !== (a === 'R')) fc[i].classList.toggle('cl-fmr', a === 'R');
+      if (fc[i].classList.contains('cl-fml') !== (a === 'L')) fc[i].classList.toggle('cl-fml', a === 'L');
+    }
+  })();
 } catch (e) {}
 CL_EOF_PANEL_JS
 }
@@ -2381,6 +3017,7 @@ const ASTDB = '/var/lib/asterisk/astdb.txt';
 const ASTDB_LOG = '/var/log/asterisk/' . 'astdb.txt';   // the second usual copy
 const FBDB = '/var/lib/connect-lookup/panel/settings.db';   // the switch's own setting (Full control / Read-only)
 const FAVS = '/var/lib/connect-lookup/panel/favorites.ini';   // this panel's Favorites list (label[] / cmd[] pairs, the usual node-panel layout)
+const FAVDESC = '/var/lib/connect-lookup/panel/favorites-desc.txt';   // descriptions typed in the "Change a favorite" box, one "node|description" line each
 
 function h($s) { return htmlspecialchars((string)$s, ENT_SUBSTITUTE | ENT_QUOTES | ENT_HTML5, 'UTF-8'); }
 // this node's own line in astdb.txt: [callsign, description, location]
@@ -2484,7 +3121,8 @@ function el_calls() {
 }
 // The columns shown for one favorite: [callsign/name, description, location]. The name comes from the label in the file, with what is
 // already in the other columns taken out; when nothing is left the callsign is used. Text that would be shown twice is shown once.
-function fav_cols($node, $label) {
+// A description typed in the "Change a favorite" box (favorites-desc.txt) is shown instead of the AllStarLink one; $base = true gives the AllStarLink one.
+function fav_cols($node, $label, $base = false) {
     $known = astdb_all();
     if (isset($known[$node])) $row = $known[$node];
     elseif ((int)$node < 3000000) $row = ['-', '[Unknown node]', '[Check the number]'];
@@ -2503,6 +3141,7 @@ function fav_cols($node, $label) {
     $cl = strlen($call);
     if ($desc === '' && $cl > 2 && strlen($name) > $cl && str_starts_with($name, $call)) { $desc = trim(substr($name, $cl), $edge); $name = $call; }
     if ($call !== '' && str_contains($name, $call) && str_contains($desc, $call . ' ')) $desc = trim(implode('', explode($call, $desc)), $edge);
+    if (!$base) { $own = fav_descs(); if (isset($own[$node])) $desc = $own[$node]; }
     $long = strlen($name) > 33;
     return [$long ? substr($name, 0, 33) : $name, $long, $desc, $loc];
 }
@@ -2521,6 +3160,39 @@ function fav_lines() {
     if (!file_exists(FAVS)) return ['; Favorites of the StumpyWare built-in panel', '[general]'];
     $t = @file_get_contents(FAVS);
     return $t === false ? null : explode("\n", rtrim(str_replace("\r", '', $t), "\n"));
+}
+// a description that may be kept: 1 to 120 characters of UTF-8 text, no line breaks or other control characters
+function desc_ok($t) { return is_string($t) && preg_match('/^[^\p{Cc}\x{2028}\x{2029}\x{202A}-\x{202E}\x{2066}-\x{2069}\x{FEFF}]{1,120}$/u', $t) === 1; }
+// The own descriptions as [node => text]. A missing or unreadable file, or a line that is not "node|description", is simply no own
+// description: the AllStarLink one is shown, never an error.
+function fav_descs($fresh = false) {
+    static $m = null;
+    if ($m !== null && !$fresh) return $m;
+    $m = [];
+    $t = is_file(FAVDESC) ? @file_get_contents(FAVDESC, false, null, 0, 1000000) : false;
+    if (!is_string($t)) return $m;
+    foreach (explode("\n", $t) as $l) {
+        $p = explode('|', rtrim($l, "\r"), 2);
+        if (count($p) === 2 && preg_match('/^[0-9]{4,8}$/', $p[0]) && !isset($m[$p[0]]) && desc_ok($p[1])) $m[$p[0]] = $p[1];
+    }
+    return $m;
+}
+// set ($text not empty) or remove ($text empty) the own description of $node, and remove the one of $drop (a node number that was
+// changed); the file is written in one step. False if it could not be written.
+function fav_desc_put($node, $text, $drop = '') {
+    $m = fav_descs(true);
+    $had = $m;
+    unset($m[$drop], $m[$node]);
+    if ($text !== '') $m[$node] = $text;
+    if ($m === $had) return true;
+    $t = '';
+    foreach ($m as $k => $v) $t .= $k . '|' . $v . "\n";
+    $tmp = FAVDESC . '.tmp';
+    if (@file_put_contents($tmp, $t) === false) return false;
+    @chmod($tmp, 0664);
+    if (!@rename($tmp, FAVDESC)) { @unlink($tmp); return false; }
+    fav_descs(true);
+    return true;
 }
 // Add Favorite / Delete Favorite / Edit Favorite (the form posts to this page). Returns a short message (shown in the message box).
 function fav_post() {
@@ -2544,7 +3216,8 @@ function fav_post() {
             if ($g < 0) { $lines[] = '[general]'; $g = count($lines) - 1; }
             array_splice($lines, $g + 1, 0, $pair);
         }
-        return fav_write($lines) ? "Added node $n to the Favorites list." : 'The favorites list could not be saved.';
+        if (!fav_write($lines)) return 'The favorites list could not be saved.';
+        return fav_desc_put($n, '') ? "Added node $n to the Favorites list." : "Added node $n to the Favorites list, but an old description of it could not be cleared.";
     }
     if ($act === 'Delete Favorite') {
         $out = []; $hit = false;
@@ -2553,12 +3226,12 @@ function fav_post() {
             $out[] = $l;
         }
         if (!$hit) return "Node $n is not in the Favorites list.";
-        return fav_write($out) ? "Removed node $n from the Favorites list." : 'The favorites list could not be saved.';
+        if (!fav_write($out)) return 'The favorites list could not be saved.';
+        return fav_desc_put($n, '') ? "Removed node $n from the Favorites list." : "Removed node $n from the Favorites list, but its description could not be cleared.";
     }
     if ($act === 'Edit Favorite') {
-        $o = trim((string)($_POST['fav_old'] ?? '')); $lab = trim((string)($_POST['fav_label'] ?? '')); $ord = trim((string)($_POST['fav_pos'] ?? ''));
+        $o = trim((string)($_POST['fav_old'] ?? '')); $de = trim((string)($_POST['fav_desc'] ?? '')); $ord = trim((string)($_POST['fav_pos'] ?? ''));
         if (!preg_match('/^[0-9]{4,8}$/', $o) || !preg_match('/^[0-9]{4,8}$/', $n)) return 'Both node numbers need 4 to 8 digits.';
-        if ($lab === '' || strlen($lab) > 120 || !preg_match('/^[\x20-\x7e]+$/', $lab) || strpos($lab, '"') !== false) return 'The label needs 1 to 120 plain characters, and no quote marks or line breaks.';
         if (!preg_match('/^[1-9][0-9]*$/', $ord)) return 'The position needs to be a whole number of 1 or more.';
         $pairs = []; $at = -1;
         foreach ($lines as $i => $l) {
@@ -2571,11 +3244,30 @@ function fav_post() {
         if ((int)$ord > count($pairs)) return 'The position can be 1 to ' . count($pairs) . '.';
         $txt = [];
         foreach ($pairs as $k => $li) $txt[$k] = [$lines[$li], $lines[$li + 1]];
-        $me = ['label[] = "' . $lab . ' ' . $n . '"', 'cmd[] = "rpt cmd %node% ilink 3 ' . $n . '"'];
+        // the same node keeps its two lines as they are; a new node number gets a fresh label, made the way Add Favorite makes it
+        $lab = '';
+        foreach ((array)fav_list() as $f) if ($f[0] === $o) { $lab = $f[1]; break; }
+        $aslOld = fav_cols($o, $lab, true)[2];
+        if ($n === $o) $me = $txt[$at];
+        else {
+            $db = astdb_all();
+            [$c, $d, $lo] = $db[$n] ?? ['', '', ''];
+            $lab = str_replace('"', "'", "$c $d, $lo $n");
+            $me = ['label[] = "' . $lab . '"', 'cmd[] = "rpt cmd %node% ilink 3 ' . $n . '"'];
+        }
+        // the description: empty, or the same as the AllStarLink one, means no own description (with a new node number, the old
+        // node's AllStarLink description left as it was shown counts as that too; an own description moves to the new number)
+        $asl = fav_cols($n, trim($lab), true)[2];
+        $mine = $de !== '' && $de !== $asl && ($n === $o || $de !== $aslOld);
+        if ($mine && !desc_ok($de)) return 'The description can be up to 120 characters, with no line breaks or other control characters.';
+        $was = isset(fav_descs()[$o]);
+        $old = $lines;
         array_splice($txt, $at, 1);
         array_splice($txt, (int)$ord - 1, 0, [$me]);
         foreach ($pairs as $k => $li) { $lines[$li] = $txt[$k][0]; $lines[$li + 1] = $txt[$k][1]; }
-        return fav_write($lines) ? "Saved favorite $n (label: $lab, position $ord)." : 'The favorites list could not be saved.';
+        if ($lines !== $old && !fav_write($lines)) return 'The favorites list could not be saved.';
+        if (!fav_desc_put($n, $mine ? $de : '', $n !== $o ? $o : '')) return "Saved favorite $n (position $ord), but the description could not be saved.";
+        return "Saved favorite $n (" . ($mine ? "description: $de" : ($was ? 'description back to the AllStarLink one' : 'AllStarLink description')) . ", position $ord).";
     }
     return 'Bad request.';
 }
@@ -2740,6 +3432,7 @@ h3{color:hsl(270,20%,60%);font-size:14px;margin-bottom:0;margin-top:.75em}
 .favEditPanel h3{color:hsl(240,30%,70%);font-size:16px;margin:0 0 10px;text-align:center}
 .favEditPanel label{color:#edc;display:block;margin-top:7px}
 .favEditPanel input[type=text]{border:2px solid hsl(240 40% 60%);box-sizing:border-box;font-size:14px;margin:2px 0 5px;padding:5px 7px;width:100%}
+#nodeForm .favEditPanel #cl-fe-desc{width:calc(100% - 8px) !important}
 .cl-fe-btns{margin-top:10px;text-align:center}
 .cl-fe-btns button{border-radius:3px;background-color:#444;color:#fff;font-family:Verdana,Arial,Helvetica,sans-serif;font-size:12px;font-style:normal;font-weight:normal;line-height:1.25;margin:2px 1px}
 .cl-fe-btns button:hover{background-color:#777}
@@ -2766,20 +3459,20 @@ form + h2{margin-top:3px}
 </table></div><br>
 <?php if ($full) { ?>
 <form action="./" method="post" id="nodeForm"><fieldset>
-<input name="fav_old" id="cl-fav-old" type="hidden" value=""><input name="fav_label" id="cl-fav-label" type="hidden" value=""><input name="fav_pos" id="cl-fav-pos" type="hidden" value="">
+<input name="fav_old" id="cl-fav-old" type="hidden" value=""><input name="fav_desc" id="cl-fav-desc" type="hidden" value=""><input name="fav_pos" id="cl-fav-pos" type="hidden" value="">
 <label for="node">Node#</label><input id="node" name="node" type="text" maxlength="10" inputmode="tel" pattern="[0-9A-Da-d*#]*" value="">
 <input data-a="connect" type="button" value="Connect">
 <input data-a="disconnect" type="button" value="Disconnect">
 <input data-a="monitor" type="button" value="Monitor">
+<input data-a="localmonitor" type="button" value="Local Mon">
 <br>
 <input class="small" type="submit" value="Add Favorite" name="Submit">
 <input class="small" type="button" value="Edit Favorite" id="favedit">
 <input class="small" type="submit" value="Delete Favorite" name="Submit" id="favdel">
-<input data-a="localmonitor" type="button" value="Local Mon">
 <input data-a="dtmf" type="button" value="DTMF">
+<span id="cl-permwrap" style="white-space:nowrap"><input type="checkbox" id="permanent"><label for="permanent">Permanent</label></span>
 <br>
-<span style="white-space:nowrap"><input type="checkbox" id="permanent"><label for="permanent">Permanent</label>&nbsp;
-<input id="autodisc" type="checkbox"><label for="autodisc">Drop links first</label>&nbsp;
+<span style="display:none"><input id="autodisc" type="checkbox"><label for="autodisc">Drop links first</label>&nbsp;
 <input id="automondisc" type="checkbox"><label for="automondisc">Drop links before monitoring</label></span>
 
 <div id="cl-fe" class="cl-fe-back" hidden>
@@ -2789,8 +3482,8 @@ form + h2{margin-top:3px}
 <input id="cl-fe-node" type="text" maxlength="8" inputmode="numeric" pattern="[0-9]*">
 <label for="cl-fe-pos">Position in the list</label>
 <input id="cl-fe-pos" type="number" step="1" min="1">
-<label for="cl-fe-label">Label</label>
-<input id="cl-fe-label" type="text" maxlength="120">
+<label for="cl-fe-desc">Description</label>
+<input id="cl-fe-desc" type="text" maxlength="120" placeholder="Empty = the AllStarLink description">
 <div class="cl-fe-btns">
 <button id="favsave" class="small" name="Submit" value="Edit Favorite" type="submit">Save &amp; Close</button>
 <input id="favcancel" class="small" value="Cancel" type="button">
@@ -2819,7 +3512,7 @@ else {
         $nmh = h($nm) . ($long ? '&hellip;' : '');
         $pos = array_search($i, array_keys($favs), true) + 1;
         echo '<tr><td>' . h($i) . "</td>\n";
-        echo '<td class="nodeNum" data-fav-label="' . h($nm) . '" data-fav-pos="' . $pos . '">' . h($n) . "</td>\n";
+        echo '<td class="nodeNum" data-fav-desc="' . h($de) . '" data-fav-pos="' . $pos . '">' . h($n) . "</td>\n";
         echo '<td>' . (((int)$n >= 2000 && (int)$n < 3000000) ? '<a href="http://stats.allstarlink.org/stats/' . h($n) . '" target="stats">' . $nmh . '</a>' : $nmh) . "</td>\n";
         echo '<td>' . ($de === '' ? '-' : h($de)) . "</td>\n<td>" . ($lo === '' ? '-' : h($lo)) . "</td>\n<td>&nbsp;</td>\n<td>&nbsp;</td>\n</tr>\n";
     }
@@ -2838,7 +3531,7 @@ else {
   var tb = document.querySelector('table.grid > tbody');
   var logBox = $('statmsg');
   var sig = '', lastState = '';
-  var rnode = $('node'), perm = $('permanent');
+  var rnode = $('node'), perm = $('permanent'), nf = $('nodeForm');
   var ns = $('cl-nstats'); if (ns) ns.addEventListener('click', function(){ window.open('https://stats.allstarlink.org/stats/' + NODE, 'stats'); });
   function esc(s){ return String(s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
   function two(n){ return (n < 10 ? '0' : '') + n; }
@@ -2890,51 +3583,111 @@ else {
     fetch('?st=1', {cache: 'no-store'}).then(function(r){ return r.json(); }).then(function(d){
       if (d && d.err) state('Error: ' + d.err);
       else if (d && d.wait) state('Waiting for the panel service on the node...');
-      else if (d && d.node) { state('Live'); draw(d); favLinked(Array.isArray(d.lnodes) ? d.lnodes.map(String) : []); }
-    }).catch(function(){ state('Could not reach the node.'); }).then(function(){ busy = false; });
+      else if (d && d.node) { state('Live'); draw(d); favLinked(Array.isArray(d.lnodes) ? d.lnodes.map(String) : [], Array.isArray(d.links) ? d.links : []); }
+      nowLinks = (d && d.node && !d.err && !d.wait) ? (Array.isArray(d.links) ? d.links : []) : null; showMode();
+    }).catch(function(){ state('Could not reach the node.'); nowLinks = null; showMode(); }).then(function(){ busy = false; });
   }
+  // The mode the node reports (status.json, the Mode column) for the link whose number is in the Node# box: its button keeps a faint tint
+  // (panel.css): T Transceive = Connect, R Receive only = Monitor, L Local Monitor = Local Mon, N not connected = Disconnect.
+  // No tint while the box is empty, holds this node's own number or anything that is not a link name, while that link is still
+  // connecting, or while the status is not live. Checked at every status update and whenever the box changes.
+  var nowLinks = null;
+  // 1.7.1: the Disconnect tint (not connected) fades out about 30 s after it appears; another number in the box, or a new
+  // not-connected state, starts the 30 s again. The Connect / Monitor / Local Mon tints stay as long as the mode lasts.
+  var nKey = null, nTimer = 0, nDone = false;
+  function showMode(){
+    if (!nf) return;
+    var v = rnode ? rnode.value.trim() : '', md = '', key = '';
+    if (nowLinks && v !== '') {
+      var dg = /^[0-9]{1,7}$/.test(v), hit = null; key = dg ? String(Number(v)) : v;
+      for (var i = 0; i < nowLinks.length; i++) if (String(nowLinks[i].n) === key) { hit = nowLinks[i]; break; }
+      if (hit) md = (hit.c == 1 || hit.m === 'C') ? '' : hit.m === 'T' ? 'T' : hit.m === 'R' ? 'R' : hit.m === 'Local Monitor' ? 'L' : '';
+      else if (dg && Number(v) >= 1 && key !== NODE) md = 'N';
+    }
+    if (md === 'N') {
+      if (nKey !== key) { nKey = key; nDone = false; clearTimeout(nTimer); nTimer = setTimeout(function(){ nDone = true; showMode(); }, 30000); }
+      if (nDone) md = '';
+    } else if (nKey !== null) { nKey = null; nDone = false; clearTimeout(nTimer); }
+    if (nf.hasAttribute('data-cl-nf') !== nDone) { if (nDone) nf.setAttribute('data-cl-nf', '1'); else nf.removeAttribute('data-cl-nf'); }
+    if ((nf.getAttribute('data-cl-mode') || '') !== md) { if (md) nf.setAttribute('data-cl-mode', md); else nf.removeAttribute('data-cl-mode'); }
+  }
+  if (rnode) rnode.addEventListener('input', showMode);
   // the buttons (only there on Full control). The answer goes to the message box under the panel, as in the connect app.
-  function send(a, n){
+  // 1.7.1-rc8: done (optional) is called after the node's answer, with true when the press was taken; a request with no answer
+  // after 10 s is given up (counts as an error), so nothing can wait on it for ever
+  function send(a, n, done){
     var b = new URLSearchParams(); b.set('a', a); b.set('n', n); b.set('p', perm && perm.checked && a !== 'disconnect' && a !== 'dtmf' ? '1' : '0');
-    fetch('?cmd=1', {method: 'POST', cache: 'no-store', credentials: 'same-origin', headers: {'X-CL-Cmd': '1'}, body: b})
-      .then(function(r){ return r.json(); }).then(function(j){ say(j && j.msg ? j.msg : 'No answer from the node.'); })
-      .catch(function(){ say('Error response from server.'); });
+    var ac = window.AbortController ? new AbortController() : null, to = ac ? setTimeout(function(){ ac.abort(); }, 10000) : 0;
+    fetch('?cmd=1', {method: 'POST', cache: 'no-store', credentials: 'same-origin', headers: {'X-CL-Cmd': '1'}, body: b, signal: ac ? ac.signal : undefined})
+      .then(function(r){ return r.json(); }).then(function(j){ clearTimeout(to); say(j && j.msg ? j.msg : 'No answer from the node.'); if (j && j.ok) soon(); if (done) done(!!(j && j.ok)); })
+      .catch(function(){ clearTimeout(to); say('Error response from server.'); if (done) done(false); });
+  }
+  // 1.7.1: after a press the node's answer is looked for a little sooner than the usual half-second refresh (three extra looks, then as before)
+  function soon(){ [250, 600, 1100].forEach(function(ms){ setTimeout(poll, ms); }); }
+  // 1.7.1-rc8: Connect / Monitor / Local Mon on a node whose link is already up in another mode (same links[] data as showMode();
+  // a link still connecting does not count) first sends that node's Disconnect; once the node has taken it, about 1 s later the
+  // chosen command (so the two files reach the service in that order). Other presses (and Restart) are ignored until the node has
+  // answered the second one; a watchdog frees the buttons after 25 s whatever happens. switching = the running sequence's number, 0 = none.
+  var switching = 0, swSeq = 0, WANT = {connect: 'T', monitor: 'R', localmonitor: 'L'};
+  function upMode(v){
+    if (!nowLinks || !/^[0-9]{1,7}$/.test(v)) return '';
+    var key = String(Number(v));
+    for (var i = 0; i < nowLinks.length; i++) { var x = nowLinks[i]; if (String(x.n) === key) return (x.c == 1 || x.m === 'C') ? '' : x.m === 'T' ? 'T' : x.m === 'R' ? 'R' : x.m === 'Local Monitor' ? 'L' : ''; }
+    return '';
   }
   function press(a){
     if (!rnode) return;
+    if (switching) { say('Switching mode...'); return; }
     var v = rnode.value.trim();
     if (a === 'dtmf') { if (!v) { alert('Type a DTMF code in the Node# box first.'); return; } }
     else if (a === 'disconnect') { if (!v) { alert('Type the node number to disconnect in the Node# box first.'); return; } }
     else if (Number(v) < 1) { alert('Type a valid node number in the Node# box first.'); return; }   // as in the connect app: other wrong entries are refused by the node
+    var up = WANT[a] ? upMode(v) : '';
+    if (up && up !== WANT[a]) {
+      var id = ++swSeq, k = String(Number(v));   // the number as the status lists it (no leading zeros: the node refuses those for a link)
+      switching = id; say('Switching mode...');
+      var wd = setTimeout(function(){ if (switching === id) { switching = 0; say('Switching mode stopped: no answer from the node.'); } }, 25000);
+      var end = function(){ clearTimeout(wd); if (switching === id) switching = 0; };
+      send('disconnect', k, function(ok){
+        if (!ok || switching !== id) { end(); return; }
+        setTimeout(function(){ if (switching !== id) return; send(a, k, end); }, 1000);
+      });
+      return;
+    }
     send(a, v);
   }
   // Restart Asterisk (under the Favorites list, Full control only): Asterisk restarts and the node's links drop; the status table comes back by itself
   var rst = document.getElementById('astrestart');
-  if (rst) rst.addEventListener('click', function(){ send('restart', ''); });
+  if (rst) rst.addEventListener('click', function(){ if (switching) { say('Switching mode...'); return; } send('restart', ''); });
   var form = document.getElementById('nodeForm');
   if (form) form.addEventListener('click', function(e){ var t = e.target; if (t && t.getAttribute && t.getAttribute('data-a')) press(t.getAttribute('data-a')); });
   // a node number in the Connection Status table: one click puts it in the Node# box, a double click disconnects it
   if (tb) {
-    tb.addEventListener('click', function(e){ var c = e.target.closest ? e.target.closest('td.nodeNum') : null; if (c && rnode) rnode.value = c.textContent.trim(); });
-    tb.addEventListener('dblclick', function(e){ var c = e.target.closest ? e.target.closest('td.nodeNum') : null; if (c && rnode) { rnode.value = c.textContent.trim(); press('disconnect'); } });
+    tb.addEventListener('click', function(e){ var c = e.target.closest ? e.target.closest('td.nodeNum') : null; if (c && rnode) { rnode.value = c.textContent.trim(); showMode(); } });
+    tb.addEventListener('dblclick', function(e){ var c = e.target.closest ? e.target.closest('td.nodeNum') : null; if (c && rnode) { rnode.value = c.textContent.trim(); showMode(); press('disconnect'); } });
   }
   // ---------- Favorites ----------
   var ftbl = $('favs'), scanBox = $('scanmsg');
   var fcells = ftbl ? ftbl.querySelectorAll('td.nodeNum') : [];
-  // the Node column: this node itself dark blue, a favorite that is linked right now green
-  var lastLinked = null;
-  function favLinked(ln){
-    var k = ln.join(',');
+  // the Node column: this node itself dark blue, a favorite that is linked right now green;
+  // 1.7.1: amber instead of green while its link is in Monitor (Receive only, R) or Local Monitor (L) mode, a slightly different amber for each
+  // (the mode comes from the same status.json links[].m as the Mode column and showMode()); the # column's keyed red is a different cell
+  var lastLinked = null, FAMB = {R: '#6a5014', L: '#724a14'};
+  function favLinked(ln, links){
+    var md = {}, k;
+    (links || []).forEach(function(x){ if (x && x.c != 1) { var m = x.m === 'R' ? 'R' : x.m === 'Local Monitor' ? 'L' : ''; if (m) md[String(x.n)] = m; } });
+    k = ln.join(',') + '|' + JSON.stringify(md);
     if (k === lastLinked) return;
     lastLinked = k;
     for (var i = 0; i < fcells.length; i++) {
-      var n = fcells[i].textContent.trim();
-      fcells[i].style.backgroundColor = n === NODE ? '#003377' : (ln.indexOf(n) >= 0 ? '#005010' : 'transparent');
+      var n = fcells[i].textContent.trim(), key = /^[0-9]{1,7}$/.test(n) ? String(Number(n)) : n, a = n !== NODE && md[key] ? md[key] : '';
+      fcells[i].style.backgroundColor = n === NODE ? '#003377' : (a ? FAMB[a] : (ln.indexOf(n) >= 0 ? '#005010' : 'transparent'));
+      if (a) fcells[i].setAttribute('data-cl-fm', a); else fcells[i].removeAttribute('data-cl-fm');
     }
   }
   // one click on a favorite's node number puts it in the Node# box (and remembers it for Edit Favorite); a double click connects it
   var picked = null;
-  function pick(c){ if (!rnode) return; rnode.value = c.textContent.trim(); picked = c; }
+  function pick(c){ if (!rnode) return; rnode.value = c.textContent.trim(); picked = c; showMode(); }
   if (ftbl) {
     ftbl.addEventListener('click', function(e){
       var a = e.target.closest ? e.target.closest('a[data-sort]') : null;
@@ -2953,8 +3706,8 @@ else {
     list.forEach(function(o){ tb2.appendChild(o.r); });
     [5, 6].forEach(function(k){ var sp = $('cl-arrow' + k); if (sp) sp.textContent = k === col ? (sAsc ? '\u25B2' : '\u25BC') : ''; });
   }
-  // Edit Favorite: a box to change the node number, its place in the list and its label
-  var modal = document.getElementById('cl-fe');
+  // Edit Favorite: a box to change the node number, its place in the list and its description
+  var modal = document.getElementById('cl-fe'), deWas = '';
   function findPicked(){
     var v = rnode ? rnode.value.trim() : '';
     if (picked && v && picked.textContent.trim() === v) return true;
@@ -2965,8 +3718,9 @@ else {
   var eb = document.getElementById('favedit');
   if (eb && modal) eb.addEventListener('click', function(){
     if (!findPicked()) { alert('Click a favorite\'s node number first, then Edit Favorite.'); return; }
-    var en = document.getElementById('cl-fe-node'), el = document.getElementById('cl-fe-label'), eo = document.getElementById('cl-fe-pos');
-    en.value = picked.textContent.trim(); el.value = picked.getAttribute('data-fav-label') || ''; eo.value = picked.getAttribute('data-fav-pos') || '';
+    var en = document.getElementById('cl-fe-node'), el = document.getElementById('cl-fe-desc'), eo = document.getElementById('cl-fe-pos');
+    en.value = picked.textContent.trim(); el.value = picked.getAttribute('data-fav-desc') || ''; eo.value = picked.getAttribute('data-fav-pos') || '';
+    deWas = el.value.trim();
     modal.hidden = false; en.focus(); en.select();
   });
   if (modal) modal.addEventListener('click', function(e){ if (e.target === modal) closeEdit(); });
@@ -2974,12 +3728,13 @@ else {
   window.onkeydown = function(ev){ if (ev.key !== 'Escape' || !modal || modal.hidden) return; closeEdit(); };
   var sv = document.getElementById('favsave');
   if (sv) sv.addEventListener('click', function(e){
-    var nn = document.getElementById('cl-fe-node').value.trim(), nl = document.getElementById('cl-fe-label').value.trim(), no = document.getElementById('cl-fe-pos').value.trim();
+    var nn = document.getElementById('cl-fe-node').value.trim(), nl = document.getElementById('cl-fe-desc').value.trim(), no = document.getElementById('cl-fe-pos').value.trim();
     if (!/^[0-9]{4,8}$/.test(nn)) { e.preventDefault(); alert('The node number needs 4 to 8 digits.'); return; }
-    if (!nl || nl.length > 120 || /["\r\n]/.test(nl)) { e.preventDefault(); alert('The label needs 1 to 120 characters, and no quote marks or line breaks.'); return; }
+    // the description may be empty (then the AllStarLink one is shown); one shown unchanged is always accepted
+    if (nl !== deWas && (Array.from(nl).length > 120 || /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/.test(nl))) { e.preventDefault(); alert('The description can be up to 120 characters, with no line breaks or other control characters.'); return; }
     if (!/^[1-9][0-9]*$/.test(no)) { e.preventDefault(); alert('The position needs to be a whole number of 1 or more.'); return; }
     document.getElementById('cl-fav-old').value = picked ? picked.textContent.trim() : '';
-    document.getElementById('cl-fav-label').value = nl; document.getElementById('cl-fav-pos').value = no;
+    document.getElementById('cl-fav-desc').value = nl; document.getElementById('cl-fav-pos').value = no;
     rnode.value = nn;
   });
   var db = document.getElementById('favdel');
@@ -3332,8 +4087,9 @@ while (true) {
         $fm = (int)@filemtime($FAVS);
         if ($fp && (time() - $elAt >= 60 || $fm !== $elM)) { $elAt = time(); $elM = $fm; put_el_favs($fp, $RUN, $FAVS); }
     }
+    // 1.7.1: the half-second wait is cut into tenths, and ends as soon as a button press is waiting (it is then run at once, not up to half a second later)
     $w = 500000 - (int)((microtime(true) - $t0) * 1000000);
-    if ($w > 0) usleep($w);
+    while ($w > 0) { usleep(min($w, 100000)); $w -= 100000; if ($w > 0 && glob($RUN . '/cmd-*.json')) break; }
 }
 CL_EOF_FB_AMI
 }
@@ -3751,18 +4507,86 @@ fb_favs_to_app() {
     install -m 664 -o "$(stat -c %U "$ad")" -g "$(stat -c %G "$ad")" "$src" "$dst" && : > "$mk" && note "favorites: the built-in panel's favorites were copied into $dst"
   fi
 }
-# built-in panel set up after the app was used: the app's favorites (or the safety copy of them) go into the built-in panel's list, if that is empty
-fb_favs_from_app() {
-  local src="" dst="$FBDATA/favorites.ini" f mk="$FBDATA/.favorites-copied-from-app"
-  [ -e "$mk" ] && return 0
-  [ "$(fb_fav_count "$dst")" -gt 0 ] && return 0
-  for f in /var/www/html/supermon/favorites.ini "$FBDATA/app-favorites-copy.ini"; do
-    [ "$(fb_fav_count "$f")" -gt 0 ] && { src=$f; break; }
+# 1.7.1: app folders that may hold the app's favorites: the app itself first, then copies of it kept under another name (such as allscan.old)
+fb_app_dirs() {
+  local d pass
+  for pass in 1 2; do
+    for d in /var/www/html/*/; do
+      d=${d%/}
+      [ "$d" = "$WEB" ] && continue
+      [ -f "$d/api/index.php" ] && [ -f "$d/include/viewUtils.php" ] || continue
+      case "$(basename "$d")" in *bak*|*.old|*-old|*_old|*.orig|*backup*|*~) [ $pass = 2 ] && printf '%s\n' "$d" ;; *) [ $pass = 1 ] && printf '%s\n' "$d" ;; esac
+    done
   done
+}
+# built-in panel set up after the app was used: the app's favorites are MERGED into the built-in panel's list (1.7.1; 1.7.0 copied them
+# only into an empty list, and only from the supermon list or the safety copy). The list is taken from the app's folder (the list the app
+# uses, as app_favs_file picks it), else the safety copy, else the supermon list, else a kept copy of the app (such as allscan.old).
+# Only connect favorites (cmd[] = "rpt cmd %node% ilink 3 N") whose node number is not in the built-in list yet are added, at the end,
+# each with its own label line. Nothing already in the built-in list is changed or removed; favorites-desc.txt is not touched.
+# Done once (marker .favorites-merged-from-app), so favorites the owner deletes later are never put back. The old list is kept as .before-copy.
+fb_favs_from_app() {
+  local src="" dst="$FBDATA/favorites.ini" f d l n lab tmp mk="$FBDATA/.favorites-merged-from-app" add=0 had=0 skip=0
+  local -A have=()
+  [ -e "$mk" ] && return 0
+  while IFS= read -r d; do
+    f=$(app_favs_file "$d") || continue
+    is_untouched_sample "$f" && continue
+    [ "$(fb_fav_count "$f")" -gt 0 ] && { src=$f; break; }
+    case "$(basename "$d")" in *bak*|*.old|*-old|*_old|*.orig|*backup*|*~) ;; *) break ;; esac   # the app's own list is empty: no kept copy is used
+  done < <(fb_app_dirs)
+  if [ -z "$src" ]; then
+    for f in "$FBDATA/app-favorites-copy.ini" /var/www/html/supermon/favorites.ini; do
+      [ "$(fb_fav_count "$f")" -gt 0 ] && { src=$f; break; }
+    done
+  fi
   [ -n "$src" ] || return 0
+  tmp="$FBDATA/.favorites-merge.tmp"
+  if [ -e "$dst" ]; then
+    # a list with no [section] line at all is not one this panel wrote: left alone
+    if ! grep -q '^[[:space:]]*\[' "$dst"; then
+      # no [section] line: only an empty or comment-only file is treated as an empty list; anything with favorites in it is left alone
+      [ "$(fb_fav_count "$dst")" = 0 ] || { note "favorites: $dst has an unusual layout - the earlier panel's favorites were not added"; return 0; }
+      cat "$dst" > "$tmp" || return 0
+      [ -n "$(tail -c1 "$tmp")" ] && echo >> "$tmp"
+      echo '[general]' >> "$tmp"
+    else
+      cat "$dst" > "$tmp" || return 0
+      [ -n "$(tail -c1 "$tmp")" ] && echo >> "$tmp"
+    fi
+    while IFS= read -r l; do
+      [[ $l =~ ^[[:space:]]*cmd\[\] ]] && [[ $l =~ [0-9]{4,8} ]] && { have[${BASH_REMATCH[0]}]=1; had=$((had + 1)); }
+    done < "$dst"
+  else
+    printf '; Favorites of the StumpyWare built-in panel\n[general]\n' > "$tmp" || return 0
+  fi
+  lab=""
+  while IFS= read -r l; do
+    l=${l%$'\r'}
+    if [[ $l =~ ^[[:space:]]*label\[\][[:space:]]*= ]]; then lab=$l; continue; fi
+    [[ $l =~ ^[[:space:]]*cmd\[\][[:space:]]*= ]] || continue
+    if [[ $l =~ ^[[:space:]]*cmd\[\][[:space:]]*=[[:space:]]*\"rpt\ cmd\ %node%\ ilink\ 3\ ([0-9]{4,8})\"[[:space:]]*$ ]]; then
+      n=${BASH_REMATCH[1]}
+      if [ -z "${have[$n]}" ]; then
+        have[$n]=1
+        lab=${lab#"${lab%%[![:space:]]*}"}; lab=${lab%"${lab##*[![:space:]]}"}
+        [[ $lab =~ ^label\[\][[:space:]]*=[[:space:]]*\"[^\"]*\"$ ]] || lab="label[] = \"$n\""
+        printf '%s\ncmd[] = "rpt cmd %%node%% ilink 3 %s"\n' "$lab" "$n" >> "$tmp" || { rm -f "$tmp"; return 0; }
+        add=$((add + 1))
+      fi
+    else
+      skip=$((skip + 1))
+    fi
+    lab=""
+  done < "$src"
+  [ "$skip" -gt 0 ] && note "favorites: $skip favorite(s) of the earlier panel were not brought across (only plain Connect favorites with a 4 to 8 digit node number are; see $src)"
+  if [ "$add" = 0 ]; then rm -f "$tmp"; : > "$mk"; note "favorites: every favorite of the earlier panel ($src) is already in the built-in panel's list"; return 0; fi
+  # the merged list must still read as a favorites list, or nothing is changed
+  if ! php -r 'exit(@parse_ini_file($argv[1], true) === false ? 1 : 0);' "$tmp" 2>/dev/null; then rm -f "$tmp"; note "favorites: the earlier panel's favorites ($src) could not be added safely - the built-in list was left as it was"; return 0; fi
   [ -e "$dst" ] && cp -p "$dst" "$dst.before-copy" 2>/dev/null
-  install -m 664 -o www-data -g www-data "$src" "$dst.tmp" && mv -f "$dst.tmp" "$dst" && : > "$mk" \
-    && note "favorites: the panel's earlier favorites were copied into the built-in panel ($src)"
+  chmod 664 "$tmp"; chown www-data:www-data "$tmp" 2>/dev/null
+  mv -f "$tmp" "$dst" && : > "$mk" \
+    && note "favorites: $add favorite(s) of the earlier panel ($src) added to the end of the built-in panel's list ($had were there already, left as they were)"
 }
 setup_panel() {
   put 644 "$WEB/panel.css"        emit_panel_css
@@ -4007,7 +4831,8 @@ do_install() {
   if [ -d "$RUNDIR" ] && runuser -u asterisk -- test -w "$RUNDIR"; then
     note "RAM folder $RUNDIR ready (made again at every boot)"
     if [ ! -f "$RUNDIR/viewed" ]; then warn "the page-open marker could not be made; the node keeps its fast keyed check all the time (as before)"
-    elif id www-data >/dev/null 2>&1 && ! runuser -u www-data -- test -w "$RUNDIR/viewed"; then warn "the web server cannot write $RUNDIR/viewed; the red outline may lag up to a second when no panel is shown"; fi
+    elif id www-data >/dev/null 2>&1 && ! runuser -u www-data -- test -w "$RUNDIR/viewed"; then warn "the web server cannot write $RUNDIR/viewed; the red outline may lag up to 3 seconds when no panel is shown"; fi
+    if id www-data >/dev/null 2>&1 && ! runuser -u www-data -- test -w "$RUNDIR/web"; then warn "the web server cannot write $RUNDIR/web; the page works as before, only without its small RAM copies"; fi
   else
     warn "the RAM folder $RUNDIR could not be made; the live files stay in $LOGDIR (as before)"
   fi
@@ -4112,11 +4937,14 @@ do_install() {
   say "  - Names come from callook.info (US FCC records) and EchoLink's node lookup"
   say "    page; neither needs a login. 'Connected through' comes from the public"
   say "    AllStarLink stats feed (nodes that do not report there show a dash)."
+  say "  - Callsigns outside the US: name and town / country are looked up on HamDB"
+  say "    and RadioID (public lookups, no login; a few per minute, saved on the node;"
+  say "    a street address is never used)."
   if [ -r "$CUSTOM/qrz.conf" ]; then
-    say "  - Your QRZ login is saved, so names of callsigns outside the US are looked up too."
+    say "  - Your QRZ login is saved, so callsigns those lookups do not know are looked up there too."
   else
-    say "  - Names of callsigns outside the US (Canada, for example) will show a dash"
-    say "    until you add a free QRZ.com login:  sudo bash $0 $NODE --qrz"
+    say "  - Callsigns none of them knows show a dash. A free QRZ.com login can find"
+    say "    more of them:  sudo bash $0 $NODE --qrz"
   fi
   say "  - Your original rpt.conf was saved next to it (rpt.conf.bak-connect-lookup-*)."
   say "  - Optional: at the top of the page there is a checkbox, \"Outline the stations"
