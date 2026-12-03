@@ -3,6 +3,29 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-03 (version 1.7.2)
+- The panel on the right is now StumpyWare's own built-in panel on every node,
+  also on nodes that have AllScan, so every node looks and works the same.
+  AllScan stays installed and its files are not changed; its own page still
+  works.
+- On a node with AllScan, the two share one favorites list: which nodes are
+  favorites, their order, and adding or deleting one shows up in both. A
+  Description typed in the built-in panel is kept by StumpyWare only (AllScan
+  shows its own description, from the AllStarLink database). On the first
+  update, favorites that were only in the built-in panel's list are added once
+  to the end of the shared list; the list as it was is saved in
+  /var/lib/connect-lookup/panel/.
+- The Full control / Read-only switch also sets AllScan's visitor level the
+  same way. Full control or Read-only, as it was before the update, is kept.
+- The color on Connect, Disconnect, Monitor and Local Mon now fades out about
+  5 seconds after you click (before: Disconnect only, after about 30 seconds).
+- "# Links" and "Rx%" in Favorites: the stats site is asked by https first,
+  good answers are kept for a minute, and when the site does not answer the
+  last numbers are shown for up to an hour; after a failed ask the panel waits
+  a minute before asking again.
+- Removing StumpyWare keeps AllScan's favorites and sets its visitor level to
+  Read-only.
+
 ## 2026-12-02 (version 1.7.1)
 - The Callsign column shows only a callsign. Many hubs and repeaters have a
   frequency or a place as their AllStarLink label (for example

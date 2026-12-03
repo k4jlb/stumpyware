@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.7.1"
+VERSION="1.7.2"
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
 CUSTOM=/etc/asterisk/custom
@@ -1587,6 +1587,8 @@ if (isset($_GET['perm'])) {
                 }
             }
             if ($ok && !perm_set($c, $mode === 'full' ? (int)$c['full'] : (int)$c['ro'])) $err = "The change could not be saved: the web server cannot write the app's settings file.";
+            // 1.7.2: on a node that also has the connect app, the switch sets the app's own visitor level the same way (as before 1.7.2)
+            if ($ok && $err === '' && !empty($c['mdb']) && isset($c['mid'], $c['mfull'], $c['mro'])) perm_set(['db' => $c['mdb'], 'id' => $c['mid']], $mode === 'full' ? (int)$c['mfull'] : (int)$c['mro']);
             if ($ok && $err === '' && $mode === 'ro') {
                 // turned OFF: lock this browser again, so turning Full control back ON asks for the password
                 $lock = true;
@@ -2434,8 +2436,9 @@ body:not(:has(#sw-mark)) #nodeForm[data-cl-mode="R"] input[type=button][value="M
 body:not(:has(#sw-mark)) #nodeForm[data-cl-mode="R"] input[type=button][value="Monitor"]:hover,body:not(:has(#sw-mark)) #nodeForm[data-cl-mode="L"] input[type=button]:is([value="Local Monitor"],[value="Local Mon"]):hover{background:#4d412a !important}
 body:not(:has(#sw-mark)) #nodeForm[data-cl-mode="N"] input[type=button][value="Disconnect"]{background:#452424 !important}
 body:not(:has(#sw-mark)) #nodeForm[data-cl-mode="N"] input[type=button][value="Disconnect"]:hover{background:#563030 !important}
-/* 1.7.1: the Disconnect tint fades out softly about 30 s after it appears (data-cl-nf is set by the panel's script when the 30 s are up) */
-#nodeForm[data-cl-nf] input[data-a="disconnect"]:not(:hover),body:not(:has(#sw-mark)) #nodeForm[data-cl-nf] input[type=button][value="Disconnect"]:not(:hover){transition:background-color 1.5s ease !important}
+/* 1.7.2: every mode tint (Connect, Disconnect, Monitor, Local Mon) fades out softly about 5 s after it appears (1.7.1: Disconnect only, after 30 s);
+   data-cl-nf is set by the panel's script when the 5 s are up */
+#nodeForm[data-cl-nf] input[data-a]:not(:hover),body:not(:has(#sw-mark)) #nodeForm[data-cl-nf] input[type=button]:is([value="Connect"],[value="Disconnect"],[value="Monitor"],[value="Local Monitor"],[value="Local Mon"]):not(:hover){transition:background-color 1.5s ease !important}
 /* 1.7.1: AllScan's panel: a favorite linked in Receive Only (cl-fmr) or Local Monitor (cl-fml) mode gets an amber node-number cell instead of the green
    (set by panel.js from AllScan's Connection Status table; the built-in panel paints the same two ambers itself; 1.7.1-rc8: Local Monitor a little more orange) */
 table.favs td.nodeNum.cl-fmr{background-image:linear-gradient(#6a5014,#6a5014) !important}
@@ -2669,9 +2672,9 @@ try {
       }
       if (seen && good && !own) md = hit !== null ? hit : 'N';
     }
-    // the Disconnect tint (not connected) fades out about 30 s after it appears; another number in the box or a new not-connected state starts it again
+    // 1.7.2: every tint fades out about 5 s after it appears (1.7.1: Disconnect only, 30 s); another number in the box or another mode starts it again
     var S = window.__clNFade || (window.__clNFade = { k: null, t0: 0 }), done = false;
-    if (md === 'N') { if (S.k !== key) { S.k = key; S.t0 = Date.now(); } done = Date.now() - S.t0 >= 30000; if (done) md = ''; }
+    if (md !== '') { if (S.k !== key + '|' + md) { S.k = key + '|' + md; S.t0 = Date.now(); } done = Date.now() - S.t0 >= 5000; if (done) md = ''; }
     else S.k = null;
     if (nf.hasAttribute('data-cl-nf') !== done) { if (done) nf.setAttribute('data-cl-nf', '1'); else nf.removeAttribute('data-cl-nf'); }
     if ((nf.getAttribute('data-cl-mode') || '') !== md) { if (md) nf.setAttribute('data-cl-mode', md); else nf.removeAttribute('data-cl-mode'); }
@@ -3016,7 +3019,14 @@ const RUN = '/run/connect-lookup-panel';
 const ASTDB = '/var/lib/asterisk/astdb.txt';
 const ASTDB_LOG = '/var/log/asterisk/' . 'astdb.txt';   // the second usual copy
 const FBDB = '/var/lib/connect-lookup/panel/settings.db';   // the switch's own setting (Full control / Read-only)
-const FAVS = '/var/lib/connect-lookup/panel/favorites.ini';   // this panel's Favorites list (label[] / cmd[] pairs, the usual node-panel layout)
+// this panel's Favorites list (label[] / cmd[] pairs, the usual node-panel layout). 1.7.2: on a node that also has the connect app,
+// the installer names the app's own list in favorites-file.txt, so both show the same favorites; otherwise the panel's own list.
+function favs_file() {
+    $d = '/var/lib/connect-lookup/panel';
+    $p = trim((string)@file_get_contents($d . '/favorites-file.txt', false, null, 0, 600));
+    return (preg_match('#^/[A-Za-z0-9._/-]+\.ini$#', $p) === 1 && strpos($p, '..') === false && is_file($p)) ? $p : $d . '/favorites.ini';
+}
+define('FAVS', favs_file());
 const FAVDESC = '/var/lib/connect-lookup/panel/favorites-desc.txt';   // descriptions typed in the "Change a favorite" box, one "node|description" line each
 
 function h($s) { return htmlspecialchars((string)$s, ENT_SUBSTITUTE | ENT_QUOTES | ENT_HTML5, 'UTF-8'); }
@@ -3145,16 +3155,31 @@ function fav_cols($node, $label, $base = false) {
     $long = strlen($name) > 33;
     return [$long ? substr($name, 0, 33) : $name, $long, $desc, $loc];
 }
-// write the list file in one step (a copy of the old one is kept as favorites.ini.bak); false if it could not be written
+// write the list file in one step (a copy of the old one is kept as favorites.ini.bak in the panel's own folder); false if it could not be written
 function fav_write(array $lines) {
     $t = implode("\n", $lines);
     if (substr($t, -1) !== "\n") $t .= "\n";
+    $bak = '/var/lib/connect-lookup/panel/favorites.ini.bak';
     $tmp = FAVS . '.tmp';
-    if (@file_put_contents($tmp, $t) === false) return false;
-    if (@parse_ini_file($tmp, true) === false) { @unlink($tmp); return false; }
-    if (file_exists(FAVS)) @copy(FAVS, FAVS . '.bak');
-    @chmod($tmp, 0664);
-    return @rename($tmp, FAVS);
+    if (@file_put_contents($tmp, $t) !== false) {
+        if (@parse_ini_file($tmp, true) === false) { @unlink($tmp); return false; }
+        if (file_exists(FAVS)) @copy(FAVS, $bak);
+        @chmod($tmp, 0664);
+        return @rename($tmp, FAVS);
+    }
+    // 1.7.2: the connect app's folder may not let the web server make a new file there: the shared list is then checked first and written in place
+    if (!is_file(FAVS) || !is_writable(FAVS)) return false;
+    $chk = @tempnam(sys_get_temp_dir(), 'clfav');
+    if ($chk === false) return false;
+    $good = @file_put_contents($chk, $t) !== false && @parse_ini_file($chk, true) !== false;
+    @unlink($chk);
+    if (!$good) return false;
+    @copy(FAVS, $bak);
+    $fh = @fopen(FAVS, 'c');
+    if (!$fh) return false;
+    $ok = flock($fh, LOCK_EX) && ftruncate($fh, 0) && fwrite($fh, $t) === strlen($t) && fflush($fh);
+    flock($fh, LOCK_UN); fclose($fh);
+    return $ok;
 }
 function fav_lines() {
     if (!file_exists(FAVS)) return ['; Favorites of the StumpyWare built-in panel', '[general]'];
@@ -3288,12 +3313,35 @@ if (isset($_GET['fstats'])) {
     // ASL stats for one favorite (the Rx% and # Links columns, and the activity color of the # column), asked by the page one favorite at a time
     header('Content-Type: application/json'); header('Cache-Control: no-store');
     $n = (string)$_GET['fstats'];
-    if (!preg_match('/^[0-9]{4,7}$/', $n) || (int)$n < 2000 || (int)$n >= 2000000) { echo json_encode(['status' => "Node $n is not a public node, so the stats site has nothing on it"]); exit; }
-    $ctx = stream_context_create(['http' => ['timeout' => 10, 'ignore_errors' => true, 'header' => "User-Agent: StumpyWare\r\n"]]);
-    $raw = @file_get_contents((getenv('CL_STATSURL') ?: 'http://stats.allstarlink.org/api/stats/') . $n, false, $ctx);
-    $code = 0;
-    foreach ((array)($http_response_header ?? []) as $hl) if (preg_match('#^HTTP/\S+\s+(\d{3})#', $hl, $m)) $code = (int)$m[1];
-    if ($raw === false || $code !== 200) { echo json_encode(['status' => 'ASL stats ' . ($code ? "HTTP return code $code" : 'Network response timeout'), 'node' => $n, 'retcode' => $code]); exit; }
+    if (!preg_match('/^[0-9]{4,7}\z/', $n) || (int)$n < 2000 || (int)$n >= 2000000) { echo json_encode(['status' => "Node $n is not a public node, so the stats site has nothing on it"]); exit; }
+    // a good answer is kept for a while in the panel's RAM folder: reused for 60 s (fewer asks of the stats site),
+    // and shown for up to an hour when the stats site does not answer, so the columns do not go empty
+    $keep = RUN . '/fstats-' . $n . '.json';
+    $old = @json_decode((string)@file_get_contents($keep), true);
+    $age = is_array($old) ? time() - (int)@filemtime($keep) : 99999;
+    if (is_array($old) && isset($old['stats']) && $age < 60) { echo json_encode($old); exit; }
+    $code = 0; $raw = false;
+    // after the stats site failed to answer, nobody on this node asks it again for 60 s (gentle on the site)
+    $pause = RUN . '/fstats-pause';
+    $urls = (time() - (int)@filemtime($pause) < 60) ? [] : (getenv('CL_STATSURL') ? [getenv('CL_STATSURL')] : ['https://stats.allstarlink.org/api/stats/', 'http://stats.allstarlink.org/api/stats/']);
+    foreach ($urls as $u) {
+        $ctx = stream_context_create(['http' => ['timeout' => 8, 'ignore_errors' => true, 'header' => "User-Agent: StumpyWare\r\n"]]);
+        $http_response_header = [];
+        $raw = @file_get_contents($u . $n, false, $ctx);
+        $code = 0;
+        foreach ((array)($http_response_header ?? []) as $hl) if (preg_match('#^HTTP/\S+\s+(\d{3})#', $hl, $m)) $code = (int)$m[1];
+        if ($code !== 0) break;   // the site answered (good or not): do not ask again the other way
+    }
+    if ($raw === false || $code !== 200) {
+        $why = !$urls ? 'site did not answer a moment ago (asking again within a minute)' : ($code ? "HTTP return code $code" : 'Network response timeout');
+        if ($code === 404) @unlink($keep);
+        if ($urls && $code !== 404 && is_dir(RUN) && is_writable(RUN)) @touch($pause);
+        if (is_array($old) && isset($old['stats']) && $age < 3600 && $code !== 404) {
+            $old['status'] = 'ASL stats ' . $why . '; showing the numbers from ' . max(1, (int)round($age / 60)) . ' min ago';
+            $old['saved'] = 1; echo json_encode($old); exit;
+        }
+        echo json_encode(['status' => 'ASL stats ' . $why, 'node' => $n, 'retcode' => $code]); exit;
+    }
     $r = json_decode($raw);
     $s = ['node' => $n, 'active' => 0, 'keyed' => '0', 'keyups' => 0, 'txtime' => 0, 'busyPct' => '-', 'linkCnt' => '-', 'wt' => 0];
     if (isset($r->stats->data)) {
@@ -3304,7 +3352,9 @@ if (isset($_GET['fstats'])) {
         $s['keyed'] = !empty($d->keyed) ? '1' : '0';
     }
     if (isset($r->node)) { $s['active'] = (($r->node->Status ?? '') === 'Active') ? '1' : '0'; $s['wt'] = $r->node->access_webtransceiver ?? 0; }
-    echo json_encode(['status' => "$n Rx%=" . $s['busyPct'] . ' LCnt=' . $s['linkCnt'], 'stats' => $s]);
+    $out = json_encode(['status' => "$n Rx%=" . $s['busyPct'] . ' LCnt=' . $s['linkCnt'], 'stats' => $s]);
+    if (is_object($r) && (isset($r->stats->data) || isset($r->node)) && is_dir(RUN) && is_writable(RUN) && @file_put_contents("$keep." . getmypid(), $out) !== false) @rename("$keep." . getmypid(), $keep);
+    echo $out;
     exit;
 }
 
@@ -3592,8 +3642,8 @@ else {
   // No tint while the box is empty, holds this node's own number or anything that is not a link name, while that link is still
   // connecting, or while the status is not live. Checked at every status update and whenever the box changes.
   var nowLinks = null;
-  // 1.7.1: the Disconnect tint (not connected) fades out about 30 s after it appears; another number in the box, or a new
-  // not-connected state, starts the 30 s again. The Connect / Monitor / Local Mon tints stay as long as the mode lasts.
+  // 1.7.2: every tint (Connect, Disconnect, Monitor, Local Mon) fades out about 5 s after it appears (1.7.1: Disconnect only, after 30 s);
+  // another number in the box, or another mode, starts the 5 s again.
   var nKey = null, nTimer = 0, nDone = false;
   function showMode(){
     if (!nf) return;
@@ -3604,8 +3654,8 @@ else {
       if (hit) md = (hit.c == 1 || hit.m === 'C') ? '' : hit.m === 'T' ? 'T' : hit.m === 'R' ? 'R' : hit.m === 'Local Monitor' ? 'L' : '';
       else if (dg && Number(v) >= 1 && key !== NODE) md = 'N';
     }
-    if (md === 'N') {
-      if (nKey !== key) { nKey = key; nDone = false; clearTimeout(nTimer); nTimer = setTimeout(function(){ nDone = true; showMode(); }, 30000); }
+    if (md !== '') {
+      if (nKey !== key + '|' + md) { nKey = key + '|' + md; nDone = false; clearTimeout(nTimer); nTimer = setTimeout(function(){ nDone = true; showMode(); }, 5000); }
       if (nDone) md = '';
     } else if (nKey !== null) { nKey = null; nDone = false; clearTimeout(nTimer); }
     if (nf.hasAttribute('data-cl-nf') !== nDone) { if (nDone) nf.setAttribute('data-cl-nf', '1'); else nf.removeAttribute('data-cl-nf'); }
@@ -3824,6 +3874,9 @@ $MGR = getenv('CL_MGR') ?: '/etc/asterisk/manager.conf';
 $DBS = array_map(function ($d) { return $d . '/astdb.txt'; }, ['/var/lib/asterisk', '/var/log/asterisk']);
 $SETDB = getenv('CL_FBDB') ?: '/var/lib/connect-lookup/panel/settings.db';   // the switch's own setting (2 = Full control)
 $FAVS = getenv('CL_FBFAVS') ?: '/var/lib/connect-lookup/panel/favorites.ini';   // the panel's Favorites list (only read here)
+// 1.7.2: on a node that also has the connect app, the list named in favorites-file.txt (the app's own list, shared with it)
+if (!getenv('CL_FBFAVS')) { $fp0 = trim((string)@file_get_contents('/var/lib/connect-lookup/panel/favorites-file.txt', false, null, 0, 600));
+    if (preg_match('#^/[A-Za-z0-9._/-]+\.ini$#', $fp0) === 1 && strpos($fp0, '..') === false && is_file($fp0)) $FAVS = $fp0; }
 
 // manager.conf: the port and address from [general], and the first user section that has a secret
 function mgr_cfg(string $f): array {
@@ -4287,6 +4340,11 @@ write_access_file() {
   fi
   [[ "$hash" =~ $re ]] || hash=""
   if [ -n "$new" ]; then hash=$new; asked=1; fi
+  # 1.7.2: the connect app's visitor level, set by the switch too (MI_SET=1: decided by this run; otherwise kept from the file)
+  if [ "$MI_SET" != 1 ] && [ -r "$f" ] && command -v php >/dev/null 2>&1; then
+    read -r MI_DB MI_ID MI_FULL MI_RO < <(php -r '$c = include $argv[1]; if (is_array($c) && !empty($c["mdb"])) echo $c["mdb"], " ", (int)$c["mid"], " ", (int)$c["mfull"], " ", (int)$c["mro"], "\n";' "$f" 2>/dev/null)
+  fi
+  [[ "$MI_DB" =~ ^/[A-Za-z0-9._/-]+$ ]] && [[ "$MI_ID$MI_FULL$MI_RO" =~ ^[0-9]+$ ]] && [ -n "$MI_ID" ] && [ -n "$MI_FULL" ] && [ -n "$MI_RO" ] || MI_DB=""
   (
     umask 077
     {
@@ -4300,6 +4358,7 @@ write_access_file() {
       printf "  'ro' => %s,\n" "$PA_RO"
       printf "  'asked' => %s,\n" "$asked"
       printf "  'hash' => '%s',\n" "$hash"
+      [ -n "$MI_DB" ] && printf "  'mdb' => '%s',\n  'mid' => %s,\n  'mfull' => %s,\n  'mro' => %s,\n" "$MI_DB" "$MI_ID" "$MI_FULL" "$MI_RO"
       printf '];\n'
     } > "$tmp"
   ) || return 1
@@ -4374,8 +4433,11 @@ fb_access_info() {
 # Sets up the built-in panel: its page, its small status service, its own switch settings file, and panel.txt pointing at it.
 setup_fallback_panel() {
   local cur ok=1 s
-  note "the connect app was not found on this node - StumpyWare's built-in panel is used instead"
-  note "AllScan is recommended (optional): https://github.com/davidgsd/AllScan - install it, then run this installer again to use it"
+  if [ -n "$APP_PATH" ]; then
+    note "StumpyWare's built-in panel is used (1.7.2: also on nodes with the connect app; $APP_PATH itself is not changed and still works on its own)"
+  else
+    note "the connect app was not found on this node - StumpyWare's built-in panel is used instead"
+  fi
   [ "$FBWEB" = /var/www/html/connect-lookup/panel ] && [ "$FBRUN" = /run/connect-lookup-panel ] || { warn "built-in panel: unexpected folder names - not set up"; return 0; }
   id www-data >/dev/null 2>&1 || { warn "built-in panel: no www-data web user was found, so the panel stays off"; return 0; }
   # the switch keeps its setting in a small SQLite file (the StumpyWare page reads it that way), so PHP needs its SQLite part
@@ -4404,13 +4466,32 @@ setup_fallback_panel() {
     [ "$(runuser -u www-data -- php -r "$code" "$FBDB" 2>/dev/null)" = ok ] && chmod 644 "$FBDB" || warn "built-in panel: could not make the switch settings file $FBDB"
   fi
   fb_access_info || { PA_DB=""; PA_RO=""; }
-  # the built-in panel's Favorites list (in its own settings folder): the same default favorites as with the app, added once only
-  # favorites the app's panel had before (its list, or the safety copy of it) come over first, if this list is empty
-  [ "$ok" = 1 ] && fb_favs_from_app
-  [ "$ok" = 1 ] && seed_favorites "$FBDATA"
+  # 1.7.2: coming from the connect app's panel (the switch was set on the app's level): the built-in panel starts on the same choice
+  if [ -n "$PA_DB" ] && [ -n "$MI_DB" ] && [ -r "$WEB/$ACCESS" ]; then
+    local was lvl
+    was=$(sed -n "s/^[[:space:]]*'db'[[:space:]]*=>[[:space:]]*'\([^']*\)'.*/\1/p" "$WEB/$ACCESS" | head -n1)
+    if [ "$was" = "$MI_DB" ]; then
+      lvl=$(php -r 'try { $p = new PDO("sqlite:" . $argv[1]); $s = $p->prepare("select val from cfg where cfg_id = ?"); $s->execute([(int)$argv[2]]); echo (int)$s->fetchColumn(); } catch (Throwable $e) {}' "$MI_DB" "$MI_ID" 2>/dev/null)
+      if [ "$lvl" = "$MI_FULL" ]; then app_level_write "$FBDB" 1 2 >/dev/null; note "switch: Full control was on with the app's panel, so it stays on"
+      else app_level_write "$FBDB" 1 1 >/dev/null; note "switch: Read-only was set with the app's panel, so it stays Read-only"; fi
+    fi
+  fi
+  rm -f "$FBDATA/favorites-file.txt"
+  if [ "$ok" = 1 ] && [ -n "$FB_SHARED" ]; then
+    # 1.7.2: the connect app's own list is shared (both panels show and change the same favorites); favorites only the built-in
+    # panel's own list had are added to it once
+    fb_merge_into_app "$FB_SHARED"
+    printf '%s\n' "$FB_SHARED" > "$FBDATA/favorites-file.txt" && chmod 644 "$FBDATA/favorites-file.txt" \
+      && note "favorites: shared with the connect app ($FB_SHARED)"
+  else
+    # the built-in panel's Favorites list (in its own settings folder): the same default favorites as with the app, added once only
+    # favorites the app's panel had before (its list, or the safety copy of it) come over first, if this list is empty
+    [ "$ok" = 1 ] && fb_favs_from_app
+    [ "$ok" = 1 ] && seed_favorites "$FBDATA"
+  fi
   # panel.txt: the page shows the built-in panel. A path to another page that is really there is the owner's choice and is left alone.
   cur=$(head -n1 "$WEB/panel.txt" 2>/dev/null | tr -d '\r')
-  if [ -z "$cur" ] || [ "$cur" = "$FBPATH" ] || [ ! -d "/var/www/html${cur%/}" ]; then
+  if [ -z "$cur" ] || [ "$cur" = "$FBPATH" ] || [ ! -d "/var/www/html${cur%/}" ] || { [ -n "$APP_PATH" ] && [ "$cur" = "$APP_PATH" ]; }; then
     printf '%s\n' "$FBPATH" > "$WEB/panel.txt" && chmod 644 "$WEB/panel.txt"
     note "built-in panel available ($FBPATH) - it shows on the right of the page"
   else
@@ -4588,6 +4669,42 @@ fb_favs_from_app() {
   mv -f "$tmp" "$dst" && : > "$mk" \
     && note "favorites: $add favorite(s) of the earlier panel ($src) added to the end of the built-in panel's list ($had were there already, left as they were)"
 }
+# 1.7.2: the built-in panel now shares the connect app's list: favorites only the built-in panel's own list had (from a time without the app)
+# are added once at the end of the app's list, each with its own label line. Nothing in the app's list is changed or removed. The app's
+# list as it was is kept in the built-in panel's folder (app-favorites-before-merge.ini). Done once (marker .favorites-merged-into-app).
+APP_PATH=""; FB_SHARED=""; MI_SET=0; MI_DB=""; MI_ID=""; MI_FULL=""; MI_RO=""
+fb_merge_into_app() {
+  local dst=$1 src="$FBDATA/favorites.ini" mk="$FBDATA/.favorites-merged-into-app" tmp l n lab add=0
+  local -A have=()
+  [ -e "$mk" ] && return 0
+  [ -f "$src" ] && [ "$(fb_fav_count "$src")" -gt 0 ] || { : > "$mk"; return 0; }
+  while IFS= read -r l || [ -n "$l" ]; do [[ $l =~ ^[[:space:]]*cmd\[\] ]] && [[ $l =~ [0-9]{4,8} ]] && have[${BASH_REMATCH[0]}]=1; done < "$dst"
+  tmp=$(mktemp) || return 0
+  cat "$dst" > "$tmp" && { [ -z "$(tail -c1 "$tmp")" ] || echo >> "$tmp"; } || { rm -f "$tmp"; return 0; }
+  grep -q '^[[:space:]]*\[' "$tmp" || echo '[general]' >> "$tmp"
+  lab=""
+  while IFS= read -r l || [ -n "$l" ]; do
+    l=${l%$'\r'}
+    if [[ $l =~ ^[[:space:]]*label\[\][[:space:]]*= ]]; then lab=$l; continue; fi
+    if [[ $l =~ ^[[:space:]]*cmd\[\][[:space:]]*=[[:space:]]*\"rpt\ cmd\ %node%\ ilink\ 3\ ([0-9]{4,8})\"[[:space:]]*$ ]]; then
+      n=${BASH_REMATCH[1]}
+      if [ -z "${have[$n]}" ]; then
+        have[$n]=1
+        lab=${lab#"${lab%%[![:space:]]*}"}; lab=${lab%"${lab##*[![:space:]]}"}
+        [[ $lab =~ ^label\[\][[:space:]]*=[[:space:]]*\"[^\"]*\"$ ]] || lab="label[] = \"$n\""
+        printf '%s\ncmd[] = "rpt cmd %%node%% ilink 3 %s"\n' "$lab" "$n" >> "$tmp"
+        add=$((add + 1))
+      fi
+    fi
+    lab=""
+  done < "$src"
+  if [ "$add" = 0 ]; then rm -f "$tmp"; : > "$mk"; return 0; fi
+  if ! php -r 'exit(@parse_ini_file($argv[1], true) === false ? 1 : 0);' "$tmp" 2>/dev/null; then rm -f "$tmp"; note "favorites: the built-in panel's own favorites could not be added safely to $dst - left as it was"; return 0; fi
+  install -m 644 "$dst" "$FBDATA/app-favorites-before-merge.ini" 2>/dev/null
+  # written into the same file (its owner and permissions stay as the app made them)
+  cat "$tmp" > "$dst" && : > "$mk" && note "favorites: $add favorite(s) of the built-in panel's own list added to the end of $dst (the list as it was: $FBDATA/app-favorites-before-merge.ini)"
+  rm -f "$tmp"
+}
 setup_panel() {
   put 644 "$WEB/panel.css"        emit_panel_css
   put 644 "$WEB/panel.js"         emit_panel_js
@@ -4595,10 +4712,20 @@ setup_panel() {
   put 644 "$WEB/panel-remove.txt" emit_panel_remove
   put 644 "$WEB/panel-macros.js"  emit_panel_macros
   note "$WEB/panel.css, panel.js, panel-words.txt, panel-remove.txt, panel-macros.js"
-  local app
+  local app ad f
   app=$(find_panel_app) || app=""
-  # 1.7: no connect app on this node -> StumpyWare's own built-in panel (the two lines after this are then not reached)
-  if [ -z "$app" ]; then setup_fallback_panel; return 0; fi
+  # 1.7.2: StumpyWare's own built-in panel on every node. With the connect app installed, the app stays as it is and keeps working on its
+  # own page; the built-in panel shares the app's Favorites list and the switch also sets the app's visitor level, as before.
+  APP_PATH=$app; FB_SHARED=""; MI_SET=1; MI_DB=""; MI_ID=""; MI_FULL=""; MI_RO=""
+  if [ -n "$app" ]; then
+    ad="/var/www/html$(printf '%s' "$app" | sed 's:/$::')"
+    seed_favorites "$ad"
+    fb_save_app_favs "$ad"
+    # (only a plain path the panel accepts: letters, digits, . _ / -, ending in .ini)
+    if f=$(app_favs_file "$ad") && ! is_untouched_sample "$f" && [[ $f =~ ^/[A-Za-z0-9._/-]+\.ini$ ]] && [[ $f != *..* ]]; then FB_SHARED=$f; fi
+    if panel_access_info "$ad" && [ -n "$PA_RO" ]; then MI_DB=$PA_DB; MI_ID=$PA_ID; MI_FULL=$PA_FULL; MI_RO=$PA_RO; fi
+  fi
+  setup_fallback_panel; return 0
   if [ -z "$app" ]; then
     note "the connect app was not found on this node - the panel stays off (run this installer again after you install it)"
     return 0
@@ -4637,7 +4764,7 @@ do_password() {
   id www-data >/dev/null 2>&1 || die "No www-data web user was found, so the switch cannot be used on this node."
   local app ad
   app=$(find_panel_app) || app=""
-  if [ -z "$app" ] && [ -f "$FBWEB/index.php" ]; then do_password_fb; return 0; fi
+  if [ -f "$FBWEB/index.php" ]; then do_password_fb; return 0; fi   # 1.7.2: the built-in panel is used on every node
   [ -n "$app" ] || die "The connect app was not found on this node, so there is no panel and no switch."
   ad="/var/www/html$(printf '%s' "$app" | sed 's:/$::')"
   panel_access_info "$ad" || die "Could not read the app's access setting or find its settings file."
@@ -4950,9 +5077,14 @@ do_install() {
   say "  - Optional: at the top of the page there is a checkbox, \"Outline the stations"
   say "    behind a link while that link is transmitting\". It is off until you tick it;"
   say "    each browser remembers its own choice."
-  say "  - If the connect app is installed here, the panel shows it beside this page, and a"
-  say "    few default favorites are added once if you have none. Change or delete them freely;"
+  say "  - The panel beside this page is StumpyWare's own (a faint 'SW $VERSION' in its bottom corner)."
+  say "    A few default favorites are added once if you have none. Change or delete them freely;"
   say "    they are never put back, and updating this installer never touches your favorites."
+  if [ -n "$FB_SHARED" ]; then
+    say "  - The connect app ($APP_PATH) is installed here: it is left as it is and still works on its own"
+    say "    page. The panel shares its Favorites list ($FB_SHARED), so a favorite added in one shows in both,"
+    say "    and the Full control / Read-only switch sets the app's visitor level the same way."
+  fi
   if [ -e "$WEB/$ACCESS" ]; then
     say "  - At the top of the panel is a Full control / Read-only"
     say "    switch. Full control lets visitors connect, disconnect, monitor and use favorites;"
@@ -4964,9 +5096,7 @@ do_install() {
   say "    list ($MACROS$NODE.txt). They ask \"Run this?\" first and work only on Full control."
   say "    Change them with the Edit macros link at the right end of that row (asks for the switch password once)."
   if [ -f "$FBWEB/index.php" ]; then
-    say "  - The connect app is not installed here, so the panel on the right is StumpyWare's own"
-    say "    built-in one (it looks and works the same; a faint 'SW $VERSION' in its bottom corner"
-    say "    tells them apart). If you install the app later, run this installer again to use it."
+    [ -n "$APP_PATH" ] || say "  - (The connect app is not installed here; the panel works the same without it.)"
   fi
   say "  - Once a day the node reads one line from GitHub (the newest version number). If a"
   say "    newer version than this one exists, the 'Version' line at the top of the page"
@@ -5015,6 +5145,15 @@ do_uninstall() {
       case "$(app_level_write "$adb" "$aid" "$aro")" in
         set|same) ro_set=1; note "panel set to Read-only (visitors can only look)" ;;
         *) warn "could not set the panel to Read-only - check the visitor level in the app's own settings" ;;
+      esac
+    fi
+    # 1.7.2: the connect app's visitor level, which the switch also set, goes to Read-only too
+    local mdb mid mro
+    read -r mdb mid mro < <(php -r '$c = include $argv[1]; if (is_array($c) && !empty($c["mdb"])) echo $c["mdb"], " ", (int)$c["mid"], " ", (int)$c["mro"], "\n";' "$WEB/$ACCESS" 2>/dev/null)
+    if [ -n "$mro" ] && [ -f "$mdb" ]; then
+      case "$(app_level_write "$mdb" "$mid" "$mro")" in
+        set|same) note "the connect app's visitor level set to Read-only" ;;
+        *) warn "could not set the connect app's visitor level to Read-only - check it in the app's own settings" ;;
       esac
     fi
   fi
@@ -5093,18 +5232,18 @@ fi
 
 say ""
 say "This will:"
-say "  1. Put the web page in $WEB (with an optional panel beside it if the connect app is installed)"
+say "  1. Put the web page in $WEB, with StumpyWare's control panel beside it"
 say "  2. Add seven small helper scripts in $CUSTOM"
 say "  3. Add a background service, a daily cleanup job and a daily version check (systemd),"
 say "     and a tiny folder in RAM ($RUNDIR) for the files that change every few seconds"
 say "  4. Add two lines (connpgm and discpgm) to the [$NODE] section of"
 say "     $RPT, after saving a backup copy, and reload app_rpt"
 say "  5. Add a Full control / Read-only switch at the top of the panel and offer to set its"
-say "     password (press Enter to skip). On a first install the app's visitor level is set to Read-only."
+say "     password (press Enter to skip). On a first install the panel starts on Read-only."
 say "  6. Add a Quick actions row of saved buttons above the panel's Favorites list (they work only"
 say "     on Full control), with a small service that runs them; the list is kept in $MACRODIR"
-say "  7. If the connect app is NOT installed: put StumpyWare's own built-in panel there instead"
-say "     (same look; a small service reads the node's status), with its own switch setting"
+say "  7. Put StumpyWare's own built-in panel there (a small service reads the node's status). If the"
+say "     connect app is installed, it keeps working on its own page; the panel shares its Favorites list"
 say "Nothing else is changed. The connect app and your other pages are left alone."
 say ""
 ask "Install StumpyWare for node $NODE?" || cancelled
