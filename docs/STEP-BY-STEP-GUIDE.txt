@@ -23,21 +23,21 @@ right now, and who connected during the last 24 hours:
     the stations behind that link while it is transmitting (off until you tick
     it - see "THE OPTIONAL OUTLINE CHECKBOX" below)
   - a panel on the right where you connect, disconnect, monitor and keep
-    favorites (always shown: the connect app if your node has it, otherwise
-    StumpyWare's own built-in panel - see "THE PANEL ON THE RIGHT")
+    favorites (always shown: StumpyWare's own built-in panel, on every
+    node - see "THE PANEL ON THE RIGHT")
   - a count beside each heading; the page refreshes itself every few seconds
 
 It installs by typing ONE thing: your own node number.
 
 ==========================================================================
-BEFORE YOU START - AllScan is recommended (optional)
+BEFORE YOU START - AllScan is optional
 ==========================================================================
   AllScan: https://github.com/davidgsd/AllScan
-  If AllScan is installed on your node, StumpyWare shows its panel on the
-  right. Without it, StumpyWare uses its own built-in panel instead.
-  Install AllScan first, or run the StumpyWare installer again after you
-  install it to switch to its panel. A reboot does not switch panels; only
-  running the installer again does.
+  StumpyWare shows its own built-in panel on the right on every node, with
+  or without AllScan. If AllScan is installed, it is left as it is (its own
+  page still works) and the two share one favorites list. If you install
+  AllScan after StumpyWare, run the StumpyWare installer again so the
+  favorites list is shared.
 
 ==========================================================================
 BEFORE YOU START - write these three things down
@@ -188,20 +188,27 @@ THE PANEL ON THE RIGHT
   screen or a phone) where you connect, disconnect, monitor and keep
   favorites.
 
-  - IF YOUR NODE HAS THE CONNECT APP (the web app where you connect,
-    disconnect, monitor and keep favorites), the installer finds it and the
-    panel shows that app beside StumpyWare.
-  - IF IT DOES NOT, StumpyWare puts in its own BUILT-IN PANEL in the same
-    place. It looks and works the same: Connect, Disconnect, Monitor,
-    Local Mon, DTMF, the Permanent checkbox, Node Stats, Restart Asterisk
-    (Full control only), the status table, and Favorites (Add, Edit and
-    Delete Favorite). A faint "SW 1.7.1" in its bottom right corner tells
-    you it is the built-in panel.
-  - Which one you get is decided when you install. If you add or remove the
-    connect app later, run the installer again and it switches panels by
-    itself. Your favorites go along, and a list that already has favorites
-    is never overwritten. A safety copy is kept in
-    /var/lib/connect-lookup/panel/
+  - EVERY NODE GETS STUMPYWARE'S OWN BUILT-IN PANEL (since 1.7.2), with the
+    same look everywhere: Connect, Disconnect, Monitor, Local Mon, DTMF,
+    the Permanent checkbox, Node Stats, Restart Asterisk (Full control
+    only), the status table, and Favorites (Add, Edit and Delete Favorite).
+    A faint "SW 1.7.2" in its bottom right corner tells you it is the
+    built-in panel. The color on Connect, Disconnect, Monitor or Local Mon
+    fades out about 5 seconds after you click it.
+  - IF YOUR NODE ALSO HAS THE CONNECT APP (the web app where you connect,
+    disconnect, monitor and keep favorites), it stays installed and
+    untouched, and its own page still works. The two share ONE favorites
+    list: which nodes are favorites, their order, and adding or deleting
+    one shows up in both. A Description you type in the built-in panel is
+    kept by StumpyWare only; the app shows its own description, from the
+    AllStarLink database. The Full control / Read-only switch sets the
+    app's visitor level the same way. On the first update to 1.7.2,
+    favorites that were only in the built-in panel's list are added once
+    to the end of the shared list (the list as it was is saved in
+    /var/lib/connect-lookup/panel/).
+  - "# Links" and "Rx%" come from the AllStarLink stats site. If the site
+    does not answer for a while, the panel keeps showing the last numbers
+    it got (up to an hour) and waits a minute before asking again.
   - Restart Asterisk drops all links for a moment. Use it only when the
     node needs it. The stats site shows the node again a few minutes later.
   - In the Favorites list the Name column shows just the callsign, and
@@ -292,7 +299,7 @@ TO REMOVE IT COMPLETELY
 WHAT IT CHANGES ON YOUR NODE (and nothing else)
 ==========================================================================
   - Adds the page in /var/www/html/connect-lookup/
-  - Adds 7 small scripts in /etc/asterisk/custom/ (8 with the built-in panel)
+  - Adds 8 small scripts in /etc/asterisk/custom/
   - Adds a background service, a daily cleanup job (deletes logs over
     30 days old) and a daily version check. The version check reads one
     line (the newest version number) from github.com/k4jlb/stumpyware.
@@ -309,7 +316,7 @@ WHAT IT CHANGES ON YOUR NODE (and nothing else)
     rpt.conf.bak-connect-lookup-<date>.
   - Adds the Quick actions service (connect-lookup-macro.service) and the
     folder for your buttons, /var/lib/connect-lookup/macros/ (starts empty).
-  - With the built-in panel only: adds its page in
+  - Adds the built-in panel's page in
     /var/www/html/connect-lookup/panel/, its service
     (connect-lookup-panel.service) and its settings and favorites folder
     /var/lib/connect-lookup/panel/ (kept if you remove StumpyWare), and
@@ -343,5 +350,5 @@ VERIFY YOUR COPY (optional)
   On the node:
     sha256sum install-connect-lookup.sh
   should print:
-    b891782420b66e2afa8169d443a3341d3e1ed720e871060372531d2e5fc2ae1a
+    2036de661401a49c5c77f397677a3a20193ad4ba8ad7c578f25876a0ac4193f3
   You can also read the whole script in any text editor before running it.
