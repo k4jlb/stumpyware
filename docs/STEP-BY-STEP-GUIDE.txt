@@ -192,7 +192,7 @@ THE PANEL ON THE RIGHT
     same look everywhere: Connect, Disconnect, Monitor, Local Mon, DTMF,
     the Permanent checkbox, Node Stats, Restart Asterisk (Full control
     only), the status table, and Favorites (Add, Edit and Delete Favorite).
-    A faint "SW 1.7.2" in its bottom right corner tells you it is the
+    A faint "SW 1.7.3" in its bottom right corner tells you it is the
     built-in panel. The color on Connect, Disconnect, Monitor or Local Mon
     fades out about 5 seconds after you click it.
   - IF YOUR NODE ALSO HAS THE CONNECT APP (the web app where you connect,
@@ -206,6 +206,11 @@ THE PANEL ON THE RIGHT
     favorites that were only in the built-in panel's list are added once
     to the end of the shared list (the list as it was is saved in
     /var/lib/connect-lookup/panel/).
+  - RED IN THE FAVORITES "#" COLUMN: bright red while that favorite is
+    transmitting, then darker red for 10 minutes after it stops, then its
+    usual color. A favorite linked straight to your node lights within
+    about a second; any other favorite comes from the AllStarLink stats
+    site and can lag a minute or more.
   - "# Links" and "Rx%" come from the AllStarLink stats site. If the site
     does not answer for a while, the panel keeps showing the last numbers
     it got (up to an hour) and waits a minute before asking again.
@@ -350,5 +355,5 @@ VERIFY YOUR COPY (optional)
   On the node:
     sha256sum install-connect-lookup.sh
   should print:
-    2036de661401a49c5c77f397677a3a20193ad4ba8ad7c578f25876a0ac4193f3
+    3e998a84fae045ec1e9890317c9c3738a58504c915566d52c0a76d06bed7c872
   You can also read the whole script in any text editor before running it.
