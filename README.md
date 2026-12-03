@@ -127,7 +127,7 @@ curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connec
 ```
 
 Check the download is intact. It should print exactly this:
-`2036de661401a49c5c77f397677a3a20193ad4ba8ad7c578f25876a0ac4193f3`
+`3e998a84fae045ec1e9890317c9c3738a58504c915566d52c0a76d06bed7c872`
 
 ```
 sha256sum install-connect-lookup.sh
@@ -162,7 +162,7 @@ or a phone) where you connect, disconnect, monitor and keep favorites.
   same look and the same buttons everywhere: Connect, Disconnect, Monitor,
   Local Mon, DTMF, the Permanent checkbox, Node Stats and **Restart Asterisk**
   (the last one only on Full control), the node status table, and Favorites
-  (Add, Edit and Delete Favorite, sorted by any column). A faint "SW 1.7.2" in
+  (Add, Edit and Delete Favorite, sorted by any column). A faint "SW 1.7.3" in
   the bottom right corner tells you it is StumpyWare's built-in panel. It uses
   a small service of its own (`connect-lookup-panel.service`) that reads the
   node's status from Asterisk. When you click Connect, Disconnect, Monitor or
@@ -177,6 +177,11 @@ or a phone) where you connect, disconnect, monitor and keep favorites.
   list are added once to the end of the shared list (the list as it was is
   saved in `/var/lib/connect-lookup/panel/`). The Full control / Read-only
   switch sets the app's visitor level the same way.
+- **Red in the Favorites "#" column:** bright red while that favorite is
+  transmitting, then darker red for 10 minutes after it stops, then its
+  usual color. A favorite linked straight to your node lights within about a
+  second (from your node's own status); any other favorite comes from the
+  AllStarLink stats site and can lag a minute or more.
 - **The "# Links" and "Rx%" columns** come from the AllStarLink stats site. If
   the site does not answer for a while, the panel keeps showing the last
   numbers it got (up to an hour) and waits a minute before asking again.

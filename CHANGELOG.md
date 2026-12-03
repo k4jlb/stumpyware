@@ -3,6 +3,15 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-03 (version 1.7.3)
+- Favorites: the red in the "#" column now shows within about a second for a
+  favorite linked straight to your node. It is taken from the node's own
+  status (the same information that turns its row red in the table at the
+  top), not only from the AllStarLink stats site, which can lag a minute or
+  more. Bright red while transmitting, then darker for 10 minutes after it
+  stops, then the usual color. Same reds as before. Favorites not linked to
+  your node still come from the stats site.
+
 ## 2026-12-03 (version 1.7.2)
 - The panel on the right is now StumpyWare's own built-in panel on every node,
   also on nodes that have AllScan, so every node looks and works the same.

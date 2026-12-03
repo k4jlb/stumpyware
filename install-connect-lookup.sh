@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.7.2"
+VERSION="1.7.3"
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
 CUSTOM=/etc/asterisk/custom
@@ -3633,7 +3633,7 @@ else {
     fetch('?st=1', {cache: 'no-store'}).then(function(r){ return r.json(); }).then(function(d){
       if (d && d.err) state('Error: ' + d.err);
       else if (d && d.wait) state('Waiting for the panel service on the node...');
-      else if (d && d.node) { state('Live'); draw(d); favLinked(Array.isArray(d.lnodes) ? d.lnodes.map(String) : [], Array.isArray(d.links) ? d.links : []); }
+      else if (d && d.node) { state('Live'); draw(d); favLinked(Array.isArray(d.lnodes) ? d.lnodes.map(String) : [], Array.isArray(d.links) ? d.links : []); favTxLive(Array.isArray(d.links) ? d.links : []); }
       nowLinks = (d && d.node && !d.err && !d.wait) ? (Array.isArray(d.links) ? d.links : []) : null; showMode();
     }).catch(function(){ state('Could not reach the node.'); nowLinks = null; showMode(); }).then(function(){ busy = false; });
   }
@@ -3792,6 +3792,33 @@ else {
   // ASL stats for the favorites, one node at a time (the stats site allows about 30 questions a minute from a node):
   // quickly at first, then more slowly the longer the page stays open, and never the same node more than about every 30 seconds
   var sIdx = 0, sCnt = 0, tx = {}, mark = null;
+  // 1.7.3: the # column of a favorite is bright red while it transmits and fades over 10 minutes after it stops (then its usual color).
+  // A favorite linked to this node directly is known at once from the node's own status (keyed now, and seconds since it last
+  // transmitted); any other favorite from the stats site (keyed, or its transmit time went up since it was last asked).
+  var lastTx = {}, baseC = {}, TXFADE = 600;
+  function txColor(n){
+    var t = lastTx[n], a = t ? Math.floor(Date.now() / 1000) - t : TXFADE;
+    // the same reds as before (1.7.2): full while keyed, then darker until it is gone after 10 minutes
+    if (a < 3) return hsl(0, 100, 29);
+    if (a < TXFADE) return hsl(0, 100, shade(100 * (TXFADE - a) / TXFADE, 15, 27));
+    return baseC[n] || 'transparent';
+  }
+  function favTxPaint(){
+    for (var i = 0; i < fcells.length; i++) {
+      var n = fcells[i].textContent.trim(), c0 = fcells[i].parentNode.cells[0], c = txColor(n);
+      if (c0 && c0.getAttribute('data-cl-c') !== c) { c0.style.backgroundColor = c; c0.setAttribute('data-cl-c', c); }
+    }
+  }
+  function favTxLive(links){
+    var now = Math.floor(Date.now() / 1000);
+    links.forEach(function(x){
+      if (!x || x.c == 1) return;
+      var n = String(x.n), lk = Number(x.lk), t = x.k == 1 ? now : (lk >= 0 ? now - lk : 0);
+      if (t && !(lastTx[n] >= t)) lastTx[n] = t;
+    });
+    favTxPaint();
+  }
+  if (ftbl) setInterval(function(){ if (!document.hidden) favTxPaint(); }, 2000);
   function favNodes(){ var a = []; for (var i = 0; i < fcells.length; i++) { var n = Number(fcells[i].textContent.trim()); if (n >= 2000 && n < 3000000) a.push(String(n)); } return a; }
   function gap(total){ return sCnt > 9000 ? 10000 : sCnt > 4000 ? 6000 : sCnt > 600 ? 4000 : sCnt > 200 ? 3000 : (sCnt > 2 * total || sCnt > 20) ? 2000 : 1000; }
   function hsl(hue, sat, light){ return 'hsl(' + hue + ' ' + sat + '% ' + light + '%)'; }
@@ -3831,7 +3858,9 @@ else {
       if (mark) mark.classList.remove('cl-now');
       mark = c0; c0.classList.add('cl-now');
       if (scanBox) scanBox.textContent = c0.textContent + ': ' + status + ((st.keyed != 1 && o.avg) ? ' Tx%=' + o.avg + ' ' + kd + '/' + td : '');
-      c0.style.backgroundColor = o.avg > 5 ? hsl(0, 100, shade(o.avg, 15, 29)) : (st.active != 1 ? 'transparent' : hsl(150, 50, st.wt == 1 ? 20 : 15));
+      baseC[n] = st.active != 1 ? 'transparent' : hsl(150, 50, st.wt == 1 ? 20 : 15);
+      if (st.keyed == 1 || td > 0) { var tt = st.keyed == 1 ? now : now - Math.round(dt / 2); if (!(lastTx[n] >= tt)) lastTx[n] = tt; }
+      favTxPaint();
       var bc = row.cells[5], lc = row.cells[6];
       bc.textContent = st.busyPct; bc.style.backgroundColor = st.busyPct > 2 ? hsl(125, 40, shade(2 * st.busyPct, 10, 30)) : 'transparent';
       lc.textContent = st.linkCnt; lc.style.backgroundColor = st.linkCnt > 2 ? hsl(240, 40, shade(3 * st.linkCnt, 15, 30)) : 'transparent';
