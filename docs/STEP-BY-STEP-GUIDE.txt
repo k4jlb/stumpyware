@@ -195,7 +195,7 @@ THE PANEL ON THE RIGHT
     place. It looks and works the same: Connect, Disconnect, Monitor,
     Local Mon, DTMF, the Permanent checkbox, Node Stats, Restart Asterisk
     (Full control only), the status table, and Favorites (Add, Edit and
-    Delete Favorite). A faint "SW 1.7.0" in its bottom right corner tells
+    Delete Favorite). A faint "SW 1.7.1" in its bottom right corner tells
     you it is the built-in panel.
   - Which one you get is decided when you install. If you add or remove the
     connect app later, run the installer again and it switches panels by
@@ -332,14 +332,16 @@ GOOD TO KNOW
     so your node needs internet access. Stations on nodes that do not report
     to the stats feed show a dash; everything else works.
   - Names come from callook.info (free US FCC records) and EchoLink's public
-    node-lookup page. No login is needed. For names of callsigns outside the
-    US you can OPTIONALLY add your own free QRZ.com login by installing with
-    --qrz; it is stored readable only by the asterisk user.
+    node-lookup page. No login is needed. Callsigns outside the US are looked
+    up on HamDB and RadioID (also no login): name and town / country, a few a
+    minute, saved on the node; a street address is never used. For callsigns
+    none of them knows you can OPTIONALLY add your own free QRZ.com login by
+    installing with --qrz; it is stored readable only by the asterisk user.
   - One node per computer.
 
 VERIFY YOUR COPY (optional)
   On the node:
     sha256sum install-connect-lookup.sh
   should print:
-    d0c78a9ca59ae931b6bd9bb8ee16a1da7a896dc8208fb0e76b44031cef34fd1f
+    b891782420b66e2afa8169d443a3341d3e1ed720e871060372531d2e5fc2ae1a
   You can also read the whole script in any text editor before running it.
