@@ -127,7 +127,7 @@ curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connec
 ```
 
 Check the download is intact. It should print exactly this:
-`3e998a84fae045ec1e9890317c9c3738a58504c915566d52c0a76d06bed7c872`
+`c657895b51b40039cf330936e1924922ed6f304205c299244b58e9a4bd51e34e`
 
 ```
 sha256sum install-connect-lookup.sh
@@ -162,7 +162,7 @@ or a phone) where you connect, disconnect, monitor and keep favorites.
   same look and the same buttons everywhere: Connect, Disconnect, Monitor,
   Local Mon, DTMF, the Permanent checkbox, Node Stats and **Restart Asterisk**
   (the last one only on Full control), the node status table, and Favorites
-  (Add, Edit and Delete Favorite, sorted by any column). A faint "SW 1.7.3" in
+  (Add, Edit and Delete Favorite, sorted by any column). A faint "SW 1.7.4" in
   the bottom right corner tells you it is StumpyWare's built-in panel. It uses
   a small service of its own (`connect-lookup-panel.service`) that reads the
   node's status from Asterisk. When you click Connect, Disconnect, Monitor or
@@ -190,6 +190,7 @@ or a phone) where you connect, disconnect, monitor and keep favorites.
   are easy to tell apart). EchoLink favorites show the callsign. The CPU
   temperature is shown at the top right and refreshes every 10 seconds, in your
   local time.
+- A favorite with no description shows an empty Description cell (not a dash).
 - **Default favorites.** If the node has no favorites yet (the long sample list that
   comes with the app, if it was never edited, does not count), a few default ones
   are added once. Change or delete them any way you like: they are never put back,
@@ -229,13 +230,7 @@ switch: **Full control: ON** or **Full control: OFF (read-only)**.
 
 ## Quick actions (your own buttons)
 
-Under the panel's buttons, just above **Favorites**, there is a row called
-**Quick actions for node 123456**. It starts empty. Each node keeps its own list.
-
-- **Add your buttons:** turn Full control on, then click **Edit macros** at the
-  right end of that row. The first time you save, it asks for the switch password
-  (the same one as the switch; a browser stays unlocked for up to 8 hours).
-- Each button is either a **DTMF code** (digits, `*` and `#`, for example `*696`,
+Below the panel's **Favorites** list there is a box called **Quick actions for node 123456**\nwith your own buttons. It starts empty. Each node keeps its own list. The box is under\nFavorites on purpose, so a button is never pressed by accident.\n\n- **Add your buttons:** turn Full control on, then click **Edit macros** at the top of that\n  box. The first time you save, it asks for the switch password\n  (the same one as the switch; a browser stays unlocked for up to 8 hours).\n- Each button is either a **DTMF code** (digits, `*` and `#`, for example `*696`,
   sent to your node as `rpt fun 123456 *696`) or **Connect to a node** (a node
   number). Up to 10 buttons. Use the arrows to change their order; Edit and
   Delete change one. Nothing changes on the node until you press **Save**.
@@ -247,6 +242,30 @@ Under the panel's buttons, just above **Favorites**, there is a row called
   runs a line from that saved list, after checking it again, never anything typed
   on the page.
 
+## Clear history
+
+At the top of **Last 24 hours** there is a small box: **Clear history:** with a short
+entry field and a **Clear** button. It appears only while the switch is on **Full control**.
+
+- Type a **node number** to clear the history of just that node, or **All** to clear the
+  whole 24-hour list. It asks **Are you sure?** before it does anything.
+- Stations that are connected right now stay listed, with their Connected at time, so
+  **Connected now** does not change.
+- It rewrites only the daily connection logs on your node (the three newest, the ones the
+  page reads). Nothing else is touched.
+
+## Light background (the round icon)
+
+Under the title, beside the outline checkbox, there is a small round icon. Click it to
+switch the page and the panel between the black background and a soft light gray (not glaring
+white). Each browser remembers its own choice.
+
+## Going back to the previous version (rollback)
+
+`stumpyware-rollback.sh` is a small separate script (it is not part of the installer) that keeps
+**one** previous version and puts it back. Run `sudo bash stumpyware-rollback.sh --save`
+**before** you update, and `sudo bash stumpyware-rollback.sh --restore` to go back. Your favorites,
+buttons, history and password are never touched. See [ROLLBACK.md](ROLLBACK.md).
 ## The optional outline checkbox
 
 There is nothing to choose when you install. At the top of the page there is a
@@ -305,6 +324,7 @@ It puts `rpt.conf` back the way it was and keeps your saved history. Add
 - Adds the Quick actions service (`connect-lookup-macro.service`) and your button
   list folder `/var/lib/connect-lookup/macros/` (it starts empty)
 - Installs two small standard packages (`curl`, `php-cli`) only if missing
+- Nothing else is installed: the rollback script above is a separate download you run yourself
 
 It refuses to continue if your node already uses `connpgm`/`discpgm` for
 something else, or if it finds a hand-made StumpyWare it did not install.

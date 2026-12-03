@@ -3,6 +3,17 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-03 (version 1.7.4)
+- Quick actions: the whole box (your saved buttons and the **Edit macros** link) is now below the
+  Favorites list, so a button cannot be pressed by accident. Nothing of it is above Favorites.
+- A small round icon under the page title, beside the outline checkbox, switches the page and the
+  panel between the black background and a soft light gray. Each browser remembers its choice.
+- **Clear history** (Full control only): a box at the top of "Last 24 hours". Type a node number to
+  clear just that node, or All to clear the whole 24-hour list. It asks "Are you sure?" first.
+  Stations connected right now stay listed with their Connected at time.
+- Favorites: a favorite with no description now shows an empty Description cell instead of a dash.
+- New separate helper `stumpyware-rollback.sh` (not part of the installer) that keeps one previous
+  version and puts it back. See ROLLBACK.md.
 ## 2026-12-03 (version 1.7.3)
 - Favorites: the red in the "#" column now shows within about a second for a
   favorite linked straight to your node. It is taken from the node's own

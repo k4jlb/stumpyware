@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.7.3"
+VERSION="1.7.4"
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
 CUSTOM=/etc/asterisk/custom
@@ -1079,6 +1079,65 @@ run_one() {
     reply "$id" "OK"
   fi
 }
+# 1.7.4: Clear history. The page leaves "hist-<id>" holding ALL or "NODE <node>"; the daily logs (owned by this service's user) are
+# rewritten without the connect/disconnect lines asked for. The three newest logs are the ones the page reads, so only those are changed.
+# A node whose last logged event is a connect (it is connected now, or its disconnect is about to be logged) keeps that one line,
+# so "Connected now" and its Connected at time do not change.
+HD1=/var/lib/connect-lookup/history
+HD2=/var/log/asterisk/node-history
+newest_log() { local m=0 x g; for g in "$1"/20??-??-??.log; do [ -f "$g" ] || continue; x=$(stat -c %Y -- "$g" 2>/dev/null); [[ $x =~ ^[0-9]+$ ]] && [ "$x" -gt "$m" ] && m=$x; done; echo "$m"; }
+clear_hist() {
+  local f=$1 id req m now node="" all=0 dir files g sz sz2 tmp kf removed=0 a b fd
+  id=${f##*/hist-}
+  [[ $id =~ ^[0-9a-f]{16}$ ]] || { rm -f -- "$f"; return; }
+  req=$(head -c 100 -- "$f" 2>/dev/null | head -n 1 | tr -d '\r')
+  m=$(stat -c %Y -- "$f" 2>/dev/null)
+  rm -f -- "$f"
+  printf -v now '%(%s)T' -1
+  [[ $m =~ ^[0-9]+$ ]] && [ $((now - m)) -le 10 ] || return
+  if [ "$req" = ALL ]; then all=1
+  elif [[ $req == "NODE "* ]] && node=${req#NODE } && [[ $node =~ ^[0-9A-Za-z/-]{1,30}$ ]]; then :
+  else reply "$id" "ERR Bad request."; return; fi
+  # the folder the page reads: the history folder, unless the node could not write there and its newest log is in the old log folder
+  dir=$HD1; [ "$(newest_log "$HD2")" -gt "$(newest_log "$HD1")" ] && dir=$HD2
+  [ -d "$dir" ] && [ -w "$dir" ] || { reply "$id" "ERR The history folder cannot be written."; return; }
+  files=$(ls -1 "$dir"/20??-??-??.log 2>/dev/null | tail -n 3)
+  [ -n "$files" ] || { reply "$id" "ERR There is no history to clear."; return; }
+  # the size of every log is taken ONCE, first; both the keep-list and the rewrite use exactly those bytes, so a line the node logs
+  # meanwhile cannot make the two disagree (it is added to the end afterwards)
+  local -A SZ=()
+  for g in $files; do sz=$(stat -c %s -- "$g" 2>/dev/null); [[ $sz =~ ^[0-9]+$ ]] && SZ[$g]=$sz; done
+  # private temporary files, made new in the history folder (only this service's user can write there; the web server's queue folder is not used)
+  kf=$(mktemp "$dir/.clear-keep.XXXXXX" 2>/dev/null) || { reply "$id" "ERR The history folder cannot be written."; return; }
+  # the one line to keep for every node whose last event (over the three logs, oldest first) is a connect: file name and line number
+  for g in $files; do
+    [ -n "${SZ[$g]:-}" ] && head -c "${SZ[$g]}" -- "$g" 2>/dev/null | awk -v fn="$g" '{ print fn "\t" FNR "\t" $0 }'
+  done | awk -F'\t' '{ split($3, f, " "); if (f[4]=="@NODE@" && (f[3]=="C" || f[3]=="D")) { e[f[5]]=f[3]; k[f[5]]=$1 ":" $2 } } END { for (x in e) if (e[x]=="C") print k[x] }' > "$kf" 2>/dev/null || { rm -f -- "$kf"; reply "$id" "ERR The history could not be read."; return; }
+  for g in $files; do
+    sz=${SZ[$g]:-}; [[ $sz =~ ^[0-9]+$ ]] || continue
+    tmp=$(mktemp "$dir/.clear-out.XXXXXX" 2>/dev/null) || continue
+    a=$(head -c "$sz" -- "$g" 2>/dev/null | wc -l)
+    exec {fd}< "$g" || { rm -f -- "$tmp"; continue; }   # holds the old file open: whatever the node appends to it before the swap is copied afterwards
+    head -c "$sz" -- "$g" | awk -v kf="$kf" -v fn="$g" -v all="$all" -v node="$node" 'BEGIN { while ((getline l < kf) > 0) K[l] = 1 }
+      { if ($4=="@NODE@" && ($3=="C" || $3=="D") && (all == 1 || $5 == node) && !((fn ":" FNR) in K)) next; print }' > "$tmp" 2>/dev/null || { rm -f -- "$tmp"; exec {fd}<&-; continue; }
+    b=$(wc -l < "$tmp" 2>/dev/null)
+    if [[ $a =~ ^[0-9]+$ ]] && [[ $b =~ ^[0-9]+$ ]] && [ "$b" -lt "$a" ]; then
+      sz2=$(stat -c %s -- "$g" 2>/dev/null); [[ $sz2 =~ ^[0-9]+$ ]] && [ "$sz2" -ge "$sz" ] || sz2=$sz
+      tail -c +$((sz + 1)) -- "$g" 2>/dev/null | head -c $((sz2 - sz)) >> "$tmp"
+      chmod 644 -- "$tmp" 2>/dev/null
+      if mv -f -- "$tmp" "$g"; then
+        removed=$((removed + a - b))
+        tail -c +$((sz2 + 1)) "/proc/self/fd/$fd" 2>/dev/null >> "$g"   # anything logged to the old file in the last instant
+      else rm -f -- "$tmp"; fi
+    else rm -f -- "$tmp"; fi
+    exec {fd}<&-
+  done
+  rm -f -- "$kf"
+  if [ "$removed" -gt 0 ]; then reply "$id" "OK $removed"
+  elif [ "$all" = 1 ]; then reply "$id" "ERR Nothing to clear. Only stations connected right now are left."
+  else reply "$id" "ERR Nothing was cleared for node $node. It is connected right now, or it has no history."; fi
+}
+rm -f "$HD1"/.clear-* "$HD2"/.clear-* 2>/dev/null   # temporary files of a clear that a restart cut short
 LASTC=0
 # 1.7.1: the 0.3-second wait between looks at the queue uses bash's read with a time limit on an empty pipe instead of starting
 # the sleep program about three times a second (as the keyed loop in live.sh does); if that pipe cannot be made, or the read ever
@@ -1088,9 +1147,10 @@ SFD=
 nap() { if [ -n "$SFD" ]; then read -r -t "$1" -u "$SFD" _; [ $? -gt 128 ] && return; SFD=; fi; sleep "$1"; }
 while true; do
   for f in "$Q"/req-*; do [ -f "$f" ] && run_one "$f"; done
+  for f in "$Q"/hist-*; do [ -f "$f" ] && clear_hist "$f"; done
   printf -v t '%(%s)T' -1
   # answers the page never picked up are cleared once a minute
-  if [ $((t - LASTC)) -ge 60 ]; then LASTC=$t; find "$Q" -maxdepth 1 -type f \( -name 'res-*' -o -name 'w-*' \) -mmin +2 -delete 2>/dev/null; fi
+  if [ $((t - LASTC)) -ge 60 ]; then LASTC=$t; find "$Q" -maxdepth 1 -type f \( -name 'res-*' -o -name 'w-*' -o -name '.keep-*' \) -mmin +2 -delete 2>/dev/null; fi
   nap 0.3
 done
 CL_EOF_MACRO
@@ -1601,7 +1661,7 @@ if (isset($_GET['perm'])) {
     if ($err !== '') $o['error'] = $err;
     echo json_encode($o); exit;
 }
-// ---- Quick actions (the row of saved buttons in the panel, just above its Favorites list) ----
+// ---- Quick actions (the saved buttons in the panel, in a box below its Favorites list) ----
 // The list is saved on the node (one line per button:  name|kind|value). The page only gets the names and what each one does;
 // a press sends back only the line number and a fingerprint of that line, and the node's quick-actions service checks the line
 // again and builds the command itself. Presses are taken only while the panel's switch is on Full control; saving the list from
@@ -1690,6 +1750,36 @@ if (isset($_GET['macro'])) {
     }
     if (@unlink($q)) $res(false, 'The node did not answer, so nothing was sent. Is the quick-actions service running?');
     $res(false, 'The node took the press but has not answered yet. It may still run.');
+}
+// ---- 1.7.4: Clear history (the box at the top of "Last 24 hours", Full control only) ----
+// The page sends the word All, or one node number; the quick-actions service of the node (it owns the daily logs) does the clearing.
+// Nodes that are connected right now keep their open visit (its Connected at time), so "Connected now" does not change.
+if (isset($_GET['hist'])) {
+    header('Content-Type: application/json'); header('Cache-Control: no-store');
+    $res = function ($ok, $t) { echo json_encode(['ok' => $ok, 'msg' => $t]); exit; };
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST' || ($_SERVER['HTTP_X_CL_HIST'] ?? '') !== '1') $res(false, 'Bad request.');
+    if (!macro_full()) $res(false, 'Clearing the history works only while Full control is on.');
+    $b = json_decode((string)file_get_contents('php://input', false, null, 0, 500), true);
+    $w = is_array($b) && is_string($b['w'] ?? null) ? trim($b['w']) : '';
+    if (strtolower($w) === 'all') { $line = 'ALL'; $what = 'all'; }
+    elseif (preg_match('~^[0-9A-Za-z/-]{1,30}$~', $w)) { $line = 'NODE ' . $w; $what = 'node ' . $w; }
+    else $res(false, 'Type a node number, or the word All.');
+    if (!is_dir(MACROQ) || !is_writable(MACROQ)) $res(false, 'Clearing is not set up on this node yet. Run the installer again.');
+    if (count(glob(MACROQ . '/hist-*') ?: []) >= 2) $res(false, 'The node is busy. Try again in a moment.');
+    $id = bin2hex(random_bytes(8));
+    $wf = MACROQ . '/w-' . $id; $q = MACROQ . '/hist-' . $id; $r = MACROQ . '/res-' . $id;
+    if (@file_put_contents($wf, $line . "\n") === false || !@chmod($wf, 0644) || !@rename($wf, $q)) { @unlink($wf); $res(false, 'The request could not be handed to the node.'); }
+    for ($a = 0; $a < 80; $a++) {
+        usleep(100000);
+        clearstatcache();
+        if (is_file($r)) {
+            $t = trim((string)@file_get_contents($r, false, null, 0, 300)); @unlink($r);
+            if (preg_match('/^OK [0-9]{1,7}$/', $t)) $res(true, $what === 'all' ? 'The 24-hour history was cleared (stations connected right now stay listed).' : 'The history of ' . $what . ' was cleared.');
+            $res(false, preg_match('/^ERR ([ -~]{1,200})$/', $t, $mm) ? $mm[1] : 'The node could not clear it.');
+        }
+    }
+    if (@unlink($q)) $res(false, 'The node did not answer, so nothing was cleared. Try again; if it keeps happening, run the StumpyWare installer again.');
+    $res(false, 'The node took the request but has not answered yet. It may still clear it; look again in a moment.');
 }
 if (isset($_GET['echo'])) { header('Content-Type: application/json'); header('Cache-Control: no-store'); echo json_encode(echo_lookup((string)$_GET['echo']), JSON_FORCE_OBJECT); exit; }
 // 1.7.1: the finished connection list (build() and add_via()) is shared by every open page for up to one second, so several open
@@ -1901,15 +1991,71 @@ h2{margin:18px 0 6px}
 #main tr.keyed{background:#2a1212;border-color:#a63636;box-shadow:inset 0 0 0 1px #a63636}
 #main tr.behind{border-color:#6e3a3a}
 }
+/* 1.7.4: the small day / night icon beside the outline choice, and the Clear history box at the top of "Last 24 hours" */
+.optrow{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px}
+.optrow label{flex:1 1 0;min-width:0}
+.daybtn{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;background:none;border:1px solid #444;border-radius:50%;color:#aaa;cursor:pointer}
+.daybtn:hover{color:#e6e6e6;border-color:#888}
+.clr{margin:0 0 8px;font-size:13px;color:#aaa}
+.clr[hidden],.clrrow[hidden]{display:none}
+.clrrow{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px}
+.clr input{box-sizing:border-box;width:calc(10ch + 16px);max-width:100%;font:inherit;background:#1c1c1c;color:#e6e6e6;border:1px solid #333;border-radius:3px;padding:3px 6px}
+.clr button{font:inherit;background:#222;color:#e6e6e6;border:1px solid #333;border-radius:3px;padding:3px 10px;cursor:pointer}
+.clr button:hover{background:#333}
+.clr #clrYes{border-color:#a33;color:#ff9c9c}
+.clr #clrQ{overflow-wrap:anywhere}
+.clrmsg{color:#e0b45f;font-size:12px;margin-top:4px;overflow-wrap:anywhere}
+.clrmsg:empty{display:none}
+/* 1.7.4-rc2: light background (the icon): a soft neutral light gray (not pure white) that is easy on the eyes, never pure white; panels and cards a little lighter than the page; the red outline of a transmitting row stays red */
+body.day{background:#e8e8e8;color:#1b1b1b}
+body.day h2{color:#0d3f73}
+body.day .sub,body.day .opt{color:#3a3a3a}
+body.day #status.warn{color:#8f1212}
+body.day th{color:#3a3a3a}
+body.day th,body.day td{border-bottom-color:#c8c8c8}
+body.day a{color:#08407a}
+body.day a.nl{color:inherit}
+body.day #ver a{color:#8f1212}
+body.day .live{color:#0a4a1e}
+body.day .empty{color:#4a4a4a}
+body.day .echo td:not(.live),body.day .echo td:not(.live) a{color:#0a3d66}
+body.day .mtag{color:#5e4700}
+body.day tr.keyed td{background:#efd2d2}
+body.day .wl{color:#4f4f4f}
+body.day .daybtn{border-color:#919191;color:#3a3a3a}
+body.day .daybtn:hover{color:#000;border-color:#4a4a4a}
+body.day .clr{color:#3a3a3a}
+body.day .clr input{background:#f6f6f6;color:#1b1b1b;border-color:#adadad}
+body.day .clr button{background:#f6f6f6;color:#1b1b1b;border-color:#adadad}
+body.day .clr button:hover{background:#dedede}
+body.day .clr #clrYes{border-color:#8f1212;color:#8f1212}
+body.day .clrmsg{color:#6b4500}
+body.day #panel{background:#f2f2f2;border-color:#c8c8c8}
+body.day #panelbar{border-bottom-color:#c8c8c8;color:#3a3a3a}
+body.day #panelbar b,body.day #panelbar button{color:#08407a}
+body.day #panelbar #permBtn{border-color:#1f6b3a;color:#0a4a1e}
+body.day #panelbar #permBtn.ro{border-color:#8f1212;color:#8f1212}
+body.day #panelbar #permBtn:hover{background:#e8e8e8}
+body.day #permForm input{background:#f6f6f6;color:#1b1b1b;border-color:#adadad}
+body.day #permMsg{color:#6b4500}
+body.day #panelf{background:#e8e8e8}
+@media (max-width:700px){
+body.day #main tr{background:#f2f2f2;border-color:#c8c8c8}
+body.day #main td::before{color:#4a4a4a}
+body.day #main tr.keyed{background:#efd2d2;border-color:#9a3b3b}
+body.day #main tr.behind{border-color:#a56a6a}
+}
+@media (max-width:700px),(pointer:coarse){.clr input{font-size:16px}}
 </style>
 </head>
 <body<?php if ($PANEL !== null) echo ' class="wp"'; ?>>
+<script>try { if (localStorage.getItem('cl-day') === '1') document.body.classList.add('day'); } catch (e) {}</script>
 <div id="wrap">
 <div id="main">
 <div class="sub" id="ver">Version @VERSION@</div>
 <h1><span class="brand">StumpyWare</span> - Node @NODE@</h1>
 <div class="sub" id="status">Loading...</div>
-<div class="opt"><label><input type="checkbox" id="behindBox">Outline the stations behind a link while that link is transmitting</label></div>
+<div class="opt optrow"><button type="button" id="dayBtn" class="daybtn" aria-label="Switch between a light and a black background" title="Light / black background"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg></button><label><input type="checkbox" id="behindBox">Outline the stations behind a link while that link is transmitting</label></div>
 <div class="opt"><a href="https://stats.allstarlink.org/stats/@NODE@/networkMap" target="_blank" rel="noopener noreferrer">Network map for node @NODE@</a> (AllStarLink stats site)</div>
 <h2>Connected now <span id="nowCount"></span></h2>
 <table>
@@ -1917,6 +2063,11 @@ h2{margin:18px 0 6px}
 <tbody id="nowBody"></tbody>
 </table>
 <h2>Last 24 hours <span id="histCount"></span></h2>
+<div id="clrBox" class="clr" hidden>
+<div id="clrAsk" class="clrrow"><label for="clrIn">Clear history:</label><input type="text" id="clrIn" maxlength="10" placeholder="Node or All" autocomplete="off" autocapitalize="off" spellcheck="false"><button type="button" id="clrBtn">Clear</button></div>
+<div id="clrSure" class="clrrow" hidden><span id="clrQ"></span><button type="button" id="clrYes">Yes, clear it</button><button type="button" id="clrNo">Cancel</button></div>
+<div id="clrMsg" class="clrmsg" role="status"></div>
+</div>
 <table>
 <thead><tr><th>Connected</th><th>Disconnected</th><th>Duration</th><th>Node</th><th>Callsign</th><th>Name</th><th>Description / Location</th></tr></thead>
 <tbody id="histBody"></tbody>
@@ -2254,9 +2405,58 @@ function poll(){
     var d; try { d = f.contentDocument; } catch (e) { return; }
     if (!d || !d.head || !d.documentElement) return;
     if (!d.getElementById('cl-panel-css') && PANELCSS) { var st = d.createElement('style'); st.id = 'cl-panel-css'; st.textContent = PANELCSS; d.head.appendChild(st); }
+    // 1.7.4: the white background of the page (the small icon) also lights up the panel (its CSS has matching html[data-cl-day] rules)
+    var dy = document.body.classList.contains('day');
+    if (d.documentElement.hasAttribute('data-cl-day') !== dy) { if (dy) d.documentElement.setAttribute('data-cl-day', '1'); else d.documentElement.removeAttribute('data-cl-day'); }
     if (rx.length || PANELREMOVE.length || pfn) { swap(d); strip(d); extra(d); if (!d.documentElement.getAttribute('data-cl-w')) { d.documentElement.setAttribute('data-cl-w', '1'); try { new MutationObserver(function(){ swap(d); strip(d); extra(d); }).observe(d.documentElement, {childList:true, subtree:true, characterData:true}); } catch (e) {} } }
   }
   if (PANELCSS || rx.length || PANELREMOVE.length || pfn) { setInterval(dress, 100); f.addEventListener('load', dress); }
+})();
+// 1.7.4: the small icon beside the outline choice switches the page (and the panel) between a black and a white background; each browser remembers its choice
+(function(){
+  var b = $('dayBtn'); if (!b) return;
+  b.setAttribute('aria-pressed', document.body.classList.contains('day') ? 'true' : 'false');
+  b.addEventListener('click', function(){
+    var on = !document.body.classList.contains('day');
+    document.body.classList.toggle('day', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    try { localStorage.setItem('cl-day', on ? '1' : '0'); } catch (e) {}
+  });
+})();
+// 1.7.4: Clear history (top of "Last 24 hours"). Shown only while the switch says Full control is on (the node checks that again). One box:
+// a node number clears that node, the word All clears everything; "Are you sure?" comes first. Nodes connected right now are not changed.
+(function(){
+  var box = $('clrBox'), ask = $('clrAsk'), sure = $('clrSure'), inp = $('clrIn'), q = $('clrQ'), msg = $('clrMsg'), pend = '', busy = false, tm = 0;
+  if (!box || !ask || !sure || !inp || !q || !msg) return;
+  function say(t){ msg.textContent = t || ''; clearTimeout(tm); if (t) tm = setTimeout(function(){ msg.textContent = ''; }, 10000); }
+  function back(){ sure.hidden = true; ask.hidden = false; pend = ''; }
+  window.clSyncClr = function(){ var on = window.clFullOn === true; box.hidden = !on; if (!on) { back(); say(''); } };
+  window.clSyncClr();
+  function start(){
+    if (busy) return;
+    var v = inp.value.trim();
+    if (!v) { say('Type a node number, or the word All.'); return; }
+    if (!/^[0-9A-Za-z\/-]{1,30}$/.test(v)) { say('Type a node number, or the word All.'); return; }
+    pend = v.toLowerCase() === 'all' ? 'All' : v;
+    q.textContent = pend === 'All' ? 'Are you sure? This clears the whole 24-hour history (stations connected right now stay listed).' : 'Are you sure? This clears the history of node ' + pend + ' (if it is connected right now, it stays listed).';
+    say(''); ask.hidden = true; sure.hidden = false;
+    try { $('clrNo').focus(); } catch (e) {}
+  }
+  $('clrBtn').addEventListener('click', start);
+  inp.addEventListener('keydown', function(e){ if (e.key === 'Enter') { e.preventDefault(); start(); } });
+  $('clrNo').addEventListener('click', function(){ if (!busy) back(); });
+  $('clrYes').addEventListener('click', function(){
+    if (busy || !pend) return;
+    busy = true; var w = pend; say('Working...');
+    fetch('?hist=1', { method: 'POST', cache: 'no-store', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CL-Hist': '1' }, body: JSON.stringify({ w: w }) })
+      .then(function(r){ return r.json(); })
+      .then(function(j){
+        say(j && typeof j.msg === 'string' ? j.msg : 'The node could not clear it.');
+        if (j && j.ok) { inp.value = ''; lastSig = ''; lastTxt = ''; lastV = ''; poll(); setTimeout(function(){ lastSig = ''; lastTxt = ''; lastV = ''; poll(); }, 1200); }
+      })
+      .catch(function(){ say('Could not reach the node. Try again.'); })
+      .then(function(){ busy = false; back(); });
+  });
 })();
 // Full control / Read-only switch (top of the panel). Hidden unless the installer set it up on this node.
 (function(){
@@ -2266,6 +2466,8 @@ function poll(){
   function say(t, keep){ msg.textContent = t || ''; clearTimeout(timer); if (t && !keep) timer = setTimeout(function(){ msg.textContent = ''; }, 6000); }
   function show(s){
     st = s;
+    window.clFullOn = !!(s && s.enabled && s.full);
+    if (window.clSyncClr) window.clSyncClr();
     if (!s || !s.enabled) { btn.hidden = true; form.hidden = true; return; }
     if (form.hidden) btn.hidden = false;
     btn.className = (s.full ? '' : 'ro') + (s.canChange ? '' : ' dim');
@@ -2445,6 +2647,48 @@ table.favs td.nodeNum.cl-fmr{background-image:linear-gradient(#6a5014,#6a5014) !
 table.favs td.nodeNum.cl-fml{background-image:linear-gradient(#724a14,#724a14) !important}
 body:has(#sw-mark) #cl-permwrap{margin-left:14px !important;vertical-align:middle !important}
 body:has(#sw-mark) #cl-echo-note{margin:2px 0 0 !important}
+/* 1.7.4-rc2: light background (the page sets data-cl-day on this panel while its day / night icon is on "light"): the same panel in soft neutral light gray colors, never pure white */
+html[data-cl-day],html[data-cl-day] body{background:#e8e8e8 !important;color:#1b1b1b !important;scrollbar-color:#adadad #e8e8e8 !important}
+html[data-cl-day] ::-webkit-scrollbar{background:#e8e8e8 !important}
+html[data-cl-day] ::-webkit-scrollbar-thumb{background:#adadad !important}
+html[data-cl-day] a{color:#08407a !important}
+html[data-cl-day] header{background:#e8e8e8 !important;color:#0d3f73 !important;border-bottom-color:#c8c8c8 !important}
+html[data-cl-day] h1,html[data-cl-day] h2,html[data-cl-day] h3{color:#0d3f73 !important}
+html[data-cl-day] table.favs thead tr,html[data-cl-day] table.grid thead tr,html[data-cl-day] table.grid tr.gColor td{background:#e8e8e8 !important}
+html[data-cl-day] table.favs th,html[data-cl-day] table.grid th{color:#3a3a3a !important}
+html[data-cl-day] table.favs td,html[data-cl-day] table.grid td,html[data-cl-day] table.favs th,html[data-cl-day] table.grid th{border-bottom-color:#c8c8c8 !important}
+html[data-cl-day] table.favs tbody tr:hover,html[data-cl-day] table.grid tbody tr:hover{background:#d8d8d8 !important}
+html[data-cl-day] table.grid tr.tColor td,html[data-cl-day] table.grid tr.rColor td,html[data-cl-day] table.grid tr.rColor td a{background-color:#efd2d2 !important;color:#1b1b1b !important}
+html[data-cl-day] td.nodeNum,html[data-cl-day] td.nodeNum a{color:#0a4a1e !important}
+html[data-cl-day] table.favs td.cl-fk,html[data-cl-day] table.favs td.cl-fl,html[data-cl-day] td.nodeNum.cl-gn,html[data-cl-day] td.nodeNum.cl-gn a,html[data-cl-day] td.nodeNum.cl-fmr,html[data-cl-day] td.nodeNum.cl-fml{color:#fff !important}
+html[data-cl-day] table.favs td.cl-fn{background-image:linear-gradient(#e8e8e8,#e8e8e8) !important}
+html[data-cl-day] table.favs tbody tr:hover td.cl-fn{background-image:linear-gradient(#d8d8d8,#d8d8d8) !important}
+html[data-cl-day] a.cl-echo-call,html[data-cl-day] a.cl-echo-call:visited{color:#000 !important}
+html[data-cl-day] #cl-echo-note,html[data-cl-day] #cl-temp{color:#3a3a3a !important}
+html[data-cl-day] input[type=text],html[data-cl-day] input[type=number],html[data-cl-day] input[type=password],html[data-cl-day] select,html[data-cl-day] textarea{background:#f6f6f6 !important;color:#1b1b1b !important;border-color:#adadad !important}
+html[data-cl-day] input[type=button],html[data-cl-day] input[type=submit],html[data-cl-day] button,html[data-cl-day] .button1{background:#f6f6f6 !important;color:#1b1b1b !important;border-color:#adadad !important}
+html[data-cl-day] input[type=button]:hover,html[data-cl-day] input[type=submit]:hover,html[data-cl-day] button:hover{background:#dedede !important}
+html[data-cl-day] #nodeForm fieldset{border-color:#adadad !important}
+html[data-cl-day] #nodeForm input[data-a="connect"]{border:3px double #1f6b3a !important}
+html[data-cl-day] #nodeForm input[data-a="disconnect"]{border:3px double #8f1212 !important}
+html[data-cl-day] #nodeForm input[data-a="monitor"],html[data-cl-day] #nodeForm input[data-a="localmonitor"]{border:2px solid #8a6414 !important}
+html[data-cl-day] body:has(#sw-mark) #nodeForm[data-cl-mode="T"] input[data-a="connect"]{background:#c6dfcd !important}
+html[data-cl-day] body:has(#sw-mark) #nodeForm[data-cl-mode="R"] input[data-a="monitor"],html[data-cl-day] body:has(#sw-mark) #nodeForm[data-cl-mode="L"] input[data-a="localmonitor"]{background:#eadcab !important}
+html[data-cl-day] body:has(#sw-mark) #nodeForm[data-cl-mode="N"] input[data-a="disconnect"]{background:#f0c9c9 !important}
+html[data-cl-day] #statmsg{color:#1b1b1b !important}
+html[data-cl-day] #scanmsg{color:#3a3a3a !important}
+html[data-cl-day] #cl-mac .cl-mac-lab{color:#3a3a3a !important}
+html[data-cl-day] #cl-mac{border-color:#5f86b3 !important}
+html[data-cl-day] #cl-mac button.cl-mb{background:#dfe5eb !important;border-color:#5f86b3 !important;color:#0e2f52 !important}
+html[data-cl-day] #cl-mac button.cl-mb:hover{background:#d0d9e2 !important}
+html[data-cl-day] #cl-mac button.cl-mb[disabled]{background:#e0e0e0 !important;border-color:#c8c8c8 !important;color:#5c5c5c !important}
+html[data-cl-day] #cl-mac a.cl-mac-edit{color:#08407a !important}
+html[data-cl-day] #cl-mac a.cl-mac-edit.off{color:#5c5c5c !important}
+html[data-cl-day] #cl-mac .cl-mac-note{color:#6b4500 !important}
+html[data-cl-day] .cl-ov .cl-it button.cl-del{color:#8f1212 !important}
+html[data-cl-day] table.favs tbody td:nth-child(7)[style*="rgb"]{color:#fff !important}
+html[data-cl-day] td.nodeNum[data-cl-fm]{color:#fff !important}
+html[data-cl-day] table.grid tr.lColor td,html[data-cl-day] table.grid tr.bColor td,html[data-cl-day] table.grid tr.cColor td.nodeNum{color:#fff !important}
 CL_EOF_PANEL_CSS
 }
 
@@ -2521,6 +2765,14 @@ function linkCall(cell) {
   for (var a = 0; a < fr.length; a++) {
     var lc = fr[a].cells[6];
     if (lc && (lc.textContent || '').trim() === '-') lc.textContent = 'Off';
+  }
+})();
+// 1.7.4: a favorite with no description: an empty Description cell, not a dash (the 4th column; the built-in panel writes it empty itself, this covers any other source of the list)
+(function () {
+  var fr = doc.querySelectorAll('table.favs tbody tr');
+  for (var a = 0; a < fr.length; a++) {
+    var dc = fr[a].cells[3];
+    if (dc && dc.children.length === 0 && (dc.textContent || '').trim() === '-') dc.textContent = '';
   }
 })();
 var need = [];
@@ -2718,7 +2970,7 @@ CL_EOF_PANEL_JS
 }
 
 emit_panel_macros() { cat <<'CL_EOF_PANEL_MACROS'
-// Quick actions (StumpyWare 1.6): a row of this node's saved buttons, just above the panel's Favorites heading, and the Edit macros screen.
+// Quick actions (StumpyWare 1.6): a box of this node's saved buttons (with the Edit macros link), below the panel's Favorites list, and the Edit macros screen.
 // Runs inside the right-hand panel as function(doc, data), before panel.js. Each button only names a line of the list saved
 // on the node; the node checks that line again and runs it. Buttons and editing work only while the switch is on Full control,
 // and saving the list also needs the switch password (once per browser, for 8 hours, like the switch itself).
@@ -2741,16 +2993,18 @@ emit_panel_macros() { cat <<'CL_EOF_PANEL_MACROS'
     var hs = doc.getElementsByTagName('h2'), anchor = null;
     for (var a = 0; a < hs.length; a++) if ((hs[a].textContent || '').trim() === 'Favorites') { anchor = hs[a]; break; }
     var box = doc.getElementById('cl-mac');
+    // 1.7.4-rc2: an old separate Edit macros box (rc1) is not used any more
+    var oldeb = doc.getElementById('cl-mac-edbox'); if (oldeb && oldeb.parentNode) oldeb.parentNode.removeChild(oldeb);
     if (!anchor || !doc.head || !doc.body || !M.st) { if (box && box.parentNode) box.parentNode.removeChild(box); return; }
     if (!doc.getElementById('cl-mac-css')) {
       var cs = doc.createElement('style'); cs.id = 'cl-mac-css';
       cs.textContent =
         '#cl-mac{box-sizing:border-box;width:calc(100% - 0.8in);margin:10px 0.4in 0;border:1px solid #2f5a8f;border-radius:6px;padding:8px 10px}' +
         '#cl-mac .cl-mac-lab{position:relative;display:flex;flex-wrap:wrap;justify-content:center;gap:4px 14px;font-size:13px;color:#999;margin:0 0 6px}' +
+        '#cl-mac .cl-mac-edrow{text-align:center;font-size:13px;margin:0 0 8px}' +
         '#cl-mac a.cl-mac-edit{color:#7cc4ff !important;cursor:pointer;text-decoration:none}' +
         '#cl-mac a.cl-mac-edit:hover{text-decoration:underline}' +
         '#cl-mac a.cl-mac-edit.off{color:#5d5d66 !important;cursor:not-allowed;text-decoration:none}' +
-        '@media (min-width:480px){#cl-mac a.cl-mac-edit{position:absolute;right:0;top:0}}' +
         '#cl-mac .cl-mac-row{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}' +
         '#cl-mac button.cl-mb{background:#142235 !important;border:1px solid #2f5a8f !important;color:#cfe3ff !important;border-radius:6px !important;padding:8px 14px !important;font:15px system-ui,sans-serif !important;min-height:40px;cursor:pointer;max-width:100%;overflow-wrap:anywhere;text-align:center}' +
         '#cl-mac button.cl-mb:hover{background:#1a2f4a !important}' +
@@ -2789,10 +3043,14 @@ emit_panel_macros() { cat <<'CL_EOF_PANEL_MACROS'
     if (!box) {
       box = mk('div'); box.id = 'cl-mac';
       var lab = mk('div', 'cl-mac-lab'); lab.appendChild(mk('span', 'cl-mac-ttl'));
-      var ea = mk('a', 'cl-mac-edit', 'Edit macros'); ea.href = '#'; ea.setAttribute('role', 'button'); lab.appendChild(ea);
-      box.appendChild(lab); box.appendChild(mk('div', 'cl-mac-row')); box.appendChild(mk('div', 'cl-mac-note'));
+      var er = mk('div', 'cl-mac-edrow'), ea = mk('a', 'cl-mac-edit', 'Edit macros'); ea.href = '#'; ea.setAttribute('role', 'button'); er.appendChild(ea);
+      box.appendChild(lab); box.appendChild(er); box.appendChild(mk('div', 'cl-mac-row')); box.appendChild(mk('div', 'cl-mac-note'));
     }
-    if (box.parentNode !== anchor.parentNode || box.nextSibling !== anchor) anchor.parentNode.insertBefore(box, anchor);
+    // 1.7.4-rc2: the whole Quick actions box (title, Edit macros link and the buttons) is BELOW the Favorites list, so a button is never pressed by accident; nothing of it is above Favorites
+    var ft = doc.getElementById('favs') || doc.querySelector('table.favs') || anchor.nextElementSibling;
+    if (ft === box) ft = box.previousElementSibling;
+    if (ft && ft.parentNode) { if (box.parentNode !== ft.parentNode || box.previousSibling !== ft) ft.parentNode.insertBefore(box, ft.nextSibling); }
+    else if (box.parentNode) box.parentNode.removeChild(box);
     var say = function (t, keep) {
       var n = box.querySelector('.cl-mac-note'); if (!n) return;
       n.textContent = t || ''; clearTimeout(M.tm);
@@ -3564,7 +3822,8 @@ else {
         echo '<tr><td>' . h($i) . "</td>\n";
         echo '<td class="nodeNum" data-fav-desc="' . h($de) . '" data-fav-pos="' . $pos . '">' . h($n) . "</td>\n";
         echo '<td>' . (((int)$n >= 2000 && (int)$n < 3000000) ? '<a href="http://stats.allstarlink.org/stats/' . h($n) . '" target="stats">' . $nmh . '</a>' : $nmh) . "</td>\n";
-        echo '<td>' . ($de === '' ? '-' : h($de)) . "</td>\n<td>" . ($lo === '' ? '-' : h($lo)) . "</td>\n<td>&nbsp;</td>\n<td>&nbsp;</td>\n</tr>\n";
+        // 1.7.4: a favorite with no description shows an empty Description cell (before: a dash); the Location keeps its dash
+        echo '<td>' . ($de === '' || $de === '-' ? '' : h($de)) . "</td>\n<td>" . ($lo === '' ? '-' : h($lo)) . "</td>\n<td>&nbsp;</td>\n<td>&nbsp;</td>\n</tr>\n";
     }
     echo "</table>\n";
 }
@@ -4438,8 +4697,8 @@ seed_macros() {
   if [ -e "$f" ]; then chown "$own" "$f" 2>/dev/null; chmod 644 "$f"; note "quick actions: $f already there - left as it is"; return 0; fi
   # a new list starts empty (no buttons): the owner adds their own with the Edit macros link in the panel
   {
-    printf '# StumpyWare Quick actions for node %s: the buttons above the Favorites list in the panel.\n' "$NODE"
-    printf '# Add, change, delete or reorder them with the Edit macros link at the right end of that row.\n'
+    printf '# StumpyWare Quick actions for node %s: the buttons in the box below the Favorites list in the panel.\n' "$NODE"
+    printf '# Add, change, delete or reorder them with the Edit macros link in that box.\n'
     printf '# One button per line:  name|kind|value   kind: dtmf (0-9 * #) or connect (a node number); at most 10.\n'
     printf '# Updates of StumpyWare never change this file.\n'
   } > "$tmp" && chmod 644 "$tmp" && chown "$own" "$tmp" && mv -f "$tmp" "$f" || { rm -f "$tmp"; warn "quick actions: could not write $f"; return 0; }
@@ -5121,9 +5380,12 @@ do_install() {
     say "    switch password; turning it off does not, and locks it again."
     say "    To set or change that password:  sudo bash $0 $NODE --password"
   fi
-  say "  - Quick actions: a row of saved buttons above the panel's Favorites list. Each node has its own"
+  say "  - Quick actions: a box of saved buttons below the panel's Favorites list. Each node has its own"
   say "    list ($MACROS$NODE.txt). They ask \"Run this?\" first and work only on Full control."
-  say "    Change them with the Edit macros link at the right end of that row (asks for the switch password once)."
+  say "    Change them with the Edit macros link at the top of that box (asks for the switch password once)."
+  say "  - Clear history: at the top of \"Last 24 hours\" (Full control only). Type a node number to clear just that node,"
+  say "    or All to clear everything; it asks \"Are you sure?\" first. A small round icon on the left of the page, beside the"
+  say "    outline choice, switches between a black and a light (parchment) background (each browser remembers its choice)."
   if [ -f "$FBWEB/index.php" ]; then
     [ -n "$APP_PATH" ] || say "  - (The connect app is not installed here; the panel works the same without it.)"
   fi
@@ -5269,7 +5531,7 @@ say "  4. Add two lines (connpgm and discpgm) to the [$NODE] section of"
 say "     $RPT, after saving a backup copy, and reload app_rpt"
 say "  5. Add a Full control / Read-only switch at the top of the panel and offer to set its"
 say "     password (press Enter to skip). On a first install the panel starts on Read-only."
-say "  6. Add a Quick actions row of saved buttons above the panel's Favorites list (they work only"
+say "  6. Add a Quick actions box of saved buttons below the panel's Favorites list (they work only"
 say "     on Full control), with a small service that runs them; the list is kept in $MACRODIR"
 say "  7. Put StumpyWare's own built-in panel there (a small service reads the node's status). If the"
 say "     connect app is installed, it keeps working on its own page; the panel shares its Favorites list"
