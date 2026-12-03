@@ -192,7 +192,7 @@ THE PANEL ON THE RIGHT
     same look everywhere: Connect, Disconnect, Monitor, Local Mon, DTMF,
     the Permanent checkbox, Node Stats, Restart Asterisk (Full control
     only), the status table, and Favorites (Add, Edit and Delete Favorite).
-    A faint "SW 1.7.3" in its bottom right corner tells you it is the
+    A faint "SW 1.7.4" in its bottom right corner tells you it is the
     built-in panel. The color on Connect, Disconnect, Monitor or Local Mon
     fades out about 5 seconds after you click it.
   - IF YOUR NODE ALSO HAS THE CONNECT APP (the web app where you connect,
@@ -255,12 +255,13 @@ THE FULL CONTROL / READ-ONLY SWITCH
 ==========================================================================
 QUICK ACTIONS (YOUR OWN BUTTONS)
 ==========================================================================
-  Under the panel's buttons, just above Favorites, there is a row called
-  "Quick actions for node 123456". It starts empty. Each node has its own list.
+  Below the panel's Favorites list there is a box called "Quick actions for node 123456"
+  with your own buttons. It starts empty. Each node has its own list. The box is below
+  Favorites on purpose, so a button is never pressed by accident.
 
-  - To add buttons: turn Full control ON, then click "Edit macros" at the
-    right end of that row. The first time you save, it asks for the switch
-    password (the same one as the switch).
+  - To add buttons: turn Full control ON, then click "Edit macros" at the top of
+    that box. The first time you save, it asks for the switch password
+    (the same one as the switch).
   - Press "+ Add Macro". Give it a name, then either a DTMF code (digits,
     * and #, for example *696) or "Connect to a node" and a node number.
     Up to 10 buttons. The arrows change the order; Edit and Delete change one.
@@ -270,6 +271,26 @@ QUICK ACTIONS (YOUR OWN BUTTONS)
   - Your list is kept on the SD card. Updates never change it, and removing
     StumpyWare keeps it.
 
+==========================================================================
+CLEAR HISTORY, THE LIGHT BACKGROUND ICON, AND GOING BACK
+==========================================================================
+  CLEAR HISTORY. At the top of "Last 24 hours" there is a small box "Clear history:"
+  with a short entry field and a Clear button. It shows only while the switch is on
+  Full control.
+  - Type a node number to clear just that node, or the word All to clear the whole
+    24-hour list. It asks "Are you sure?" first.
+  - Stations connected right now stay listed, so "Connected now" does not change.
+
+  THE ROUND ICON. Under the page title, beside the outline checkbox, a small round icon
+  switches the page and the panel between the black background and a soft light gray.
+  Each browser remembers its own choice.
+
+  GOING BACK. stumpyware-rollback.sh is a separate small script (not part of the
+  installer). It keeps ONE previous version:
+      sudo bash stumpyware-rollback.sh --save       (run this BEFORE you update)
+      sudo bash stumpyware-rollback.sh --restore    (puts the kept version back)
+      sudo bash stumpyware-rollback.sh --status     (shows what is installed and kept)
+  Your favorites, buttons, history and password are never touched.
 ==========================================================================
 THE OPTIONAL OUTLINE CHECKBOX
 ==========================================================================
@@ -355,5 +376,5 @@ VERIFY YOUR COPY (optional)
   On the node:
     sha256sum install-connect-lookup.sh
   should print:
-    3e998a84fae045ec1e9890317c9c3738a58504c915566d52c0a76d06bed7c872
+    c657895b51b40039cf330936e1924922ed6f304205c299244b58e9a4bd51e34e
   You can also read the whole script in any text editor before running it.
