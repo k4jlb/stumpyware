@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.7.5"
+VERSION="1.7.6"
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
 CUSTOM=/etc/asterisk/custom
@@ -2535,7 +2535,9 @@ put() {
   local mode=$1 target=$2 fn=$3
   if [ -e "$target" ]; then
     install -d -m 755 "$BK"
-    cp -p "$target" "$BK/$(basename "$target").$STAMP"
+    # 1.7.6: the built-in panel's index.php is saved as panel-index.php, so it no longer overwrites the saved copy of the page's own index.php
+    local bn; bn=$(basename "$target"); [ "$(dirname "$target")" = "$FBWEB" ] && bn="panel-$bn"
+    cp -p "$target" "$BK/$bn.$STAMP"
   fi
   "$fn" | sed "s/@NODE@/$NODE/g; s/@VERSION@/$VERSION/g" > "$target.tmp" || die "Could not write $target"
   chmod "$mode" "$target.tmp"

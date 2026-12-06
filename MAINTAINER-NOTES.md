@@ -20,7 +20,7 @@ their page also tells them when an update is out (see step 8).
 6. Check that GitHub really serves the new file before the next step. On any
    node run this (the part after the question mark skips GitHub's held copy);
    the line it prints must equal the checksum in README.md:
-   `curl -fsSL "https://raw.githubusercontent.com/k4jlb/connect-lookup/main/install-connect-lookup.sh?x=$(date +%s)" | sha256sum`
+   `curl -fsSL "https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connect-lookup.sh?x=$(date +%s)" | sha256sum`
 7. LAST: open `VERSION` and change the number to the new version (digits and
    dots only, one line, for example `1.5.5`; use 1.5.5, not 1.54, because the
    page compares the parts between the dots). Do this only after the new
