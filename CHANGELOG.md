@@ -3,6 +3,18 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-06 (version 1.7.6)
+- Small fixes from a fresh review. Nothing you see on the page changes; your favorites, buttons,
+  history, password and Full control / Read-only choice are not touched.
+- Installer: before an update replaces a file it keeps the old copy in /var/backups/connect-lookup.
+  The page's index.php and the built-in panel's index.php had the same backup name, so the panel's
+  copy overwrote the page's. The panel's copy is now saved as panel-index.php.
+- stumpyware-rollback.sh: `--save --force` did not work (the --force word was lost, so it kept
+  refusing). It works now.
+- MAINTAINER-NOTES: the checksum check now reads the file from the stumpyware address (it still
+  pointed at the old connect-lookup name). README: the password section said "remove command"
+  where it meant the password command.
+
 ## 2026-12-06 (version 1.7.5)
 - On a brand-new node the installer now adds the web server (Apache) and PHP itself when they are
   missing, instead of stopping. It says plainly what it is installing, asks nothing extra, and

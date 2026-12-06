@@ -115,7 +115,7 @@ To update, or to change the connect / disconnect password:
   ```
 
   If the installer is no longer in `/tmp`, run the download command above before
-  the remove command as well. If curl says it cannot write the file,
+  the password command as well. If curl says it cannot write the file,
   run `rm -f /tmp/install-connect-lookup.sh` and try again.
 
 ## Install
@@ -134,7 +134,7 @@ curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connec
 ```
 
 Check the download is intact. It should print exactly this:
-`62cca3f7542d88aa7ebe49cb43516071d699f6ae368d6a9c0b403ecb5d907dc4`
+`1bfd5814ce67232244240c2a8180245da9802efb2ce995ce2b228918219955c0`
 
 ```
 sha256sum install-connect-lookup.sh
@@ -169,7 +169,7 @@ or a phone) where you connect, disconnect, monitor and keep favorites.
   same look and the same buttons everywhere: Connect, Disconnect, Monitor,
   Local Mon, DTMF, the Permanent checkbox, Node Stats and **Restart Asterisk**
   (the last one only on Full control), the node status table, and Favorites
-  (Add, Edit and Delete Favorite, sorted by any column). A faint "SW 1.7.5" in
+  (Add, Edit and Delete Favorite, sorted by any column). A faint "SW 1.7.6" in
   the bottom right corner tells you it is StumpyWare's built-in panel. It uses
   a small service of its own (`connect-lookup-panel.service`) that reads the
   node's status from Asterisk. When you click Connect, Disconnect, Monitor or

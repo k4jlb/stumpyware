@@ -138,7 +138,7 @@ do_restore() {
 }
 
 case "${1:-}" in
-  --save)    do_save ;;
+  --save)    do_save "$@" ;;   # passes --force through (before 1.7.6 it was lost, so --save --force never worked)
   --restore) do_restore ;;
   --status)  do_status ;;
   *)         usage ;;
