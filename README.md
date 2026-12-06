@@ -7,6 +7,11 @@ stay the same, so nothing changes for nodes that already have it.)
 A web page on your own node that shows, live, who is connected to your node
 right now, and who connected during the last 24 hours. Built by K4JLB.
 
+In plain words: if you are a ham looking for a way to see who is connected to your
+AllStar node, a connection log, or a live node dashboard for AllStarLink 3 on a
+Raspberry Pi or a VPS, this is it. AllStar and EchoLink stations both show, and it
+runs alongside AllScan and Allmon3 without changing them.
+
 - Node, callsign (click it to open the QRZ page) and the operator's name
 - "Connected through": Direct, or which node the station comes through
 - A faded yellow (M) beside the node number marks a station that is only listening
@@ -394,3 +399,8 @@ release approvals were performed by K4JLB.
 All product and project names mentioned (including AllScan, AllStarLink and
 Claude) are the property of their respective owners and are named only for
 attribution and compatibility; no endorsement or affiliation is implied.
+
+## More ham radio tools by K4JLB
+
+- [ASL3 44Net + Tailscale](https://github.com/k4jlb/asl3-44net-tailscale): makes 44Net Connect (WireGuard) and Tailscale work together on an ASL3 node. Script by BUBBA KD4HZN.
+- [ASL3 Net Logger](https://github.com/k4jlb/asl3-net-logger): logs AllStar, EchoLink and RF check-ins while you run a net, then prints the roster.
