@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.7.6"
+VERSION="1.7.7"
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
 CUSTOM=/etc/asterisk/custom
@@ -663,7 +663,7 @@ $CACHE_MAX_BYTES = 5000000;    // ... and at most about 5 MB in all
 $BASE = getenv('CL_STATS_BASE') ?: 'https://stats.allstarlink.org/api/stats/';
 $OK_TTL = 120;        // reuse a good answer this many seconds
 $FAIL_TTL = 45;       // do not retry a failed lookup for this long
-$MAX_FETCH = 8;       // network lookups per run (the feed allows 30 a minute)
+$MAX_FETCH = 12;      // network lookups per run (the feed allows 30 a minute; 1.7.7: was 8, too few to reach stations several hops out)
 $PAUSE_US = 2200000;  // pause between lookups
 $MAX_DEPTH = 8;
 $REMEMBER_FOR = 900;  // a route is remembered this many seconds after the stats feed last showed it (15 minutes) ...

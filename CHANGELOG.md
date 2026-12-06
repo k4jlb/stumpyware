@@ -3,6 +3,13 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-06 (version 1.7.7)
+- "Connected through": a station several hops away (for example a web transceiver at the far end of
+  a hub) could show "-" because the page stopped looking after 8 lookups to the AllStarLink stats
+  website per round. It now does up to 12, so it can find stations farther out. Each round takes a
+  few seconds longer; it still stays under the stats website's limit of 30 lookups a minute.
+  Nothing else changes.
+
 ## 2026-12-06 (version 1.7.6)
 - Small fixes from a fresh review. Nothing you see on the page changes; your favorites, buttons,
   history, password and Full control / Read-only choice are not touched.
