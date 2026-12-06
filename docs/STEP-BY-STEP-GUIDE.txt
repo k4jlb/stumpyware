@@ -51,8 +51,10 @@ BEFORE YOU START - write these three things down
 Wherever you see 123456, 192.168.1.50 or YOURLOGIN below, use YOUR OWN.
 
 You also need: an ASL3 node with Asterisk running, the Apache web server with
-PHP (the one your node's other web pages already use), and "sudo" on the node.
-The first check below tells you right away if something is missing.
+PHP, and "sudo" on the node. If Apache and PHP are missing (a brand-new node), the
+installer adds them for you, says so on screen, and asks nothing extra. If they are
+already there it does nothing about them. The first check below tells you right
+away if something else is missing.
 
 ONE WINDOW - WHICH PROMPT AM I AT?
 You use ONE window for everything (PowerShell on Windows, Terminal on Mac).
@@ -372,9 +374,14 @@ GOOD TO KNOW
     installing with --qrz; it is stored readable only by the asterisk user.
   - One node per computer.
 
+USE AT YOUR OWN RISK
+  StumpyWare is provided "as is", with no warranty of any kind, as the GPL-3.0 license
+  says (see the LICENSE file). The authors are not liable for any damage, loss or
+  problem that comes from installing or using it. Back up your node first.
+
 VERIFY YOUR COPY (optional)
   On the node:
     sha256sum install-connect-lookup.sh
   should print:
-    c657895b51b40039cf330936e1924922ed6f304205c299244b58e9a4bd51e34e
+    62cca3f7542d88aa7ebe49cb43516071d699f6ae368d6a9c0b403ecb5d907dc4
   You can also read the whole script in any text editor before running it.
