@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.7.4"
+VERSION="1.7.5"
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
 CUSTOM=/etc/asterisk/custom
@@ -75,7 +75,7 @@ die() {
 }
 
 cancelled() {
-  if [ "$CHANGED" = 1 ] && [ "$MODE" != uninstall ]; then say "Cancelled. Only the missing curl / php-cli package was installed; nothing else was changed."
+  if [ "$CHANGED" = 1 ] && [ "$MODE" != uninstall ]; then say "Cancelled. Only the missing web server / PHP / curl packages were installed; nothing else was changed."
   else say "Cancelled. Nothing was changed."; fi
   exit 0
 }
@@ -5065,6 +5065,24 @@ do_password() {
   say "must enter the new one. Open the panel and use the switch at the top of it."
 }
 
+# 1.7.5: install the given packages with apt, only if apt would not upgrade or remove anything else; stop in plain words if it cannot.
+install_web_packages() {
+  local sim
+  export DEBIAN_FRONTEND=noninteractive
+  command -v apt-get >/dev/null 2>&1 || die "This node does not use apt, so Apache and PHP cannot be added automatically. Please install the web server and PHP first, then run this again."
+  note "checking the internet connection and package lists (apt-get update)"
+  apt-get update >/dev/null 2>&1 || die "Could not reach the package servers. Check that this node is connected to the internet, then run this installer again. Nothing was changed."
+  sim=$(apt-get -s install "$@" 2>&1) || die "apt could not work out how to install: $*. Nothing was changed. Try by hand:  sudo apt install $*"
+  if printf '%s\n' "$sim" | grep -Eq '^(Remv|Inst .*\[[^]]+\])'; then
+    die "Installing $* would also upgrade or remove other software on this node, so the installer stopped and changed nothing. Install them yourself first (sudo apt install $*), then run this again."
+  fi
+  note "installing: $*"
+  apt-get install -y "$@" >/dev/null 2>&1 || die "Could not install: $*. Check the internet connection and run this installer again, or try by hand:  sudo apt install $*"
+  systemctl enable --now apache2 >/dev/null 2>&1 || true
+  systemctl reload apache2 >/dev/null 2>&1 || systemctl restart apache2 >/dev/null 2>&1 || true
+  note "installed: $*"
+}
+
 # ----------------------------------------------------------------------
 #  Checks (read-only)
 # ----------------------------------------------------------------------
@@ -5081,11 +5099,34 @@ preflight() {
   grep -q "^\[$NODE\]" "$RPT" || die "Node $NODE has no [$NODE] section in $RPT. Check the node number. (If your node is set up in a different file, tell the person who gave you this installer.)"
   note "Node $NODE found in rpt.conf"
 
+  # 1.7.5: Apache and PHP are added automatically when they are missing (nothing is asked; nothing is touched when both are already there)
+  local WANT=""
+  command -v apache2ctl >/dev/null 2>&1 || WANT="apache2"
+  if [ -z "$WANT" ]; then
+    apache2ctl -M 2>/dev/null | grep -Eqi 'php[0-9._]*_module|proxy_fcgi_module' || WANT="libapache2-mod-php"
+  else
+    WANT="apache2 libapache2-mod-php"
+  fi
+  if [ -n "$WANT" ]; then
+    if [ "$MODE" = check ]; then
+      warn "the web server (Apache) and/or PHP are missing; the installer will install: $WANT"
+    else
+      say ""
+      say "  The web server and/or PHP are not on this node yet. The installer will now add: $WANT"
+      say "  (standard Debian packages, installed with apt; nothing else is upgraded or removed). This can take a minute or two."
+      install_web_packages $WANT
+      CHANGED=1
+    fi
+  fi
+  if [ "$MODE" = check ] && [ -n "$WANT" ]; then :; else
   command -v apache2ctl >/dev/null 2>&1 || die "The Apache web server was not found. StumpyWare needs the web server your node already uses for its web pages."
   [ -d /var/www/html ] || die "/var/www/html was not found."
-  apache2ctl -M 2>/dev/null | grep -Eqi 'php[0-9._]*_module|proxy_fcgi_module' \
-    || die "PHP does not seem to be enabled in Apache. Install it first (for example: sudo apt install php libapache2-mod-php) and run this again. Note: that can change how Apache is set up, so only do it if nothing else on this node depends on the current setup."
-  note "Apache and PHP are available"
+  if [ -z "$WANT" ]; then
+    apache2ctl -M 2>/dev/null | grep -Eqi 'php[0-9._]*_module|proxy_fcgi_module' \
+      || die "PHP does not seem to be enabled in Apache. Install it first (for example: sudo apt install php libapache2-mod-php) and run this again."
+    note "Apache and PHP are available"
+  fi
+  fi
 
   if ! command -v curl >/dev/null 2>&1; then
     if [ "$MODE" = check ]; then
@@ -5385,7 +5426,7 @@ do_install() {
   say "    Change them with the Edit macros link at the top of that box (asks for the switch password once)."
   say "  - Clear history: at the top of \"Last 24 hours\" (Full control only). Type a node number to clear just that node,"
   say "    or All to clear everything; it asks \"Are you sure?\" first. A small round icon on the left of the page, beside the"
-  say "    outline choice, switches between a black and a light (parchment) background (each browser remembers its choice)."
+  say "    outline choice, switches between a black and a light gray background (each browser remembers its choice)."
   if [ -f "$FBWEB/index.php" ]; then
     [ -n "$APP_PATH" ] || say "  - (The connect app is not installed here; the panel works the same without it.)"
   fi

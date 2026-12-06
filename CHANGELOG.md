@@ -3,6 +3,17 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-06 (version 1.7.5)
+- On a brand-new node the installer now adds the web server (Apache) and PHP itself when they are
+  missing, instead of stopping. It says plainly what it is installing, asks nothing extra, and
+  stops with a clear message if there is no internet or if apt would upgrade or remove other
+  software. When Apache and PHP are already there, nothing changes.
+- README and guide: added a plain "use at your own risk, as is, no warranty, authors not liable"
+  notice that matches the GPL-3.0 license, and a note about the automatic Apache/PHP install.
+- Wording: the installer's closing text now says "light gray" for the light background instead of
+  "parchment". The README "Before you install" section says plainly that StumpyWare is standalone
+  and that AllScan is only an optional extra.
+
 ## 2026-12-03 (version 1.7.4)
 - Quick actions: the whole box (your saved buttons and the **Edit macros** link) is now below the
   Favorites list, so a button cannot be pressed by accident. Nothing of it is above Favorites.

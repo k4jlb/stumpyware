@@ -36,9 +36,16 @@ any other page on your node, and you can remove it completely with one command.
 
 ## Before you install
 
-**AllScan is optional:** https://github.com/davidgsd/AllScan.
-StumpyWare shows its own built-in panel on the right on every node, with or
-without AllScan. If AllScan is installed, StumpyWare leaves it as it is (its
+**Apache and PHP are installed for you if they are missing.** On a brand-new node the installer
+adds the web server and PHP itself, tells you on screen, and asks nothing extra. If they are
+already there, it does nothing about them.
+
+**StumpyWare is a standalone program.** It does not need AllScan, and it does
+not use AllScan to work. It shows its own built-in panel on the right on every
+node.
+
+**AllScan is only an optional extra:** https://github.com/davidgsd/AllScan.
+If you already have AllScan on your node, StumpyWare leaves it as it is (its
 own page still works) and the two share one favorites list. If you install
 AllScan after StumpyWare, run the StumpyWare installer again so the favorites
 list is shared.
@@ -127,7 +134,7 @@ curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connec
 ```
 
 Check the download is intact. It should print exactly this:
-`c657895b51b40039cf330936e1924922ed6f304205c299244b58e9a4bd51e34e`
+`62cca3f7542d88aa7ebe49cb43516071d699f6ae368d6a9c0b403ecb5d907dc4`
 
 ```
 sha256sum install-connect-lookup.sh
@@ -162,7 +169,7 @@ or a phone) where you connect, disconnect, monitor and keep favorites.
   same look and the same buttons everywhere: Connect, Disconnect, Monitor,
   Local Mon, DTMF, the Permanent checkbox, Node Stats and **Restart Asterisk**
   (the last one only on Full control), the node status table, and Favorites
-  (Add, Edit and Delete Favorite, sorted by any column). A faint "SW 1.7.4" in
+  (Add, Edit and Delete Favorite, sorted by any column). A faint "SW 1.7.5" in
   the bottom right corner tells you it is StumpyWare's built-in panel. It uses
   a small service of its own (`connect-lookup-panel.service`) that reads the
   node's status from Asterisk. When you click Connect, Disconnect, Monitor or
@@ -323,7 +330,9 @@ It puts `rpt.conf` back the way it was and keeps your saved history. Add
   the Full control / Read-only switch)
 - Adds the Quick actions service (`connect-lookup-macro.service`) and your button
   list folder `/var/lib/connect-lookup/macros/` (it starts empty)
-- Installs two small standard packages (`curl`, `php-cli`) only if missing
+- Installs small standard packages only if missing: `curl`, `php-cli`, and on a brand-new node
+  the web server and PHP (`apache2`, `libapache2-mod-php`). It says so on screen and asks nothing
+  extra; it stops without changing anything if apt would upgrade or remove other software
 - Nothing else is installed: the rollback script above is a separate download you run yourself
 
 It refuses to continue if your node already uses `connpgm`/`discpgm` for
@@ -331,8 +340,7 @@ something else, or if it finds a hand-made StumpyWare it did not install.
 
 ## Requirements
 
-An ASL3 node with Asterisk running, the Apache web server with PHP (the one your
-node's other web pages already use), `sudo`, and internet access from the node
+An ASL3 node with Asterisk running, the Apache web server with PHP (added for you if missing), `sudo`, and internet access from the node
 ("Connected through" uses AllStarLink's public stats feed).
 
 Names come from callook.info (free US FCC records) and EchoLink's public node
@@ -366,6 +374,11 @@ is never used.
 StumpyWare Copyright (C) 2026 K4JLB. StumpyWare is free software under the
 GNU General Public License v3.0 (GPL-3.0), version 3 or (at your option) any
 later version. It comes with NO WARRANTY. See the LICENSE file.
+
+**Use at your own risk.** StumpyWare is provided "as is", with no warranty of any kind, as
+the GPL-3.0 license says. The authors are not liable for any damage, loss or problem that
+comes from installing or using it. Back up your node first (the rollback script and the backup
+command in the Update section help with that).
 
 StumpyWare works alongside AllScan (https://github.com/davidgsd/AllScan,
 also GPL-3.0) when AllScan is installed on the node, and shares its favorites
