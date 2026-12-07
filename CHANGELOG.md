@@ -3,6 +3,23 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-07 (version 1.7.8)
+- Blank rows now fill themselves in. If a station in Connected now or in the Last 24 hours list has
+  no callsign or name, the node looks it up live: EchoLink stations on echolink.org, AllStarLink
+  nodes (that your node's own list does not know) on stats.allstarlink.org, and the name on
+  callook.info (then HamDB / RadioID, as before). The station does not have to be connected at
+  that moment and nothing has to be in the history first, so a brand-new install behaves the same
+  as an old one.
+- A lookup that could not reach the site (no internet, error answer) is no longer remembered as
+  "unknown". It is tried again after 5 minutes. A station nobody knows is tried again after
+  1 hour, then 6 hours, then once a day. Before, callook.info failures were remembered for 7 days.
+- The saved callsigns and names are now also kept on the card in /var/lib/connect-lookup/names,
+  so they survive a reboot on a node whose log folder is a RAM disk (emptied at every boot). The
+  installer copies existing lists there once, and clears the old "not found" lists so blank rows
+  are asked again once.
+- The node must be able to reach echolink.org, stats.allstarlink.org and callook.info.
+  Your favorites, buttons, history, password and Full control / Read-only choice are not touched.
+
 ## 2026-12-06 (version 1.7.7)
 - "Connected through": a station several hops away (for example a web transceiver at the far end of
   a hub) could show "-" because the page stopped looking after 8 lookups to the AllStarLink stats

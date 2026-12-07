@@ -1,40 +1,102 @@
-# Maintainer notes (for K4JLB) - how to publish an update
+# Maintainer notes (for K4JLB) - StumpyWare 1.7.8
 
-Do these every time `install-connect-lookup.sh` changes. Friends then just
-download the new file and run it again; it updates in place. Since version 1.5.1
-their page also tells them when an update is out (see step 8).
+Two parts: (A) how the program is built, (B) how to publish an update.
+Friends just download the new installer and run it again; it updates in place.
 
-1. Get the new installer from Claude and check it first on your test node:
+## A. How StumpyWare 1.7.8 is put together
+
+**One file does everything.** `install-connect-lookup.sh` contains the web page, the
+background scripts and the service files. Running it writes them to the node. It keeps
+the old names (`connect-lookup`) for the installer, the folder and the services on purpose,
+so updates replace old installs cleanly. The product name is StumpyWare.
+
+**Standalone.** The page is StumpyWare's own built-in panel and shows on every node,
+with or without AllScan. AllScan is never changed. If it is there, the favorites list is
+shared; the typed Description is not. AllScan is only credited (README) and optional.
+
+**Where things live on a node**
+- Web page: `/var/www/html/connect-lookup/` (Apache + PHP; the installer adds them if missing).
+- Scripts: `/etc/asterisk/custom/` (`live.sh`, `names.sh`, `track.sh`, `macro.sh`,
+  `checkver.sh`, `panel-ami.php`, `topology.php`).
+- Services (systemd, names start with `connect-lookup-`): `live`, `panel`, `macro`,
+  plus timers `clean` and `checkver` (once a day: reads `VERSION` on GitHub).
+- Saved data on the card: `/var/lib/connect-lookup/` with `history/` (24 h list),
+  `macros/` (Quick actions buttons), `panel/` (favorites, settings, Full control password
+  hash) and `names/` (callsign and name lists). Updates never touch history, macros,
+  panel settings or the password.
+- Log folder `/var/log/asterisk` holds the working copies. On Pi images it is a small
+  RAM disk (tmpfs, about 32 MB) that is emptied at every boot. That is why the name lists
+  are also kept on the card (`names/`): `live.sh` restores them at start if they are
+  missing and saves them whenever they change (never with a shorter list).
+
+**Blank rows are looked up live (new in 1.7.8).** Every node does this alone, with no
+dependence on the history or on an EchoLink module:
+- EchoLink stations (3NNNNNN) with no name: asked on echolink.org (`live.sh`).
+- AllStarLink nodes with no callsign in the node's own list (`astdb.txt`): asked on
+  stats.allstarlink.org (`live.sh`).
+- Names and towns from callsigns: callook.info, then HamDB and RadioID, then QRZ if the
+  owner added a login (`names.sh`).
+- Looks at Connected now and today's and yesterday's history logs.
+- Limits: about 8 EchoLink and 5 AllStar web asks a minute. No answer from the site
+  (network down, error) = try again in 5 minutes, never remembered as "unknown". A real
+  "nobody knows" = again after 1 h, then 6 h, then once a day (`elmiss.txt`, `aslmiss.txt`,
+  `peoplemiss.txt`). The installer deletes these "miss" lists so old blanks are asked again.
+- The node must reach echolink.org, stats.allstarlink.org and callook.info.
+
+**Rules that must not be broken**
+- Left side of the page (the connected-stations display code) stays byte for byte the same
+  unless a change is asked for. Check it by comparing the old and new installer text.
+- The page never scrolls sideways.
+- No node number, login, password or QRZ login of your own goes into any shipped file.
+- GPL-3.0, README credits AllScan, keep the "use at your own risk" notice and the AI note.
+- Plain wording for users. Fewer, batched releases.
+
+## B. How to publish an update
+
+1. **Test first on the test node** (not a real one). Copy the new installer there, then:
    `sha256sum install-connect-lookup.sh`, then
-   `sudo bash install-connect-lookup.sh YOURNODE --check`, then install it.
-2. On GitHub, open the repo, open `install-connect-lookup.sh`, click the pencil
-   (or **Add file > Upload files**) and replace it with the new file. Write a
-   short note in the "Commit message" box, for example "Fix old EchoLink nodes",
-   then click the green **Commit changes** button. Nothing is published until
-   you click it. Upload `README.md` and `CHANGELOG.md` the same way (steps 3 and 5).
-3. Open `README.md` and replace the checksum line with the new one
-   (`sha256sum` of the new installer).
-4. Open the `docs` folder and replace `STEP-BY-STEP-GUIDE.txt` there (it must
-   go into `docs`, not the main folder), with the new checksum near the bottom.
-5. Open `CHANGELOG.md` and add a dated line at the top saying what changed.
-6. Check that GitHub really serves the new file before the next step. On any
-   node run this (the part after the question mark skips GitHub's held copy);
-   the line it prints must equal the checksum in README.md:
+   `sudo bash install-connect-lookup.sh YOURNODE --check`, then install it with
+   `sudo bash install-connect-lookup.sh YOURNODE --yes` (the node number is required).
+   Before installing, make a backup: `sudo tar czf ~/connect-lookup-before-NEW.tgz /var/lib/connect-lookup`.
+   Check the page (Ctrl+F5), Connected now, Last 24 hours, a blank EchoLink row, and on a
+   Pi image a reboot (names must come back).
+2. **Upload to GitHub by hand** at https://github.com/k4jlb/stumpyware/upload/main
+   (main folder) and https://github.com/k4jlb/stumpyware/upload/main/docs (docs folder):
+   - main folder: `install-connect-lookup.sh`, `README.md`, `CHANGELOG.md`, `MAINTAINER-NOTES.md`
+     (and `ROLLBACK.md`, `stumpyware-rollback.sh` only if they changed).
+   - docs folder: `STEP-BY-STEP-GUIDE.txt` (it must go into `docs`, not the main folder).
+   Write a short note in the "Commit message" box and click **Commit changes**.
+3. The README and the guide hold the installer's `sha256sum`. They must match the new file.
+4. `CHANGELOG.md` gets a dated entry at the top.
+5. **Check GitHub really serves the new file** before step 6 (the part after the question
+   mark skips GitHub's held copy). The line it prints must equal the checksum in README.md:
    `curl -fsSL "https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connect-lookup.sh?x=$(date +%s)" | sha256sum`
-7. LAST: open `VERSION` and change the number to the new version (digits and
-   dots only, one line, for example `1.5.5`; use 1.5.5, not 1.54, because the
-   page compares the parts between the dots). Do this only after the new
-   installer is on GitHub, so nobody is told about a version they cannot
-   download yet.
-8. Nothing else to send. Once a day each node on 1.5.1 or newer reads `VERSION`.
-   If the number is newer than the one it runs, the "Version" line at the top of
-   its page says so, with a red "get it on GitHub" link. Friends then run the
-   three commands under "Install" in README.md again. Nodes on 1.5 or older do
-   not have the notice until they update once.
+6. **LAST:** upload/edit `VERSION` to the new number (digits and dots only, one line, for
+   example `1.7.8`). Only after the installer is on GitHub, so nobody is told about a
+   version they cannot download yet. Once a day each node reads `VERSION`; if it is newer,
+   the page shows a red "get it on GitHub" link. To see it right away on a node:
+   `sudo -u asterisk /etc/asterisk/custom/checkver.sh` (prints `Newest published version: ...`),
+   then Ctrl+F5.
+7. **Make the version numbers line up** everywhere: `VERSION="..."` near the top of the
+   installer, `VERSION`, README (checksum and the "SW x.y.z" corner note), CHANGELOG,
+   `docs/STEP-BY-STEP-GUIDE.txt`, this file.
 
-To see it work on a node right away instead of waiting for the daily check, run
-this on that node: `sudo -u asterisk /etc/asterisk/custom/checkver.sh` (it
-should print `Newest published version: ...`), then reload the page with Ctrl+F5.
+## C. Rollback
 
-Never put a node number of your own, a login name, a password or a QRZ login in
-any of these files. The installer only ever uses the node number its user types.
+`stumpyware-rollback.sh` (with `ROLLBACK.md`) is a separate helper, not part of the
+installer. `sudo bash stumpyware-rollback.sh --save` keeps the program files that are
+installed now (one copy, in `/var/backups/stumpyware-rollback`); `--restore` puts them
+back; `--status` shows both. It never touches favorites, buttons, history or the
+password. Also keep the data backup from step 1 (`.tgz` of `/var/lib/connect-lookup`).
+
+## D. Build notes (for Claude)
+
+The installer is assembled from pieces (page, AMI/panel PHP, shell scripts) into one file.
+Test builds are named `-rcN` and tested in a sandbox with a fake node first, then on the
+test node, then on the Pi image with the RAM log folder. The final release is the last
+`-rc` with only the `VERSION` label changed (check with `diff`). Keep the release folder
+with a `SHA256` file. Jerry uploads by hand; copies of the upload files go to
+`C:\Users\jlbog\Downloads` and the Library folder `GITHUB-UPLOAD-x.y.z`.
+
+Never put a node number of your own, a login name, a password or a QRZ login in any of
+these files. The installer only ever uses the node number its user types.
