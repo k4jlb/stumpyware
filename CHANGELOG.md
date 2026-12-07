@@ -3,6 +3,17 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-07 (version 1.7.9)
+- Fix: on a node that has no web server (Apache) or no PHP yet, the installer stopped with "would also
+  upgrade or remove other software" and installed nothing. Its safety check mistook the normal line for
+  every new package for an upgrade. It now stops only when apt really would upgrade or remove something.
+  (Since 1.7.5. A node that already had Apache and PHP was never affected.)
+- Fix: the installer now refreshes apt's package list once before it installs anything. A new machine
+  often has an empty list, and then php-sqlite3 (needed for the Full control / Read-only switch) could
+  not be found and the switch silently did not work.
+- Nothing else changed. Your favorites, buttons, history, name lists, password and Full control /
+  Read-only choice are not touched.
+
 ## 2026-12-07 (version 1.7.8)
 - Blank rows now fill themselves in. If a station in Connected now or in the Last 24 hours list has
   no callsign or name, the node looks it up live: EchoLink stations on echolink.org, AllStarLink
