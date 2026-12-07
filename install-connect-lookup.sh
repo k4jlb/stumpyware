@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.7.8"
+VERSION="1.7.9"
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
 CUSTOM=/etc/asterisk/custom
@@ -4820,6 +4820,7 @@ setup_fallback_panel() {
   # the switch keeps its setting in a small SQLite file (the StumpyWare page reads it that way), so PHP needs its SQLite part
   if ! php -m 2>/dev/null | grep -qix 'pdo_sqlite'; then
     note "PHP's SQLite part is missing - installing php-sqlite3 (a small, standard package)"
+    apt_refresh
     if apt-get install -y php-sqlite3 >/dev/null 2>&1; then
       systemctl reload apache2 >/dev/null 2>&1 || warn "could not reload Apache; run:  sudo systemctl reload apache2"
       for s in $(systemctl list-units --type=service --state=active --no-legend 'php*-fpm.service' 2>/dev/null | awk '{print $1}'); do systemctl restart "$s" >/dev/null 2>&1; done
@@ -5154,15 +5155,27 @@ do_password() {
   say "must enter the new one. Open the panel and use the switch at the top of it."
 }
 
+# 1.7.9: the package lists are refreshed once, before the first apt install (a new machine often has empty lists, and then even a small
+# package such as php-sqlite3 cannot be found). Returns apt-get update's result; a later call does nothing.
+APT_FRESH=0
+apt_refresh() {
+  [ "$APT_FRESH" = 1 ] && return 0
+  command -v apt-get >/dev/null 2>&1 || return 1
+  DEBIAN_FRONTEND=noninteractive apt-get update >/dev/null 2>&1 || return 1
+  APT_FRESH=1
+}
+
 # 1.7.5: install the given packages with apt, only if apt would not upgrade or remove anything else; stop in plain words if it cannot.
+# 1.7.9: the check for "would upgrade or remove other software" looks only at lines that really upgrade (Inst NAME [old version] (new ...)) or remove (Remv);
+# a plain new package line ends in [amd64] too, and was wrongly taken for an upgrade, so a machine without Apache or PHP always stopped here.
 install_web_packages() {
   local sim
   export DEBIAN_FRONTEND=noninteractive
   command -v apt-get >/dev/null 2>&1 || die "This node does not use apt, so Apache and PHP cannot be added automatically. Please install the web server and PHP first, then run this again."
   note "checking the internet connection and package lists (apt-get update)"
-  apt-get update >/dev/null 2>&1 || die "Could not reach the package servers. Check that this node is connected to the internet, then run this installer again. Nothing was changed."
+  apt_refresh || die "Could not reach the package servers. Check that this node is connected to the internet, then run this installer again. Nothing was changed."
   sim=$(apt-get -s install "$@" 2>&1) || die "apt could not work out how to install: $*. Nothing was changed. Try by hand:  sudo apt install $*"
-  if printf '%s\n' "$sim" | grep -Eq '^(Remv|Inst .*\[[^]]+\])'; then
+  if printf '%s\n' "$sim" | grep -Eq '^(Remv|Inst [^ ]+ \[[^]]+\] \()'; then
     die "Installing $* would also upgrade or remove other software on this node, so the installer stopped and changed nothing. Install them yourself first (sudo apt install $*), then run this again."
   fi
   note "installing: $*"
@@ -5222,7 +5235,7 @@ preflight() {
       warn "curl is not installed; the installer will install it (a small, standard package)"
     else
       note "curl is missing - installing it"
-      apt-get install -y curl >/dev/null 2>&1 || die "Could not install curl. Run: sudo apt install curl"
+      { apt_refresh; apt-get install -y curl >/dev/null 2>&1; } || die "Could not install curl. Run: sudo apt install curl"
       CHANGED=1
     fi
   else
@@ -5234,7 +5247,7 @@ preflight() {
       warn "the PHP command-line program is not installed; the installer will install php-cli (a small, standard package)"
     else
       note "php-cli is missing - installing it"
-      apt-get install -y php-cli >/dev/null 2>&1 || die "Could not install php-cli. Run: sudo apt install php-cli"
+      { apt_refresh; apt-get install -y php-cli >/dev/null 2>&1; } || die "Could not install php-cli. Run: sudo apt install php-cli"
       CHANGED=1
     fi
   else

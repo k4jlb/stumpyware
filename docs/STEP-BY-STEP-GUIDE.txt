@@ -194,7 +194,7 @@ THE PANEL ON THE RIGHT
     same look everywhere: Connect, Disconnect, Monitor, Local Mon, DTMF,
     the Permanent checkbox, Node Stats, Restart Asterisk (Full control
     only), the status table, and Favorites (Add, Edit and Delete Favorite).
-    A faint "SW 1.7.8" in its bottom right corner tells you it is the
+    A faint "SW 1.7.9" in its bottom right corner tells you it is the
     built-in panel. The color on Connect, Disconnect, Monitor or Local Mon
     fades out about 5 seconds after you click it.
   - IF YOUR NODE ALSO HAS THE CONNECT APP (the web app where you connect,
