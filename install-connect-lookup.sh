@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.7.7"
+VERSION="1.7.8"
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
 CUSTOM=/etc/asterisk/custom
@@ -149,6 +149,10 @@ declare -A PREV MISS WASDIR CUR BACK LE
 . /etc/asterisk/custom/track.sh
 LASTN=0
 LASTP=0
+# 1.7.8: the name lists (EchoLink callsigns, names, towns) are also kept on the card, because /var/log/asterisk can be a RAM disk that is
+# emptied at every boot. After a boot a missing list is put back from there; anything still missing is looked up again from the source.
+PC=/var/lib/connect-lookup/names
+for f in elnames.txt aslnames.txt people.txt peopleloc.txt; do [ -s $PC/$f ] && [ ! -e $D/$f ] && cp -p $PC/$f $D/$f 2>/dev/null; done
 # keyed.txt: which directly linked stations are transmitting right now (checked about five times a second; used by the page's red outline)
 # plus a line RX while this node's own receiver is keyed (someone talking into this node's own radio or microphone)
 # when no page has been open for 30 seconds (the page refreshes $RUN/viewed while it is open), this check slows to once every 3 seconds; the history logging below is not affected
@@ -322,24 +326,99 @@ while true; do
   if [ $((now - LAST)) -ge 60 ]; then
     LAST=$now
     ( /usr/bin/flock -n 9 || exit 0
-    for n in $(grep -E "^3[0-9]{6}$" $R/live.txt | cut -c2-); do
+    # 1.7.8: every EchoLink station that is connected now OR shown in the 24-hour history (today and yesterday logs) and has no callsign
+    # yet is looked up straight on echolink.org (the node list of Asterisk first), whether or not it was ever seen connected here.
+    # Connected ones come first. At most 8 web lookups per minute, 1 s apart. A lookup that could not reach the site (no internet, error
+    # answer) is tried again in 5 minutes and is never counted as "not found"; a real "not found" is tried again after 1 hour, then 6 hours,
+    # then every 24 hours (elmiss.txt: station, time, number of misses).
+    EDB=; EDBOK=0; NW=0
+    for n in $( { grep -E "^3[0-9]{6}$" $R/live.txt | cut -c2-; cat ${H:-$D}/$(date +%F).log ${H:-$D}/$(date -d yesterday +%F).log 2>/dev/null | awk '{print $5}' | grep -E "^3[0-9]{6}$" | cut -c2-; } | awk '!s[$0]++' ); do
       q=$((10#$n))
       grep -q "^$n|" $D/elnames.txt 2>/dev/null && continue
       grep -q "^3$n|" /var/www/html/connect-lookup/names.txt 2>/dev/null && continue
-      m=$(grep "^$n " $D/elmiss.txt 2>/dev/null | cut -d" " -f2)
-      if [ -n "$m" ] && [ $((now - m)) -lt 3600 ]; then continue; fi
-      c=$(/usr/sbin/asterisk -rx "echolink dbdump" 2>/dev/null | grep -E "^$q\|" | cut -d"|" -f2)
+      mm=$(grep "^$n " $D/elmiss.txt 2>/dev/null | head -n1)
+      m=$(echo "$mm" | cut -d" " -f2); k=$(echo "$mm" | cut -d" " -f3)
+      [[ $k =~ ^[0-9]+$ ]] || k=0
+      wt=3600; [ $k -ge 2 ] && wt=21600; [ $k -ge 3 ] && wt=86400
+      if [[ $m =~ ^[0-9]+$ ]] && [ $((now - m)) -lt $wt ]; then continue; fi
+      if [ $EDBOK = 0 ]; then EDB=$(/usr/sbin/asterisk -rx "echolink dbdump" 2>/dev/null); EDBOK=1; fi
+      c=$(printf '%s\n' "$EDB" | grep -E "^$q\|" | head -n1 | cut -d"|" -f2)
+      net=1
       if [ -z "$c" ]; then
+        [ $NW -ge 8 ] && break
+        NW=$((NW + 1)); sleep 1
         curl -s -m 10 -c $D/el.jar $URL > /dev/null
-        c=$(curl -s -m 10 -b $D/el.jar -d "call=$q" $URL | tr -d "\r\n" | grep -oE "<td>[^<]+</td><td align=\"right\">$q</td>" | sed "s/<td>\([^<]*\)<\/td>.*/\1/")
+        r=$(curl -s -m 10 -b $D/el.jar -d "call=$q" -w '\n%{http_code}' $URL)
+        [ "${r##*$'\n'}" = 200 ] && net=0
+        c=$(printf '%s' "${r%$'\n'*}" | tr -d "\r\n" | grep -oE "<td>[^<]+</td><td align=\"right\">$q</td>" | sed "s/<td>\([^<]*\)<\/td>.*/\1/" | head -n1)
       fi
       if [ -n "$c" ]; then
         echo "$n|$c|" >> $D/elnames.txt
+        sed -i "/^$n /d" $D/elmiss.txt 2>/dev/null
+      elif [ $net = 1 ]; then
+        # the site could not be reached: not a miss, try again in 5 minutes
+        sed -i "/^$n /d" $D/elmiss.txt 2>/dev/null
+        echo "$n $((now - wt + 300)) $k" >> $D/elmiss.txt
       else
         sed -i "/^$n /d" $D/elmiss.txt 2>/dev/null
-        echo "$n $now" >> $D/elmiss.txt
+        echo "$n $now $((k + 1))" >> $D/elmiss.txt
       fi
-    done ) 9>$D/el.lock </dev/null >/dev/null 2>&1 &
+    done
+    # 1.7.8: the same for an AllStarLink node (connected now or in the 24-hour history) that has no callsign in this node's own node list
+    # (astdb.txt) yet: its record is asked from the AllStarLink stats site, and its callsign is saved in aslnames.txt (node|callsign|).
+    # The callsign is the node's label if that is a callsign, else a callsign at the start of the label, else the owner's login callsign.
+    # Same limits as above (aslmiss.txt: node, time, number of misses). At most 5 stats lookups per minute, 1 s apart.
+    ASAST=/var/lib/asterisk/astdb.txt; ACSRE="^([A-Z][A-Z0-9]{0,2}|[0-9][A-Z][A-Z0-9]?|[0-9]{2}[A-Z])[0-9][A-Z]{1,4}$"
+    ASJ='$j = json_decode(stream_get_contents(STDIN), true); if (!is_array($j)) { echo "BAD"; exit; }
+      foreach ([$j["stats"]["user_node"] ?? null, $j["node"] ?? null, $j["stats"]["node"] ?? null, $j["user_node"] ?? null] as $u) {
+        if (!is_array($u) || !is_scalar($u["User_ID"] ?? null)) continue;
+        if (isset($u["name"]) && trim((string)$u["name"]) !== $argv[1]) continue;
+        echo "OK|" . preg_replace("/[^A-Za-z0-9 .\/-]/", "", is_scalar($u["callsign"] ?? null) ? trim((string)$u["callsign"]) : "") . "|" . preg_replace("/[^A-Za-z0-9-]/", "", trim((string)$u["User_ID"])); exit; }
+      echo "NONE";'
+    NA=0
+    for n in $( { grep -E "^[0-9]+$" $R/live.txt; cat ${H:-$D}/$(date +%F).log ${H:-$D}/$(date -d yesterday +%F).log 2>/dev/null | awk '{print $5}' | grep -E "^[0-9]+$"; } | grep -vE "^3[0-9]{6}$" | grep -vx @NODE@ | awk '!s[$0]++' ); do
+      awk -F"|" -v n="$n" '$1 == n && $2 != "" {f = 1} END {exit !f}' $ASAST 2>/dev/null && continue
+      grep -q "^$n|" $D/aslnames.txt 2>/dev/null && continue
+      mm=$(grep "^$n " $D/aslmiss.txt 2>/dev/null | head -n1)
+      m=$(echo "$mm" | cut -d" " -f2); k=$(echo "$mm" | cut -d" " -f3)
+      [[ $k =~ ^[0-9]+$ ]] || k=0
+      wt=3600; [ $k -ge 2 ] && wt=21600; [ $k -ge 3 ] && wt=86400
+      if [[ $m =~ ^[0-9]+$ ]] && [ $((now - m)) -lt $wt ]; then continue; fi
+      [ $NA -ge 5 ] && break
+      NA=$((NA + 1)); sleep 1
+      r=$(curl -s -m 8 -A ConnectLookup/1 -H "Accept: application/json" -w '\n%{http_code}' "https://stats.allstarlink.org/api/stats/$n")
+      hc=${r##*$'\n'}; res=NONE; c=
+      if [ "$hc" = 200 ]; then res=$(printf '%s' "${r%$'\n'*}" | /usr/bin/php -r "$ASJ" "$n" 2>/dev/null)
+      elif [ "$hc" = 404 ]; then res=NONE; else res=BAD; fi
+      case "$res" in
+        OK\|*) lab=${res#OK|}; own=${lab#*|}; lab=${lab%%|*}
+          lb=$(echo "${lab%%-*}" | tr a-z A-Z); ob=$(echo "${own%%-*}" | tr a-z A-Z)
+          echo "$ob" | grep -qE "$ACSRE" || ob=
+          fw=$(echo "${lab%% *}" | tr a-z A-Z); fw=${fw%%-*}
+          if echo "$lb" | grep -qE "$ACSRE"; then c=$lb
+          elif echo "$fw" | grep -qE "$ACSRE"; then c=$fw; lb=$fw
+          else c=$ob; lb=; fi
+          # a callsign-looking label with a digit and four letters (P0WELL) gives way to a different owner callsign
+          [ -n "$lb" ] && [ -n "$ob" ] && [ "$lb" != "$ob" ] && [[ "$lb" =~ [0-9][A-Z]{4}$ ]] && c=$ob ;;
+        BAD) c=; ;;
+      esac
+      if [ -n "$c" ]; then
+        echo "$n|$c|" >> $D/aslnames.txt
+        sed -i "/^$n /d" $D/aslmiss.txt 2>/dev/null
+      elif [ "$res" = BAD ] || [ "$hc" != 200 -a "$hc" != 404 ]; then
+        sed -i "/^$n /d" $D/aslmiss.txt 2>/dev/null
+        echo "$n $((now - wt + 300)) $k" >> $D/aslmiss.txt
+      else
+        sed -i "/^$n /d" $D/aslmiss.txt 2>/dev/null
+        echo "$n $now $((k + 1))" >> $D/aslmiss.txt
+      fi
+    done
+    # 1.7.8: keep a copy of the name lists on the card (only when they changed and are not shorter than the copy)
+    PC=/var/lib/connect-lookup/names
+    if [ -d $PC ] && [ -w $PC ]; then for f in elnames.txt aslnames.txt people.txt peopleloc.txt; do
+      [ -s $D/$f ] && ! cmp -s $D/$f $PC/$f 2>/dev/null && [ "$(wc -l < $D/$f)" -ge "$(wc -l < $PC/$f 2>/dev/null || echo 0)" ] && cp -p $D/$f $PC/$f 2>/dev/null
+    done; fi
+ ) 9>$D/el.lock </dev/null >/dev/null 2>&1 &
   fi
   if [ $((now - LASTP)) -ge 3600 ] && [ -f $D/direct-starts.txt ]; then LASTP=$now; awk -v c=$((now - 259200)) '$2 >= c' $D/direct-starts.txt > $D/direct-starts.tmp && mv -f $D/direct-starts.tmp $D/direct-starts.txt; fi
   if [ $((now - LASTN)) -ge 60 ]; then LASTN=$now; /usr/bin/flock -n $D/names.lock /etc/asterisk/custom/names.sh >/dev/null 2>&1 & fi
@@ -583,6 +662,7 @@ sw4() { [ -n "$2" ] && [ "$1" != "$2" ] && [[ "$1" =~ [0-9][A-Z]{4}$ ]] && echo 
 for n in $( { cat $L; cat $H/$(date +%F).log $H/$(date -d yesterday +%F).log 2>/dev/null | awk '{print $5}'; } | sort -u ); do
   c=$(grep -m1 "^$n|" /var/lib/asterisk/astdb.txt | cut -d"|" -f2)
   [ -z "$c" ] && c=$(grep -m1 "^${n#3}|" $D/elnames.txt 2>/dev/null | cut -d"|" -f2)
+  [ -z "$c" ] && c=$(grep -m1 "^$n|" $D/aslnames.txt 2>/dev/null | cut -d"|" -f2)
 [ -z "$c" ] && [[ ! "$n" =~ ^[0-9]+$ ]] && c=$n
   b=$(echo "${c%%-*}" | tr a-z A-Z)
   asl=0; [[ "$n" =~ ^[0-9]+$ ]] && [[ ! "$n" =~ ^3[0-9]{6}$ ]] && asl=1
@@ -607,8 +687,10 @@ for n in $( { cat $L; cat $H/$(date +%F).log $H/$(date -d yesterday +%F).log 2>/
   # are asked as before; if they do not know it, it is asked again in about an hour (not in 7 days), with HamDB / RadioID then.
   w=0; if [ $HOFF$ROFF != 22 ] && { [ $NL -ge $NMAX ] || { [ $HOFF != 0 ] && [ $ROFF != 0 ]; }; }; then w=1; fi
   [ $w = 1 ] && [ $NL -ge $NMAX ] && ! echo "$b" | grep -qE "^([KNW][A-Z]?|A[A-L])[0-9][A-Z]{1,3}$" && continue
-  j=$(curl -s -m 10 "https://callook.info/$b/json" | tr -d "\n")
+  # 1.7.8: if callook.info did not answer normally (no internet, error), that is not "unknown": inc=1 asks again in about an hour
+  j=$(curl -s -m 10 -w '\n%{http_code}' "https://callook.info/$b/json"); ch=${j##*$'\n'}; j=$(printf '%s' "${j%$'\n'*}" | tr -d "\n")
   p=""; q=""; inc=0
+  [ "$ch" = 200 ] || inc=1
   if echo "$j" | grep -q '"status": "VALID"'; then
     p=$(echo "$j" | grep -oE '"name": "[^"]+"' | tail -1 | cut -d'"' -f4 | sed 's/.*/\L&/; s/\b\(.\)/\u\1/g')
   fi
@@ -640,6 +722,11 @@ for n in $( { cat $L; cat $H/$(date +%F).log $H/$(date -d yesterday +%F).log 2>/
     if [ $inc = 0 ]; then echo "$b $now"; else echo "$b $((now - 604800 + 3600))"; fi >> $D/peoplemiss.txt
   fi
 done
+# 1.7.8: keep a copy of the name lists on the card (only when they changed and are not shorter than the copy)
+PC=/var/lib/connect-lookup/names
+if [ -d $PC ] && [ -w $PC ]; then for f in elnames.txt aslnames.txt people.txt peopleloc.txt; do
+  [ -s $D/$f ] && ! cmp -s $D/$f $PC/$f 2>/dev/null && [ "$(wc -l < $D/$f)" -ge "$(wc -l < $PC/$f 2>/dev/null || echo 0)" ] && cp -p $D/$f $PC/$f 2>/dev/null
+done; fi
 CL_EOF_NAMES
 }
 
@@ -1480,7 +1567,7 @@ function owner_map() {
     }
     return $o;
 }
-function ei_map() { $f = "/var/log/asterisk/node-history/topology.json"; $o = []; $j = is_readable($f) ? json_decode(@file_get_contents($f), true) : null; foreach (($j["display_nodes"] ?? []) as $d) { if (($d["callsign"] ?? "") === "") continue; foreach ([$d["node"] ?? "", $d["reported_node"] ?? ""] as $k) { if ($k !== "") $o[(string)$k] = $d; } } $ef = LOGDIR . "/elnames.txt"; if (is_readable($ef)) foreach (file($ef, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $ln) { $p = explode("|", $ln); if (count($p) >= 2) $o["3" . trim($p[0])] = ["callsign" => trim($p[1]), "location" => ""]; } $nf = "/var/www/html/connect-lookup/names.txt"; if (is_readable($nf)) foreach (file($nf, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $ln) { $p = explode("|", $ln); if (count($p) >= 2) $o[trim($p[0])] = ["callsign" => trim($p[1]), "location" => trim($p[3] ?? "")]; } return $o; }
+function ei_map() { $f = "/var/log/asterisk/node-history/topology.json"; $o = []; $j = is_readable($f) ? json_decode(@file_get_contents($f), true) : null; foreach (($j["display_nodes"] ?? []) as $d) { if (($d["callsign"] ?? "") === "") continue; foreach ([$d["node"] ?? "", $d["reported_node"] ?? ""] as $k) { if ($k !== "") $o[(string)$k] = $d; } } $ef = LOGDIR . "/elnames.txt"; if (is_readable($ef)) foreach (file($ef, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $ln) { $p = explode("|", $ln); if (count($p) >= 2) $o["3" . trim($p[0])] = ["callsign" => trim($p[1]), "location" => ""]; } $af = LOGDIR . "/aslnames.txt"; if (is_readable($af)) foreach (file($af, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $ln) { $p = explode("|", $ln); if (count($p) >= 2 && !isset($o[trim($p[0])])) $o[trim($p[0])] = ["callsign" => trim($p[1]), "location" => ""]; } $nf = "/var/www/html/connect-lookup/names.txt"; if (is_readable($nf)) foreach (file($nf, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $ln) { $p = explode("|", $ln); if (count($p) >= 2) $o[trim($p[0])] = ["callsign" => trim($p[1]), "location" => trim($p[3] ?? "")]; } return $o; }
 function build() {
     $now = time();
     $cut = $now - 86400;
@@ -1792,7 +1879,7 @@ function view_mark() {
     $m = [$hd];
     foreach (array_slice($fs, -3) as $f) $m[] = $f . '=' . fmark($f);
     foreach (['live.txt', 'monitor.txt', 'direct.txt'] as $n) { $m[] = fmark(RUNDIR . '/' . $n); $m[] = fmark(LOGDIR . '/' . $n); }
-    foreach ([LOGDIR . '/topology.json', ASTDB, LOGDIR . '/direct-starts.txt', LOGDIR . '/elnames.txt', LOGDIR . '/people.txt', LOGDIR . '/peopleloc.txt',
+    foreach ([LOGDIR . '/topology.json', ASTDB, LOGDIR . '/direct-starts.txt', LOGDIR . '/elnames.txt', LOGDIR . '/aslnames.txt', LOGDIR . '/people.txt', LOGDIR . '/peopleloc.txt',
               '/var/www/html/connect-lookup/names.txt', '/var/www/html/connect-lookup/people.txt'] as $f) $m[] = fmark($f);
     return md5(implode('|', $m));
 }
@@ -5256,6 +5343,11 @@ do_install() {
   else
     warn "the history folder $HIST could not be made or written; the history logs stay in $LOGDIR (as before)"
   fi
+  # 1.7.8: folder on the card for the name lists (kept across reboots); the lists already in $LOGDIR are copied there once, never overwritten
+  if install -d -m 755 "$CARDDIR" && install -d -o asterisk -g asterisk -m 755 "$CARDDIR/names"; then
+    for f in elnames.txt aslnames.txt people.txt peopleloc.txt; do [ -s "$LOGDIR/$f" ] && [ ! -e "$CARDDIR/names/$f" ] && cp -p "$LOGDIR/$f" "$CARDDIR/names/$f" && chown asterisk:asterisk "$CARDDIR/names/$f"; done
+    note "$CARDDIR/names (name lists, kept across reboots)"
+  fi
 
   say "[2/6] Helper scripts"
   install -d -m 755 "$CUSTOM" || die "Could not create $CUSTOM"
@@ -5263,7 +5355,7 @@ do_install() {
   put 755 "$CUSTOM/live.sh"   emit_live
   put 755 "$CUSTOM/track.sh"  emit_track
   put 755 "$CUSTOM/names.sh"  emit_names
-  rm -f "$LOGDIR/peoplemiss.txt"   # names an earlier version could not find are looked up again
+  rm -f "$LOGDIR/peoplemiss.txt" "$LOGDIR/elmiss.txt" "$LOGDIR/aslmiss.txt"   # names an earlier version could not find are looked up again
   put 755 "$CUSTOM/topology.php" emit_topology
   put 755 "$CUSTOM/checkver.sh" emit_checkver
   put 755 "$CUSTOM/macro.sh" emit_macro
@@ -5498,6 +5590,7 @@ do_uninstall() {
   rm -rf "$FBRUN"
   rm -rf "$LOGDIR/stats-cache" "$LOGDIR/topology.json" "$LOGDIR/topology.lock" "$LOGDIR/keyed.txt" "$LOGDIR/keyed.tmp" "$LOGDIR/monitor.txt" "$LOGDIR/monitor.tmp" "$LOGDIR/latest-version.txt" "$LOGDIR/latest-version.txt.tmp" 2>/dev/null
 
+  rm -rf "$CARDDIR/names"
   # 4. history is only deleted when asked (the daily logs are in $HIST; older versions, or a node that could not write there, kept them in $LOGDIR)
   if [ -d "$LOGDIR" ] || [ -d "$HIST" ]; then
     if [ "$DELHIST" = 1 ]; then

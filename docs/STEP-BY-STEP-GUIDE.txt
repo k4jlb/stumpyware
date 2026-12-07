@@ -194,7 +194,7 @@ THE PANEL ON THE RIGHT
     same look everywhere: Connect, Disconnect, Monitor, Local Mon, DTMF,
     the Permanent checkbox, Node Stats, Restart Asterisk (Full control
     only), the status table, and Favorites (Add, Edit and Delete Favorite).
-    A faint "SW 1.7.4" in its bottom right corner tells you it is the
+    A faint "SW 1.7.8" in its bottom right corner tells you it is the
     built-in panel. The color on Connect, Disconnect, Monitor or Local Mon
     fades out about 5 seconds after you click it.
   - IF YOUR NODE ALSO HAS THE CONNECT APP (the web app where you connect,
@@ -372,6 +372,13 @@ GOOD TO KNOW
     minute, saved on the node; a street address is never used. For callsigns
     none of them knows you can OPTIONALLY add your own free QRZ.com login by
     installing with --qrz; it is stored readable only by the asterisk user.
+  - Blank rows fill themselves in (since 1.7.8): a station in Connected now or
+    in Last 24 hours with no callsign or name is looked up live (EchoLink on
+    echolink.org, AllStarLink nodes on stats.allstarlink.org, names on
+    callook.info), even on a brand-new install with no history. A lookup that
+    cannot reach the site is tried again after 5 minutes. What is found is saved
+    on the card, so it survives a reboot. The node must be able to reach those
+    sites.
   - One node per computer.
 
 USE AT YOUR OWN RISK

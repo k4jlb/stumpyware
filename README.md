@@ -139,7 +139,7 @@ curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connec
 ```
 
 Check the download is intact. It should print exactly this:
-`5cdf6fd697248bd74711615c1344244677dd00dc5cd0b78470467a0904b231bb`
+`13294e524511e0c309b0af0fbcc2a117cdb073c1ffe29828f6dba8364d4926c5`
 
 ```
 sha256sum install-connect-lookup.sh
@@ -174,7 +174,7 @@ or a phone) where you connect, disconnect, monitor and keep favorites.
   same look and the same buttons everywhere: Connect, Disconnect, Monitor,
   Local Mon, DTMF, the Permanent checkbox, Node Stats and **Restart Asterisk**
   (the last one only on Full control), the node status table, and Favorites
-  (Add, Edit and Delete Favorite, sorted by any column). A faint "SW 1.7.7" in
+  (Add, Edit and Delete Favorite, sorted by any column). A faint "SW 1.7.8" in
   the bottom right corner tells you it is StumpyWare's built-in panel. It uses
   a small service of its own (`connect-lookup-panel.service`) that reads the
   node's status from Asterisk. When you click Connect, Disconnect, Monitor or
@@ -355,9 +355,20 @@ give the name and the town / country. For callsigns none of these know you can
 optionally add your own free QRZ.com login with `--qrz`; it is stored readable
 only by the asterisk user.
 
+Blank rows are filled in on their own (since 1.7.8): if a station in Connected now
+or in the Last 24 hours list has no callsign or name, the node looks it up live: an
+EchoLink station on echolink.org, an AllStarLink node on stats.allstarlink.org, and the
+name on callook.info (then HamDB / RadioID). Nothing has to be in the history first, so
+a brand-new install works the same as an old one. A lookup that cannot reach the site
+is tried again after 5 minutes; a station nobody knows is tried again after 1 hour, then
+6 hours, then once a day. The callsigns and names found are saved on the card (in
+`/var/lib/connect-lookup/names`), so they survive a reboot even on a node whose log
+folder is emptied at every boot. The node must be able to reach echolink.org,
+stats.allstarlink.org and callook.info for this to work.
+
 Third-party data: names and locations come from the public lookup services
-callook.info, HamDB (hamdb.org) and RadioID (radioid.net) (and QRZ.com if you
-add your login). The data belongs to those services. StumpyWare asks them only
+callook.info, echolink.org, stats.allstarlink.org, HamDB (hamdb.org) and RadioID
+(radioid.net) (and QRZ.com if you add your login). The data belongs to those services. StumpyWare asks them only
 about callsigns seen on your node, a few at a time (at most 6 new callsigns a
 minute, one request a second, and it stops for that minute after a rate-limit
 or error answer), and keeps the answers on the node so each callsign is asked
