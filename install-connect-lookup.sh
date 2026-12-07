@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.7.9"
+VERSION="1.7.11"
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
 CUSTOM=/etc/asterisk/custom
@@ -1541,7 +1541,7 @@ function add_via($r) {
         elseif ($v === 'Direct') $mon = true;
         elseif (preg_match('/^via (\S+)/', $v, $vm1)) $mon = !isset($mdir[$vm1[1]]);
         else $mon = !$mdir;   // route not known yet: marked only when none of this node's own links is monitored
-        if ($mon) $r['sessions'][$k]['mon'] = 1;
+        if ($mon) $r['sessions'][$k]['mon'] = (!empty($s['ms']) && empty($s['mr'])) ? 2 : 1;   // 1.7.10: 2 = another station monitoring (colored differently), 1 = this node's own monitor link
     }
     usort($r['sessions'], fn($a, $b) => ($b['start'] ?? $b['end'] ?? 0) <=> ($a['start'] ?? $a['end'] ?? 0));
     return $r;
@@ -2004,6 +2004,7 @@ a.nl{color:inherit}
 .empty{color:#777}
 .echo td:not(.live), .echo td:not(.live) a { color: #c4e8ff; }
 .mtag{color:#d8c35f;opacity:.75;font-weight:600}
+.mtag2{color:#7fc4ff}
 td{font-variant-numeric:tabular-nums}
 td[data-start]{min-width:7.5em;white-space:nowrap}
 tr.keyed td{background:#2a1212;box-shadow:inset 0 2px 0 #a63636,inset 0 -2px 0 #a63636}
@@ -2107,6 +2108,7 @@ body.day .live{color:#0a4a1e}
 body.day .empty{color:#4a4a4a}
 body.day .echo td:not(.live),body.day .echo td:not(.live) a{color:#0a3d66}
 body.day .mtag{color:#5e4700}
+body.day .mtag2{color:#124e8a}
 body.day tr.keyed td{background:#efd2d2}
 body.day .wl{color:#4f4f4f}
 body.day .daybtn{border-color:#919191;color:#3a3a3a}
@@ -2253,7 +2255,7 @@ function buildTables(){
     var tr = document.createElement('tr');
     if (/^3[0-9]{6}$/.test(String(s.node))) tr.className = "echo";
     var nt = nodeCell(tr, s);
-    if (s.mon) { var mt = document.createElement('span'); mt.className = 'mtag'; mt.textContent = '(M)'; mt.title = 'Listen-only connection (monitor)'; nt.appendChild(document.createTextNode(' ')); nt.appendChild(mt); }
+    if (s.mon) { var mt = document.createElement('span'); mt.className = (s.mon == 2 ? 'mtag mtag2' : 'mtag'); mt.textContent = '(M)'; mt.title = 'Listen-only connection (monitor)'; nt.appendChild(document.createTextNode(' ')); nt.appendChild(mt); }
     cell(tr, callCell(s));
     cell(tr, s.name || "-");
     var vv = s.via || "-"; cell(tr, vv, vv === "Direct" ? "live" : "");
@@ -3348,6 +3350,10 @@ label[] = " ,  3494563"
 cmd[] = "rpt cmd %node% ilink 3 3494563"
 label[] = " ,  3510366"
 cmd[] = "rpt cmd %node% ilink 3 3510366"
+label[] = " ,  675840"
+cmd[] = "rpt cmd %node% ilink 3 675840"
+label[] = "K4JLB Mobile, White Pine, TN. 684974"
+cmd[] = "rpt cmd %node% ilink 3 684974"
 CL_EOF_FAVS
 }
 

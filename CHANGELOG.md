@@ -3,6 +3,15 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-07 (version 1.7.11)
+- Changed: a new install now starts with eleven default favorites instead of nine. Added: 675840 and
+  684974 (686591 was already there). Only new installs are affected: a node that already has favorites,
+  or had them before and changed or deleted them, is never touched or given them back.
+- Changed: the (M) tag in Connected now has two colors. Yellow (as before) is your own node's monitor
+  link; blue is another station whose own report says it is listening. Only the color changed.
+- Nothing else changed. Your favorites, buttons, history, name lists, password and Full control /
+  Read-only choice are not touched.
+
 ## 2026-12-07 (version 1.7.9)
 - Fix: on a node that has no web server (Apache) or no PHP yet, the installer stopped with "would also
   upgrade or remove other software" and installed nothing. Its safety check mistook the normal line for

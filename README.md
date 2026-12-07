@@ -16,7 +16,9 @@ runs alongside AllScan and Allmon3 without changing them.
 - "Connected through": Direct, or which node the station comes through
 - A faded yellow (M) beside the node number marks a station that is only listening
   (monitor): a link your node is only listening to, a station only listening to your
-  node, or a station further out only listening to the node it comes through
+  node, or a station further out only listening to the node it comes through.
+  Yellow means your own node's monitor link; blue means another station's own report
+  says it is listening
 - Description and location, time connected, and how long
 - EchoLink stations in light blue; Web Transceiver callsigns work too
 - A red box around a station's row while it is transmitting (direct links)
@@ -139,7 +141,7 @@ curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connec
 ```
 
 Check the download is intact. It should print exactly this:
-`24403cf4e8f6d73f5ca9d427239935c457f5bac8de9a10817c1b1582d9c1d0bf`
+`d6241ef973fa315c785bcf362173e98f4667ede11fa3e151e4789b6c01347bac`
 
 ```
 sha256sum install-connect-lookup.sh
@@ -174,7 +176,7 @@ or a phone) where you connect, disconnect, monitor and keep favorites.
   same look and the same buttons everywhere: Connect, Disconnect, Monitor,
   Local Mon, DTMF, the Permanent checkbox, Node Stats and **Restart Asterisk**
   (the last one only on Full control), the node status table, and Favorites
-  (Add, Edit and Delete Favorite, sorted by any column). A faint "SW 1.7.9" in
+  (Add, Edit and Delete Favorite, sorted by any column). A faint "SW 1.7.11" in
   the bottom right corner tells you it is StumpyWare's built-in panel. It uses
   a small service of its own (`connect-lookup-panel.service`) that reads the
   node's status from Asterisk. When you click Connect, Disconnect, Monitor or
