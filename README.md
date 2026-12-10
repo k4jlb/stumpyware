@@ -9,14 +9,15 @@ with one command.
 
 ## Install (one line)
 
+> [!TIP]
+> **Install: copy this one line.** Log in to your node with SSH, paste it, and press Enter.
+>
+> ```
+> read -rp "Node number: " N; cd /tmp && curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connect-lookup.sh && sha256sum install-connect-lookup.sh && sudo bash install-connect-lookup.sh $N --check && read -rp "Install on node $N? [y/N] " a && [[ $a =~ ^[Yy]$ ]] && sudo bash install-connect-lookup.sh $N
+> ```
+
 This is the BubbaWare one-line install. (Prefer to type each step by hand? See
 **Install by hand** further down. Both end in the same place.)
-
-Log in to your node with SSH, then paste this single line and press Enter:
-
-```
-read -rp "Node number: " N; cd /tmp && curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connect-lookup.sh && sha256sum install-connect-lookup.sh && sudo bash install-connect-lookup.sh $N --check && read -rp "Install on node $N? [y/N] " a && [[ $a =~ ^[Yy]$ ]] && sudo bash install-connect-lookup.sh $N
-```
 
 What it does, in order:
 
