@@ -451,6 +451,10 @@ All product and project names mentioned (including AllScan, AllStarLink and
 Claude) are the property of their respective owners and are named only for
 attribution and compatibility; no endorsement or affiliation is implied.
 
+## Contact
+
+K4JLB: [k4jlb@outlook.com](mailto:k4jlb@outlook.com)
+
 ## More ham radio tools by K4JLB
 
 - [ASL3 44Net + Tailscale](https://github.com/k4jlb/asl3-44net-tailscale): makes 44Net Connect (WireGuard) and Tailscale work together on an ASL3 node. Script by BUBBA KD4HZN.
