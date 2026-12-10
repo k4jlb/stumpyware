@@ -43,7 +43,7 @@ To remove it later, see **Remove** below. It is one command (it asks you to type
 **y** first, and keeps your saved history).
 
 > [!CAUTION]
-> **🛑 DO NOT RUN NOW.** Only when you want to remove StumpyWare.
+> **🛑 DO NOT RUN NOW. Only when you want to remove StumpyWare.**
 >
 > ```
 > sudo bash install-connect-lookup.sh --uninstall
@@ -304,7 +304,7 @@ sudo bash stumpyware-rollback.sh --save
 ```
 
 > [!CAUTION]
-> **🛑 DO NOT RUN NOW.** Only if you want the previous version back.
+> **🛑 DO NOT RUN NOW. Only if you want the previous version back.**
 >
 > ```
 > sudo bash stumpyware-rollback.sh --restore
@@ -337,14 +337,14 @@ does not match your download, get the file again.
 ## Remove
 
 > [!CAUTION]
-> **🛑 DO NOT RUN NOW.** Only when you want to remove StumpyWare. It puts `rpt.conf` back the way it was and keeps your saved history.
+> **🛑 DO NOT RUN NOW. Only when you want to remove StumpyWare. It puts `rpt.conf` back the way it was and keeps your saved history.**
 >
 > ```
 > sudo bash install-connect-lookup.sh --uninstall
 > ```
 
 > [!CAUTION]
-> **🛑 DO NOT RUN NOW.** Removes StumpyWare and also deletes your saved history.
+> **🛑 DO NOT RUN NOW. Removes StumpyWare and also deletes your saved history.**
 >
 > ```
 > sudo bash install-connect-lookup.sh --uninstall --delete-history

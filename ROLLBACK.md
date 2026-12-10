@@ -22,7 +22,7 @@ This replaces any copy kept earlier, so only one previous version is ever stored
 **3. If you want the old version back:**
 
 > [!CAUTION]
-> **🛑 DO NOT RUN NOW.** Only when you want to go back to the old version.
+> **🛑 DO NOT RUN NOW. Only when you want to go back to the old version.**
 >
 > ```
 > sudo bash stumpyware-rollback.sh --restore
@@ -49,7 +49,7 @@ The kept copy stays after a restore, so you can restore again if you need to.
   if you really want to throw the older kept copy away and keep the new version instead:
 
 > [!CAUTION]
-> **🛑 DO NOT RUN NOW.** Throws the older kept copy away.
+> **🛑 DO NOT RUN NOW. Throws the older kept copy away.**
 >
 > ```
 > sudo bash stumpyware-rollback.sh --save --force
