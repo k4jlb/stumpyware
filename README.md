@@ -42,11 +42,12 @@ password is never part of the one line, on purpose.
 To remove it later, see **Remove** below. It is one command (it asks you to type
 **y** first, and keeps your saved history).
 
-**DO NOT RUN NOW** (only when you want to remove StumpyWare):
-
-```
-sudo bash install-connect-lookup.sh --uninstall
-```
+> [!CAUTION]
+> **🛑 DO NOT RUN NOW.** Only when you want to remove StumpyWare.
+>
+> ```
+> sudo bash install-connect-lookup.sh --uninstall
+> ```
 
 (Run it from the folder that holds the installer, for example `cd /tmp` first
 if you used the one line.)
@@ -302,11 +303,12 @@ never touched. Full details: [ROLLBACK.md](ROLLBACK.md).
 sudo bash stumpyware-rollback.sh --save
 ```
 
-**DO NOT RUN NOW** (only if you want the previous version back):
-
-```
-sudo bash stumpyware-rollback.sh --restore
-```
+> [!CAUTION]
+> **🛑 DO NOT RUN NOW.** Only if you want the previous version back.
+>
+> ```
+> sudo bash stumpyware-rollback.sh --restore
+> ```
 
 ## The optional outline checkbox
 
@@ -334,18 +336,19 @@ does not match your download, get the file again.
 
 ## Remove
 
-**DO NOT RUN NOW** (only when you want to remove StumpyWare). It puts `rpt.conf` back the
-way it was and keeps your saved history:
+> [!CAUTION]
+> **🛑 DO NOT RUN NOW.** Only when you want to remove StumpyWare. It puts `rpt.conf` back the way it was and keeps your saved history.
+>
+> ```
+> sudo bash install-connect-lookup.sh --uninstall
+> ```
 
-```
-sudo bash install-connect-lookup.sh --uninstall
-```
-
-**DO NOT RUN NOW** (removes StumpyWare and also deletes your saved history):
-
-```
-sudo bash install-connect-lookup.sh --uninstall --delete-history
-```
+> [!CAUTION]
+> **🛑 DO NOT RUN NOW.** Removes StumpyWare and also deletes your saved history.
+>
+> ```
+> sudo bash install-connect-lookup.sh --uninstall --delete-history
+> ```
 
 ## What it changes on your node (and nothing else)
 

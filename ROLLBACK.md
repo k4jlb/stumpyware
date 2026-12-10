@@ -19,11 +19,14 @@ This replaces any copy kept earlier, so only one previous version is ever stored
 
 **2. Update** StumpyWare the usual way.
 
-**3. If you want the old version back** (**DO NOT RUN NOW**, only when you want to go back):
+**3. If you want the old version back:**
 
-```
-sudo bash stumpyware-rollback.sh --restore
-```
+> [!CAUTION]
+> **🛑 DO NOT RUN NOW.** Only when you want to go back to the old version.
+>
+> ```
+> sudo bash stumpyware-rollback.sh --restore
+> ```
 
 It puts the kept files back, restarts StumpyWare, and tells you the version that is now
 running. Reload the page in your browser (Ctrl+F5).
@@ -43,12 +46,14 @@ The kept copy stays after a restore, so you can restore again if you need to.
 ## Good to know
 
 - If you run `--save` after you already updated, it warns you and keeps the older copy. Only
-  if you really want to throw the older kept copy away and keep the new version instead
-  (**DO NOT RUN NOW**):
+  if you really want to throw the older kept copy away and keep the new version instead:
 
-  ```
-  sudo bash stumpyware-rollback.sh --save --force
-  ```
+> [!CAUTION]
+> **🛑 DO NOT RUN NOW.** Throws the older kept copy away.
+>
+> ```
+> sudo bash stumpyware-rollback.sh --save --force
+> ```
 - The script only knows the version that was installed when you ran `--save`.
   If you forgot to run it before an update, there is nothing to go back to.
 - Newer versions may save extra settings (for example 1.7.4 saves a day/night choice in
