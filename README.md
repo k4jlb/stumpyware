@@ -1,83 +1,33 @@
 # StumpyWare for AllStarLink 3 (ASL3) nodes
 
-(Formerly called Connect Lookup. This GitHub page used to be github.com/k4jlb/connect-lookup,
-and that address still forwards here. The file names and the web address on your node
-stay the same, so nothing changes for nodes that already have it.)
+A web page on your own node that shows, live, **who is connected to your node right now**,
+and who connected during the last 24 hours. It also has a panel to connect, disconnect,
+monitor and keep favorites. Works on a Raspberry Pi or a VPS. Built by K4JLB.
 
-A web page on your own node that shows, live, who is connected to your node
-right now, and who connected during the last 24 hours. Built by K4JLB.
+**To install, you type one thing: your own node number.** You can remove it completely
+with one command.
 
-In plain words: if you are a ham looking for a way to see who is connected to your
-AllStar node, a connection log, or a live node dashboard for AllStarLink 3 on a
-Raspberry Pi or a VPS, this is it. AllStar and EchoLink stations both show, and it
-runs alongside AllScan and Allmon3 without changing them.
+## Install (one line)
 
-- Node, callsign (click it to open the QRZ page) and the operator's name
-- "Connected through": Direct, or which node the station comes through
-- A faded yellow (M) beside the node number marks a station that is only listening
-  (monitor): a link your node is only listening to, a station only listening to your
-  node, or a station further out only listening to the node it comes through.
-  Yellow means your own node's monitor link; blue means another station's own report
-  says it is listening
-- Description and location, time connected, and how long
-- EchoLink stations in light blue; Web Transceiver callsigns work too
-- A red box around a station's row while it is transmitting (direct links)
-- Node numbers open that node's bubble chart on the AllStarLink stats site (the
-  link keeps the normal text color; it underlines when you point at it)
-- A "Network map for node ..." link at the top, and the version number in faint
-  letters above the title
-- An optional checkbox at the top of the page that also outlines, faintly, the
-  stations behind that link while it is transmitting (off until you tick it)
-- A panel on the right where you connect, disconnect, monitor and keep
-  favorites, so you can do all of it on one page (always shown). It is
-  StumpyWare's own built-in panel on every node; if your node also has the
-  connect app, that app stays installed and shares its favorites list
-- A count beside each heading; the page refreshes itself every few seconds
-- A notice when a newer version is published here: once a day the node reads one
-  line from this repository (`VERSION`), and if it is newer than the one you run,
-  the "Version" line at the top of the page says so, with a red "get it on GitHub"
-  link (to this page) that fades slowly in and out. It only tells you; nothing installs by itself
+> [!TIP]
+> **Install: copy this one line.** Log in to your node with SSH, paste it, and press Enter.
+>
+> ```
+> read -rp "Node number: " N; cd /tmp && curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connect-lookup.sh && sha256sum install-connect-lookup.sh && sudo bash install-connect-lookup.sh $N --check && read -rp "Install on node $N? [y/N] " a && [[ $a =~ ^[Yy]$ ]] && sudo bash install-connect-lookup.sh $N
+> ```
 
-It installs by typing one thing: **your own node number**. It does not touch
-any other page on your node, and you can remove it completely with one command.
-
-## Before you install
-
-**Apache and PHP are installed for you if they are missing.** On a brand-new node the installer
-adds the web server and PHP itself, tells you on screen, and asks nothing extra. If they are
-already there, it does nothing about them.
-
-**StumpyWare is a standalone program.** It does not need AllScan, and it does
-not use AllScan to work. It shows its own built-in panel on the right on every
-node.
-
-**AllScan is only an optional extra:** https://github.com/davidgsd/AllScan.
-If you already have AllScan on your node, StumpyWare leaves it as it is (its
-own page still works) and the two share one favorites list. If you install
-AllScan after StumpyWare, run the StumpyWare installer again so the favorites
-list is shared.
-
-## BubbaWare quick install (one line)
-
-BubbaWare is the one-line way to install StumpyWare. You can use the one pasted
-line, or do it by hand: the step-by-step commands
-are in **Install** just below. Either way works, and both end in the same place.
-
-Log in to your node with SSH, then paste this single line and press Enter:
-
-```
-read -rp "Node number: " N; cd /tmp && curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connect-lookup.sh && sha256sum install-connect-lookup.sh && sudo bash install-connect-lookup.sh $N --check && read -rp "Install on node $N? [y/N] " a && [[ $a =~ ^[Yy]$ ]] && sudo bash install-connect-lookup.sh $N
-```
+This is the BubbaWare one-line install. (Prefer to type each step by hand? See
+**Install by hand** further down. Both end in the same place.)
 
 What it does, in order:
 
 1. Asks for **your own node number**.
 2. Downloads the installer into `/tmp`.
 3. Prints the installer's fingerprint (the long line of letters and numbers).
-   **Compare it with the fingerprint shown under Install below.**
+   **Compare it with the fingerprint shown under Install by hand below.**
 4. Runs the look-only check, which changes nothing. (The line does not pause
    before this step. If you want to compare the fingerprint before anything runs,
-   use the by-hand steps under Install instead.)
+   use the steps under Install by hand instead.)
 5. Asks *Install on node ...? [y/N]*. If the fingerprint did not match, answer
    **n** (or anything but y) and get the file again. Type **y** to go on.
 6. The installer itself asks once more (*Install StumpyWare for node ...?*). Type **y** again, and it installs.
@@ -90,7 +40,9 @@ later (see below). On an update it is not asked, because your saved password is 
 password is never part of the one line, on purpose.
 
 To remove it later, see **Remove** below. It is one command (it asks you to type
-**y** first, and keeps your saved history):
+**y** first, and keeps your saved history).
+
+**DO NOT RUN NOW** (only when you want to remove StumpyWare):
 
 ```
 sudo bash install-connect-lookup.sh --uninstall
@@ -122,10 +74,67 @@ To update, or to change the connect / disconnect password:
   ```
 
   If the installer is no longer in `/tmp`, run the download command above before
-  the password command as well. If curl says it cannot write the file,
-  run `rm -f /tmp/install-connect-lookup.sh` and try again.
+  the password command as well. If curl says it cannot write the file, run this,
+  then try again:
 
-## Install
+  ```
+  rm -f /tmp/install-connect-lookup.sh
+  ```
+
+## Good to know before you install
+
+**Apache and PHP are installed for you if they are missing.** On a brand-new node the installer
+adds the web server and PHP itself, tells you on screen, and asks nothing extra. If they are
+already there, it does nothing about them.
+
+**StumpyWare is a standalone program.** It does not need AllScan, and it does
+not use AllScan to work. It shows its own built-in panel on the right on every
+node.
+
+**AllScan is only an optional extra:** https://github.com/davidgsd/AllScan.
+If you already have AllScan on your node, StumpyWare leaves it as it is (its
+own page still works) and the two share one favorites list. If you install
+AllScan after StumpyWare, run the StumpyWare installer again so the favorites
+list is shared.
+
+## What you see on the page
+
+- Node, callsign (click it to open the QRZ page) and the operator's name
+- "Connected through": Direct, or which node the station comes through
+- A faded yellow (M) beside the node number marks a station that is only listening
+  (monitor): a link your node is only listening to, a station only listening to your
+  node, or a station further out only listening to the node it comes through.
+  Yellow means your own node's monitor link; blue means another station's own report
+  says it is listening
+- Description and location, time connected, and how long
+- EchoLink stations in light blue; Web Transceiver callsigns work too
+- A red box around a station's row while it is transmitting (direct links)
+- Node numbers open that node's bubble chart on the AllStarLink stats site (the
+  link keeps the normal text color; it underlines when you point at it)
+- A "Network map for node ..." link at the top, and the version number in faint
+  letters above the title
+- An optional checkbox at the top of the page that also outlines, faintly, the
+  stations behind that link while it is transmitting (off until you tick it)
+- A panel on the right where you connect, disconnect, monitor and keep
+  favorites, so you can do all of it on one page (always shown). It is
+  StumpyWare's own built-in panel on every node; if your node also has the
+  connect app, that app stays installed and shares its favorites list
+- A count beside each heading; the page refreshes itself every few seconds
+- A notice when a newer version is published here: once a day the node reads one
+  line from this repository (`VERSION`), and if it is newer than the one you run,
+  the "Version" line at the top of the page says so, with a red "get it on GitHub"
+  link (to this page) that fades slowly in and out. It only tells you; nothing installs by itself
+
+In plain words: if you are a ham looking for a way to see who is connected to your
+AllStar node, a connection log, or a live node dashboard for AllStarLink 3 on a
+Raspberry Pi or a VPS, this is it. AllStar and EchoLink stations both show, and it
+runs alongside AllScan and Allmon3 without changing them.
+
+(Formerly called Connect Lookup. This GitHub page used to be github.com/k4jlb/connect-lookup,
+and that address still forwards here. The file names and the web address on your node
+stay the same, so nothing changes for nodes that already have it.)
+
+## Install by hand (step by step)
 
 Run these on your node (log in with SSH first). Replace `123456` with **your**
 node number. Each command goes on its own line; wait for it to finish.
@@ -244,7 +253,14 @@ switch: **Full control: ON** or **Full control: OFF (read-only)**.
 
 ## Quick actions (your own buttons)
 
-Below the panel's **Favorites** list there is a box called **Quick actions for node 123456**\nwith your own buttons. It starts empty. Each node keeps its own list. The box is under\nFavorites on purpose, so a button is never pressed by accident.\n\n- **Add your buttons:** turn Full control on, then click **Edit macros** at the top of that\n  box. The first time you save, it asks for the switch password\n  (the same one as the switch; a browser stays unlocked for up to 8 hours).\n- Each button is either a **DTMF code** (digits, `*` and `#`, for example `*696`,
+Below the panel's **Favorites** list there is a box called **Quick actions for node 123456**
+with your own buttons. It starts empty. Each node keeps its own list. The box is under
+Favorites on purpose, so a button is never pressed by accident.
+
+- **Add your buttons:** turn Full control on, then click **Edit macros** at the top of that
+  box. The first time you save, it asks for the switch password
+  (the same one as the switch; a browser stays unlocked for up to 8 hours).
+- Each button is either a **DTMF code** (digits, `*` and `#`, for example `*696`,
   sent to your node as `rpt fun 123456 *696`) or **Connect to a node** (a node
   number). Up to 10 buttons. Use the arrows to change their order; Edit and
   Delete change one. Nothing changes on the node until you press **Save**.
@@ -277,9 +293,21 @@ white). Each browser remembers its own choice.
 ## Going back to the previous version (rollback)
 
 `stumpyware-rollback.sh` is a small separate script (it is not part of the installer) that keeps
-**one** previous version and puts it back. Run `sudo bash stumpyware-rollback.sh --save`
-**before** you update, and `sudo bash stumpyware-rollback.sh --restore` to go back. Your favorites,
-buttons, history and password are never touched. See [ROLLBACK.md](ROLLBACK.md).
+**one** previous version and puts it back. Your favorites, buttons, history and password are
+never touched. Full details: [ROLLBACK.md](ROLLBACK.md).
+
+**Before** you update, keep a copy of the version you have now:
+
+```
+sudo bash stumpyware-rollback.sh --save
+```
+
+**DO NOT RUN NOW** (only if you want the previous version back):
+
+```
+sudo bash stumpyware-rollback.sh --restore
+```
+
 ## The optional outline checkbox
 
 There is nothing to choose when you install. At the top of the page there is a
@@ -306,12 +334,18 @@ does not match your download, get the file again.
 
 ## Remove
 
+**DO NOT RUN NOW** (only when you want to remove StumpyWare). It puts `rpt.conf` back the
+way it was and keeps your saved history:
+
 ```
 sudo bash install-connect-lookup.sh --uninstall
 ```
 
-It puts `rpt.conf` back the way it was and keeps your saved history. Add
-`--delete-history` to delete that too.
+**DO NOT RUN NOW** (removes StumpyWare and also deletes your saved history):
+
+```
+sudo bash install-connect-lookup.sh --uninstall --delete-history
+```
 
 ## What it changes on your node (and nothing else)
 
@@ -395,8 +429,8 @@ later version. It comes with NO WARRANTY. See the LICENSE file.
 
 **Use at your own risk.** StumpyWare is provided "as is", with no warranty of any kind, as
 the GPL-3.0 license says. The authors are not liable for any damage, loss or problem that
-comes from installing or using it. Back up your node first (the rollback script and the backup
-command in the Update section help with that).
+comes from installing or using it. Back up your node first (the rollback script above, and the backup
+step in [docs/STEP-BY-STEP-GUIDE.txt](docs/STEP-BY-STEP-GUIDE.txt), help with that).
 
 StumpyWare works alongside AllScan (https://github.com/davidgsd/AllScan,
 also GPL-3.0) when AllScan is installed on the node, and shares its favorites
