@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.7.12"
+VERSION="1.7.13"
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
 CUSTOM=/etc/asterisk/custom
@@ -1584,11 +1584,11 @@ function add_via($r) {
         if ($lab !== '' && stripos($d, $lab) === false) $r['sessions'][$k]['desc'] = $d === '' ? $lab : $lab . ', ' . $d;
     }
     $pp = []; foreach ([LOGDIR . "/people.txt", "/var/www/html/connect-lookup/people.txt"] as $pf) { if (is_readable($pf)) foreach (file($pf, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $pl) { $pq = explode("|", $pl, 2); if (count($pq) == 2) $pp[strtoupper(trim($pq[0]))] = trim($pq[1]); } }
-    foreach ($r["sessions"] as $k => $s) { $bc = strtoupper(preg_replace("/-.*/", "", (string)$s["call"])); $r["sessions"][$k]["name"] = rtrim($pp[$bc] ?? "", " ."); }
+    foreach ($r["sessions"] as $k => $s) { $bc = strtoupper(preg_replace("/-.*/", "", (string)$s["call"])); $r["sessions"][$k]["name"] = nice_case(rtrim($pp[$bc] ?? "", " .")); }   // 1.7.13: normal capitals
     // town / state / country of callsigns found on HamDB or RadioID (names.sh writes peopleloc.txt, CALL|Place); shown only where the
     // Location part of "Description / Location" would otherwise be empty (the AllStarLink / EchoLink location always comes first)
     $pl = []; $plf = LOGDIR . "/peopleloc.txt"; if (is_readable($plf)) foreach (file($plf, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $ln) { $pq = explode("|", $ln, 2); if (count($pq) == 2 && trim($pq[1]) !== "") $pl[strtoupper(trim($pq[0]))] = trim($pq[1]); }
-    if ($pl) foreach ($r["sessions"] as $k => $s) { $bc = strtoupper(preg_replace("/-.*/", "", (string)$s["call"])); if (trim((string)($s["loc"] ?? "")) === "" && isset($pl[$bc], $pp[$bc])) $r["sessions"][$k]["loc"] = preg_replace("/,\\s*(United States of America|United States|USA)$/i", "", $pl[$bc]); }   // 1.7.12: ", United States" is left off, also on places saved by earlier versions
+    if ($pl) foreach ($r["sessions"] as $k => $s) { $bc = strtoupper(preg_replace("/-.*/", "", (string)$s["call"])); if (trim((string)($s["loc"] ?? "")) === "" && isset($pl[$bc], $pp[$bc])) $r["sessions"][$k]["loc"] = nice_case(preg_replace("/,\\s*(United States of America|United States|USA)$/i", "", $pl[$bc]), true); }   // 1.7.12: ", United States" is left off, also on places saved by earlier versions
     // the faded yellow (M) beside the node number marks the station that is actually doing the monitoring:
     // a monitored direct link, or a station further out that is itself connected listen-only. Stations that are only
     // heard through one of this node's monitored links are listen-only too, but they are not marked (the (M) is on that link).
@@ -1618,6 +1618,39 @@ function cs_swap4($lab, $own) {
 }
 // rc11: a location made only of dots, dashes, commas, slashes and whitespace ("." "-" "," "..") counts as no location; others unchanged
 function clean_loc($s) { $s = (string)$s; return preg_match('#^[\s.,/-]*$#u', $s) ? '' : $s; }
+// 1.7.13: a name or town looked up from a site is shown with normal capitals (JERRY L BOGGS -> Jerry L Boggs, OWENS CROSS ROADS, AL -> Owens Cross Roads, AL).
+// Display only: the saved lists are never changed. Only words written ALL IN CAPITALS (or all in small letters) are changed; a word that already has
+// mixed capitals (McDonald, DeLuca) is left as it is. Jr, Sr, II, III, IV, Mc.., O'.. and hyphenated words are kept right; the two-letter state at the end
+// of a town is always in capitals. Anything with a letter outside plain A-Z (an accent) is shown exactly as it was.
+function nice_case($s, $place = false) {
+    $s = (string)$s;
+    if ($s === '') return $s;
+    $u = (bool)preg_match('/[^\x00-\x7F]/', $s);
+    if ($u && !function_exists('mb_strtolower')) return $s;     // an accented letter and no mbstring: shown exactly as it was
+    $lower = function ($x) use ($u) { return $u ? mb_strtolower($x, 'UTF-8') : strtolower($x); };
+    $upper = function ($x) use ($u) { return $u ? mb_strtoupper($x, 'UTF-8') : strtoupper($x); };
+    $cap = function ($x) use ($u, $lower, $upper) { return $u ? $upper(mb_substr($x, 0, 1, 'UTF-8')) . $lower(mb_substr($x, 1, null, 'UTF-8')) : ucfirst($lower($x)); };
+    $len = function ($x) use ($u) { return $u ? mb_strlen($x, 'UTF-8') : strlen($x); };
+    $part = ['de', 'van', 'von', 'der', 'den', 'da', 'di', 'du', 'la', 'le', 'del', 'della', 'bin', 'ibn', 'ten', 'ter', 'y'];
+    $first = true;
+    $s = preg_replace_callback("/\p{L}[\p{L}']*/u", function ($m) use (&$first, $part, $lower, $upper, $cap, $len) {
+        $w = $m[0]; $isfirst = $first; $first = false;
+        if ($len($w) < 2) return $w;
+        $up = $upper($w); $lo = $lower($w);
+        if ($w === $up) {
+            if (preg_match('/^(II|III|IV|VI|VII|VIII|IX)$/', $w)) return $w;
+            if ($w === 'JR') return 'Jr';
+            if ($w === 'SR') return 'Sr';
+            if (strpos($w, "'") !== false) return implode("'", array_map($cap, explode("'", $w)));
+            if (preg_match('/^MC\p{L}{3,}$/u', $w)) return 'Mc' . $cap($lower(substr($w, 2)));
+            return $cap($w);
+        }
+        if ($w === $lo) return ($isfirst || !in_array($w, $part, true)) ? $cap($w) : $w;
+        return $w;
+    }, $s);
+    if ($place) $s = preg_replace_callback('/,(\s*)([A-Za-z]{2})$/', function ($m) { return ',' . $m[1] . strtoupper($m[2]); }, $s);
+    return $s;
+}
 // node => [owner's callsign, the label topology.php saw with it], from topology.json "owners" (topology.php keeps them 3 days)
 function owner_map() {
     $f = LOGDIR . '/topology.json'; $o = [];

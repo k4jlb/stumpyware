@@ -100,7 +100,7 @@ list is shared.
 
 ## What you see on the page
 
-- Node, callsign (click it to open the QRZ page) and the operator's name
+- Node, callsign (click it to open the QRZ page) and the operator's name (names and towns are all shown with normal capitals)
 - "Connected through": Direct, or which node the station comes through
 - A faded yellow (M) beside the node number marks a station that is only listening
   (monitor): a link your node is only listening to, a station only listening to your
@@ -152,7 +152,7 @@ curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connec
 ```
 
 Check the download is intact. It should print exactly this:
-`cfced51249d24329a0af74b6c4012632669c32736fd90174749c9662ac3784d9`
+`77888ff5c0ccdf877bdb25fd62e05514a1f9547c927ed5d5cb7ec6be38f08fee`
 
 ```
 sha256sum install-connect-lookup.sh
@@ -187,7 +187,7 @@ or a phone) where you connect, disconnect, monitor and keep favorites.
   same look and the same buttons everywhere: Connect, Disconnect, Monitor,
   Local Mon, DTMF, the Permanent checkbox, Node Stats and **Restart Asterisk**
   (the last one only on Full control), the node status table, and Favorites
-  (Add, Edit and Delete Favorite, sorted by any column). A faint "SW 1.7.12" in
+  (Add, Edit and Delete Favorite, sorted by any column). A faint "SW 1.7.13" in
   the bottom right corner tells you it is StumpyWare's built-in panel. It uses
   a small service of its own (`connect-lookup-panel.service`) that reads the
   node's status from Asterisk. When you click Connect, Disconnect, Monitor or

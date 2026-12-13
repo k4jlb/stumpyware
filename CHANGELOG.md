@@ -3,6 +3,16 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-13 (version 1.7.13)
+- Names and towns now all look alike. A name or town that a lookup site wrote in ALL CAPITALS (the FCC
+  records do) is shown with normal capitals: JERRY L BOGGS becomes Jerry L Boggs and OWENS CROSS ROADS, AL
+  becomes Owens Cross Roads, AL. Jr, Sr, II, III, IV, Mc.., O'.. and hyphenated names are kept right and the
+  state letters stay capitals. A name that already has normal capitals is left as it is.
+- This is display only: the saved name lists are not changed, callsigns are not changed, and text an owner
+  typed on their own node's listing is shown as they typed it.
+- Nothing else changed. Your favorites, buttons, history, name lists, password and Full control /
+  Read-only choice are not touched.
+
 ## 2026-12-13 (version 1.7.12)
 - Names: a name no longer drops from the full name to just the first name. A one-word answer never
   replaces a longer name, and one-word names are asked again about once a day. If you added a QRZ login
