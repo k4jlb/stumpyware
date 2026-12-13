@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.7.11"
+VERSION="1.7.12"
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
 CUSTOM=/etc/asterisk/custom
@@ -641,7 +641,8 @@ echo "MISS\n";'
 ask() { local r; fetch "$2"
   if [ "$hc" = 404 ]; then r=MISS; elif [[ $hc =~ ^2 ]]; then r=$(printf '%s' "$j" | /usr/bin/php -r "$PJ" "$1" "$b" 2>/dev/null); else r=BAD; fi
   case "$r" in
-    HIT\|*) r=${r#HIT|}; p=${r%%|*}; q=${r#*|} ;;
+    # 1.7.12: a one-word answer (RadioID gives a first name only) never replaces a fuller name already found
+    HIT\|*) r=${r#HIT|}; n1=${r%%|*}; q1=${r#*|}; if [ -z "$p" ] || [ "$(wc -w <<< "$n1")" -gt "$(wc -w <<< "$p")" ]; then p=$n1; q=$q1; fi ;;
     MISS) ;;
     *) [ "$1" = hamdb ] && HOFF=1 || ROFF=1; inc=1 ;;
   esac; }
@@ -659,6 +660,25 @@ owner_of() { printf '%s\n' "$OW" | awk -F"|" -v n="$1" -v c="$2" 'function t(x) 
 # rc11 tie-break (as the page's cs_swap4 and topology.php): label base $1 gives way to owner $2 only when both are callsign-shaped, they
 # differ, and $1 ends in a digit and exactly four letters (P0WELL, N0NAME)
 sw4() { [ -n "$2" ] && [ "$1" != "$2" ] && [[ "$1" =~ [0-9][A-Z]{4}$ ]] && echo "$1" | grep -qE "$CSRE" && echo "$2" | grep -qE "$CSRE"; }
+# 1.7.12: QRZ is the authority for the name where this node has a QRZ login (--qrz): the name is saved exactly as QRZ gives it, one word or
+# four, and replaces a name any other source gave. The login goes to curl through its standard input, not its command line, so the password
+# never shows in the list of running programs. At most 10 QRZ lookups per run; a callsign QRZ does not know is asked again in 6 hours.
+QN=0
+qrzname() {
+  . /etc/asterisk/custom/qrz.conf
+  k=$(printf 'data-urlencode = "username=%s"\ndata-urlencode = "password=%s"\ndata-urlencode = "agent=connectlookup"\n' "$(cq "$QU")" "$(cq "$QP")" | curl -s -m 10 -G -K - https://xmldata.qrz.com/xml/current/ | grep -oP '(?<=<Key>)[^<]+')
+  x=$(curl -s -m 10 -G --data-urlencode "s=$k" --data-urlencode "callsign=$1" https://xmldata.qrz.com/xml/current/)
+  f=$(echo "$x" | grep -oP '(?<=<fname>)[^<]+')
+  l=$(echo "$x" | grep -oP '(?<=<name>)[^<]+')
+  qp=$(echo "$f $l" | sed 's/^ *//; s/ *$//')
+  # the place exactly as QRZ gives it: town, state, country, each as QRZ writes it (never the street address)
+  qq=
+  for t in addr2 state country; do
+    v=$(echo "$x" | grep -oP "(?<=<$t>)[^<]+" | head -n1 | tr -d '|<>"&\\\r' | sed 's/^ *//; s/ *$//')
+    [ "$t" = country ] && case "$v" in "United States"|"United States of America"|USA|US) v= ;; esac   # 1.7.12: the United States is left off (a state beside the town already says it)
+    [ -n "$v" ] && qq=${qq:+$qq, }$v
+  done
+}
 for n in $( { cat $L; cat $H/$(date +%F).log $H/$(date -d yesterday +%F).log 2>/dev/null | awk '{print $5}'; } | sort -u ); do
   c=$(grep -m1 "^$n|" /var/lib/asterisk/astdb.txt | cut -d"|" -f2)
   [ -z "$c" ] && c=$(grep -m1 "^${n#3}|" $D/elnames.txt 2>/dev/null | cut -d"|" -f2)
@@ -679,9 +699,36 @@ for n in $( { cat $L; cat $H/$(date +%F).log $H/$(date -d yesterday +%F).log 2>/
     o=$(owner_of "$n" "$c"); sw4 "$b" "$o" && b=$o
   fi
   echo "$b" | grep -qE "$CSRE" || continue
-  grep -q "^$b|" $D/people.txt 2>/dev/null && continue
-  m=$(grep "^$b " $D/peoplemiss.txt 2>/dev/null | cut -d" " -f2)
+  # 1.7.12: with a QRZ login the name is whatever QRZ says (see qrzname). Without one: a callsign saved with a full name (two or more words)
+  # is never asked again; one saved with a ONE-word name ("David") is asked again about once a day (stamp in peopleshort.txt) so a fuller
+  # name from another source can replace it.
+  ex=$(grep -m1 "^$b|" $D/people.txt 2>/dev/null | cut -d"|" -f2)
+  QT=0; QRZON=0; [ -r /etc/asterisk/custom/qrz.conf ] && QRZON=1
+  if [ -n "$ex" ]; then
+    if [ $QRZON = 1 ]; then
+      grep -qx "$b" $D/peopleqrz.txt 2>/dev/null && continue
+      qm=$(grep "^$b " $D/peopleqrzmiss.txt 2>/dev/null | cut -d" " -f2); [[ $qm =~ ^[0-9]+$ ]] && [ $((now - qm)) -lt 21600 ] && continue
+    else
+      [[ $ex == *" "* ]] && continue
+      sh=$(grep "^$b " $D/peopleshort.txt 2>/dev/null | cut -d" " -f2); [[ $sh =~ ^[0-9]+$ ]] || sh=0
+      [ $((now - sh)) -lt 86400 ] && continue
+    fi
+  fi
+  m=""; [ -z "$ex" ] && m=$(grep "^$b " $D/peoplemiss.txt 2>/dev/null | cut -d" " -f2)
   if [ -n "$m" ] && [ $((now - m)) -lt 604800 ]; then continue; fi
+  if [ $QRZON = 1 ] && [ $QN -lt 10 ]; then
+    QN=$((QN + 1)); QT=1; qrzname "$b"
+    if [ -n "$qp" ]; then
+      sed -i "/^$b|/d" $D/people.txt 2>/dev/null; echo "$b|$qp" >> $D/people.txt
+      sed -i "/^$b /d" $D/peopleshort.txt $D/peopleqrzmiss.txt $D/peoplemiss.txt 2>/dev/null
+      echo "$b" >> $D/peopleqrz.txt
+      if [ -n "$qq" ]; then sed -i "/^$b|/d" $D/peopleloc.txt 2>/dev/null; echo "$b|$qq" >> $D/peopleloc.txt; fi
+      continue
+    fi
+    sed -i "/^$b /d" $D/peopleqrzmiss.txt 2>/dev/null; echo "$b $now" >> $D/peopleqrzmiss.txt
+    [ -n "$ex" ] && continue
+  elif [ $QRZON = 1 ] && [ -n "$ex" ]; then continue
+  fi
   # w=1: HamDB / RadioID cannot be asked any more in this run (limit reached, or both answered with an error). When the limit is reached
   # a callsign that does not look like a US one waits for the next run (nothing asked, nothing written). Otherwise callook.info and QRZ
   # are asked as before; if they do not know it, it is asked again in about an hour (not in 7 days), with HamDB / RadioID then.
@@ -693,17 +740,19 @@ for n in $( { cat $L; cat $H/$(date +%F).log $H/$(date -d yesterday +%F).log 2>/
   [ "$ch" = 200 ] || inc=1
   if echo "$j" | grep -q '"status": "VALID"'; then
     p=$(echo "$j" | grep -oE '"name": "[^"]+"' | tail -1 | cut -d'"' -f4 | sed 's/.*/\L&/; s/\b\(.\)/\u\1/g')
+    # 1.7.12: the town and state of the FCC address (line2 is "TOWN, ST ZIP"; the ZIP and the street line are never used) go to peopleloc.txt
+    q=$(echo "$j" | grep -oE '"line2": "[^"]+"' | tail -1 | cut -d'"' -f4 | sed -E 's/ +[0-9]{5}(-[0-9]{4})?$//; s/.*/\L&/; s/\b(.)/\u\1/g; s/, ([A-Za-z]{2})$/, \U\1/' | tr -d '|<>"&')
   fi
-  if [ -z "$p" ] && [ $HOFF$ROFF != 22 ]; then
+  if { [ -z "$p" ] || [[ $p != *" "* ]]; } && [ $HOFF$ROFF != 22 ]; then
     if [ $w = 1 ]; then inc=1; else
       NL=$((NL + 1))
       [ $HOFF = 0 ] && ask hamdb "https://api.hamdb.org/$b/json/stumpyware"
-      [ -z "$p" ] && [ $ROFF = 0 ] && ask radioid "https://radioid.net/api/dmr/user/?callsign=$b"
-      [ -z "$p" ] && [ $ROFF = 0 ] && ask radioid "https://radioid.net/api/nxdn/user/?callsign=$b"
+      { [ -z "$p" ] || [[ $p != *" "* ]]; } && [ $ROFF = 0 ] && ask radioid "https://radioid.net/api/dmr/user/?callsign=$b"
+      { [ -z "$p" ] || [[ $p != *" "* ]]; } && [ $ROFF = 0 ] && ask radioid "https://radioid.net/api/nxdn/user/?callsign=$b"
       { [ $HOFF = 1 ] || [ $ROFF = 1 ]; } && inc=1
     fi
   fi
-  if [ -z "$p" ] && [ -r /etc/asterisk/custom/qrz.conf ]; then
+  if [ -z "$p" ] && [ "$QT" != 1 ] && [ -r /etc/asterisk/custom/qrz.conf ]; then
     . /etc/asterisk/custom/qrz.conf
     # the login goes to curl through its standard input, not its command line, so the password never shows in the list of running programs
     k=$(printf 'data-urlencode = "username=%s"\ndata-urlencode = "password=%s"\ndata-urlencode = "agent=connectlookup"\n' "$(cq "$QU")" "$(cq "$QP")" | curl -s -m 10 -G -K - https://xmldata.qrz.com/xml/current/ | grep -oP '(?<=<Key>)[^<]+')
@@ -713,8 +762,20 @@ for n in $( { cat $L; cat $H/$(date +%F).log $H/$(date -d yesterday +%F).log 2>/
     p=$(echo "$f $l" | sed 's/^ *//; s/ *$//')
     q=""
   fi
+  if [ -n "$ex" ]; then
+    # 1.7.12 (no QRZ login): a one-word name was saved before: replaced only by a name with more words; asked again in a day if still one word
+    if [ -n "$p" ] && [ "$(wc -w <<< "$p")" -gt "$(wc -w <<< "$ex")" ]; then
+      sed -i "/^$b|/d" $D/people.txt; echo "$b|$p" >> $D/people.txt; sed -i "/^$b /d" $D/peopleshort.txt 2>/dev/null
+      if [ -n "$q" ]; then sed -i "/^$b|/d" $D/peopleloc.txt 2>/dev/null; echo "$b|$q" >> $D/peopleloc.txt; fi
+      [[ $p == *" "* ]] || echo "$b $now" >> $D/peopleshort.txt
+    else
+      sed -i "/^$b /d" $D/peopleshort.txt 2>/dev/null; echo "$b $now" >> $D/peopleshort.txt
+    fi
+    continue
+  fi
   if [ -n "$p" ]; then
     echo "$b|$p" >> $D/people.txt
+    [[ $p == *" "* ]] || echo "$b $((now - 86400 + 3600))" >> $D/peopleshort.txt
     if [ -n "$q" ]; then sed -i "/^$b|/d" $D/peopleloc.txt 2>/dev/null; echo "$b|$q" >> $D/peopleloc.txt; fi
   else
     sed -i "/^$b /d" $D/peoplemiss.txt 2>/dev/null
@@ -1527,7 +1588,7 @@ function add_via($r) {
     // town / state / country of callsigns found on HamDB or RadioID (names.sh writes peopleloc.txt, CALL|Place); shown only where the
     // Location part of "Description / Location" would otherwise be empty (the AllStarLink / EchoLink location always comes first)
     $pl = []; $plf = LOGDIR . "/peopleloc.txt"; if (is_readable($plf)) foreach (file($plf, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $ln) { $pq = explode("|", $ln, 2); if (count($pq) == 2 && trim($pq[1]) !== "") $pl[strtoupper(trim($pq[0]))] = trim($pq[1]); }
-    if ($pl) foreach ($r["sessions"] as $k => $s) { $bc = strtoupper(preg_replace("/-.*/", "", (string)$s["call"])); if (trim((string)($s["loc"] ?? "")) === "" && isset($pl[$bc], $pp[$bc])) $r["sessions"][$k]["loc"] = $pl[$bc]; }
+    if ($pl) foreach ($r["sessions"] as $k => $s) { $bc = strtoupper(preg_replace("/-.*/", "", (string)$s["call"])); if (trim((string)($s["loc"] ?? "")) === "" && isset($pl[$bc], $pp[$bc])) $r["sessions"][$k]["loc"] = preg_replace("/,\\s*(United States of America|United States|USA)$/i", "", $pl[$bc]); }   // 1.7.12: ", United States" is left off, also on places saved by earlier versions
     // the faded yellow (M) beside the node number marks the station that is actually doing the monitoring:
     // a monitored direct link, or a station further out that is itself connected listen-only. Stations that are only
     // heard through one of this node's monitored links are listen-only too, but they are not marked (the (M) is on that link).
@@ -1623,8 +1684,8 @@ function build() {
         $i = $info[$s['node']] ?? null;
         $s['call'] = $i['call'] ?? (ctype_digit($s['node']) ? '' : $s['node']);
         $s['desc'] = $i['desc'] ?? '';
-        if ($s["desc"] === "" && preg_match("/^3[0-9]{6}$/", (string)$s["node"])) $s["desc"] = "EchoLink node " . substr((string)$s["node"], 1);
-        if ($s["desc"] === "" && !ctype_digit((string)$s["node"])) $s["desc"] = "Web Transceiver";
+        // 1.7.12: no "EchoLink node NNNNNN" text any more: the node number says it, and the page adds a small -E after it (-W for a web transceiver)
+        // 1.7.12: no "Web Transceiver" text any more: the node number and callsign in the same blue already say it is a web transceiver
         $s['loc']  = clean_loc($i['loc'] ?? '');
     }
     unset($s);
@@ -2034,6 +2095,7 @@ body.wp #panel{display:flex;flex-direction:column;position:sticky;top:16px;heigh
 #permMsg{color:#e0b45f;font-size:12px}
 #permMsg:empty{display:none}
 #panelf{flex:1;width:100%;border:0;background:#111}
+@media (min-width:1500px){body.wp #wrap{grid-template-columns:minmax(0,1fr) minmax(380px,min(38%,760px))}body.wp #main table{max-width:none}#nowBody td:nth-child(3),#histBody td:nth-child(6){min-width:15em}}  /* 1.7.12: on wide windows (24, 27, 32 inch screens) the left tables run out to the edge of the left side (no 1100 px limit) and the panel stops growing at 760 px, so names stay on one line */
 @media (max-width:1100px){body.wp #wrap{grid-template-columns:1fr}body.wp #panel{position:static;height:85vh}}
 .opt{margin:10px 0 0;font-size:13px;color:#aaa}
 .opt label{cursor:pointer}
@@ -2199,7 +2261,7 @@ function cell(tr, content, cls){
 }
 function nodeCell(tr, s){
   var n = String(s.node);
-  var td = cell(tr, n);
+  var td = cell(tr, /^3[0-9]{6}$/.test(n) ? n.substring(1) : n);  // 1.7.12: an EchoLink node is shown without its leading 3 (the -E says what it is); data-node and everything else keep the full number
   var m = n.match(/^[A-Za-z0-9]+(\/[A-Za-z0-9]+)?/);
   var cs = m ? m[0] : '';
   if (cs === n && /[0-9]/.test(cs) && /[A-Za-z]/.test(cs)) {
@@ -2220,6 +2282,9 @@ function nodeCell(tr, s){
     td.textContent = '';
     td.appendChild(b);
   }
+  // 1.7.12: a small -E after an EchoLink node number and -W after a web transceiver's name (a text mark only: the link, data-node and everything that reads them are unchanged)
+  var sfx = /^3[0-9]{6}$/.test(n) ? ['-E', 'EchoLink'] : (/^[0-9]+$/.test(n) ? null : ['-W', 'Web transceiver']);
+  if (sfx) { var sp = document.createElement('span'); sp.className = 'nsfx'; sp.textContent = '\u2060' + sfx[0]; sp.style.whiteSpace = 'nowrap'; sp.title = sfx[1]; var lk = td.querySelector('a'); (lk ? lk : td).appendChild(sp); }  // inside the link where there is one, so it has exactly the node's own color
   return td;
 }
 function callCell(s){
