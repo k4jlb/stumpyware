@@ -3,6 +3,22 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-13 (version 1.7.12)
+- Names: a name no longer drops from the full name to just the first name. A one-word answer never
+  replaces a longer name, and one-word names are asked again about once a day. If you added a QRZ login
+  (`--qrz`) the name is exactly what QRZ says, one word or four.
+- Location: the town and state (from QRZ, callook.info, HamDB or RadioID; never a street address, no
+  ZIP) are shown after any special description, and only where your node gives none. "United States" is
+  left off; other countries keep theirs.
+- The text "Web Transceiver" and "EchoLink node NNNNNN" is no longer written in Description / Location.
+  A small -E follows an EchoLink node number (shown without its leading 3) and -W follows a web
+  transceiver, in the same color as the node.
+- Wide screens (windows 1500 pixels or wider, such as 24, 27 and 32 inch monitors): the Connected now
+  and Last 24 hours tables now run out to the right edge of the left side, and the panel stops growing at
+  760 pixels. Narrower windows and phones are unchanged.
+- Nothing else changed. Your favorites, buttons, history, name lists, password and Full control /
+  Read-only choice are not touched.
+
 ## 2026-12-07 (version 1.7.11)
 - Changed: a new install now starts with eleven default favorites instead of nine. Added: 675840 and
   684974 (686591 was already there). Only new installs are affected: a node that already has favorites,

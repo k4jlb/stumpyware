@@ -108,7 +108,8 @@ list is shared.
   Yellow means your own node's monitor link; blue means another station's own report
   says it is listening
 - Description and location, time connected, and how long
-- EchoLink stations in light blue; Web Transceiver callsigns work too
+- EchoLink stations in light blue, with a small -E after the node number (shown without its leading 3);
+  Web Transceiver callsigns work too, with a small -W after the name, in their own blue
 - A red box around a station's row while it is transmitting (direct links)
 - Node numbers open that node's bubble chart on the AllStarLink stats site (the
   link keeps the normal text color; it underlines when you point at it)
@@ -151,7 +152,7 @@ curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connec
 ```
 
 Check the download is intact. It should print exactly this:
-`d6241ef973fa315c785bcf362173e98f4667ede11fa3e151e4789b6c01347bac`
+`cfced51249d24329a0af74b6c4012632669c32736fd90174749c9662ac3784d9`
 
 ```
 sha256sum install-connect-lookup.sh
@@ -186,7 +187,7 @@ or a phone) where you connect, disconnect, monitor and keep favorites.
   same look and the same buttons everywhere: Connect, Disconnect, Monitor,
   Local Mon, DTMF, the Permanent checkbox, Node Stats and **Restart Asterisk**
   (the last one only on Full control), the node status table, and Favorites
-  (Add, Edit and Delete Favorite, sorted by any column). A faint "SW 1.7.11" in
+  (Add, Edit and Delete Favorite, sorted by any column). A faint "SW 1.7.12" in
   the bottom right corner tells you it is StumpyWare's built-in panel. It uses
   a small service of its own (`connect-lookup-panel.service`) that reads the
   node's status from Asterisk. When you click Connect, Disconnect, Monitor or
@@ -392,7 +393,8 @@ lookup page; no login is needed. Callsigns outside the US (and US ones callook
 does not know) are looked up on HamDB and RadioID, also without a login; they
 give the name and the town / country. For callsigns none of these know you can
 optionally add your own free QRZ.com login with `--qrz`; it is stored readable
-only by the asterisk user.
+only by the asterisk user. With a QRZ login the name is shown exactly as QRZ gives it (one, two or
+more words) and the town and state are added (never a street address; "United States" is left off).
 
 Blank rows are filled in on their own (since 1.7.8): if a station in Connected now
 or in the Last 24 hours list has no callsign or name, the node looks it up live: an

@@ -1,9 +1,9 @@
-# Maintainer notes (for K4JLB) - StumpyWare 1.7.11
+# Maintainer notes (for K4JLB) - StumpyWare 1.7.12
 
 Two parts: (A) how the program is built, (B) how to publish an update.
 Friends just download the new installer and run it again; it updates in place.
 
-## A. How StumpyWare 1.7.11 is put together
+## A. How StumpyWare 1.7.12 is put together
 
 **One file does everything.** `install-connect-lookup.sh` contains the web page, the
 background scripts and the service files. Running it writes them to the node. It keeps
@@ -34,8 +34,10 @@ dependence on the history or on an EchoLink module:
 - EchoLink stations (3NNNNNN) with no name: asked on echolink.org (`live.sh`).
 - AllStarLink nodes with no callsign in the node's own list (`astdb.txt`): asked on
   stats.allstarlink.org (`live.sh`).
-- Names and towns from callsigns: callook.info, then HamDB and RadioID, then QRZ if the
-  owner added a login (`names.sh`).
+- Names and towns from callsigns: with a QRZ login (`qrz.conf`) QRZ is asked first and its name is kept
+  as it is (any number of words; `peopleqrz.txt`, `peopleqrzmiss.txt`, at most 10 a run); without one:
+  callook.info, then HamDB and RadioID (a one-word name is asked again about once a day, the longest
+  name wins) (`names.sh`). "United States" is never put in a place.
 - Looks at Connected now and today's and yesterday's history logs.
 - Limits: about 8 EchoLink and 5 AllStar web asks a minute. No answer from the site
   (network down, error) = try again in 5 minutes, never remembered as "unknown". A real

@@ -17,8 +17,9 @@ right now, and who connected during the last 24 hours:
     monitor link; blue is another station whose own report says it is
     listening.
   - description / location, time connected, and how long
-  - EchoLink stations in light blue; web-transceiver callsigns work too and
-    are labelled "Web Transceiver"
+  - EchoLink stations in light blue, with a small -E after the node number (the
+    leading 3 is not shown); web-transceiver callsigns work too, with a small -W
+    after the name in their own blue. Neither is written in the description any more
   - a red box around a station's row while it is transmitting (for stations
     linked directly to your node; it stays on for about two seconds)
   - an OPTIONAL checkbox at the top of the page that also outlines, faintly,
@@ -196,7 +197,7 @@ THE PANEL ON THE RIGHT
     same look everywhere: Connect, Disconnect, Monitor, Local Mon, DTMF,
     the Permanent checkbox, Node Stats, Restart Asterisk (Full control
     only), the status table, and Favorites (Add, Edit and Delete Favorite).
-    A faint "SW 1.7.11" in its bottom right corner tells you it is the
+    A faint "SW 1.7.12" in its bottom right corner tells you it is the
     built-in panel. The color on Connect, Disconnect, Monitor or Local Mon
     fades out about 5 seconds after you click it.
   - IF YOUR NODE ALSO HAS THE CONNECT APP (the web app where you connect,
