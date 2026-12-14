@@ -102,6 +102,8 @@ list is shared.
 
 - Node, callsign (click it to open the QRZ page) and the operator's name (names and towns are all shown with normal capitals)
 - "Connected through": Direct, or which node the station comes through
+- A station that connects while the page is open lights its row bright yellow and fades out completely in 8 seconds
+- A small orange note ("reconnected 4 times in 24 h") under the description of a station that is connected now and has left and come back 3 or more times in the last 24 hours (the node cannot tell a dropped link from a hang-up, so it only counts the returns)
 - A faded yellow (M) beside the node number marks a station that is only listening
   (monitor): a link your node is only listening to, a station only listening to your
   node, or a station further out only listening to the node it comes through.
@@ -152,7 +154,7 @@ curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connec
 ```
 
 Check the download is intact. It should print exactly this:
-`77888ff5c0ccdf877bdb25fd62e05514a1f9547c927ed5d5cb7ec6be38f08fee`
+`7382be11fc65e0dae2ad573a7855498c4dc6362e17957c978eb850a03d2871d2`
 
 ```
 sha256sum install-connect-lookup.sh
@@ -187,7 +189,7 @@ or a phone) where you connect, disconnect, monitor and keep favorites.
   same look and the same buttons everywhere: Connect, Disconnect, Monitor,
   Local Mon, DTMF, the Permanent checkbox, Node Stats and **Restart Asterisk**
   (the last one only on Full control), the node status table, and Favorites
-  (Add, Edit and Delete Favorite, sorted by any column). A faint "SW 1.7.13" in
+  (Add, Edit and Delete Favorite, sorted by any column). A faint "SW 1.7.14" in
   the bottom right corner tells you it is StumpyWare's built-in panel. It uses
   a small service of its own (`connect-lookup-panel.service`) that reads the
   node's status from Asterisk. When you click Connect, Disconnect, Monitor or

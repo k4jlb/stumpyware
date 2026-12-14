@@ -8,6 +8,10 @@ right now, and who connected during the last 24 hours:
   - node, callsign (click it to open the QRZ page), and the operator's name (names and towns are all
     shown with normal capitals)
   - "Connected through": Direct, or which node the station comes through
+  - a station that connects while the page is open lights its row bright yellow and
+    fades out completely in 8 seconds
+  - a small orange note ("reconnected 4 times in 24 h") under the description of a station
+    that is connected now and has left and come back 3 or more times in the last 24 hours
   - a faded yellow (M) beside the node number marks a station that is only
     listening (monitor): a link your node is only listening to, a station
     only listening to your node, or a station further out only listening to
@@ -198,7 +202,7 @@ THE PANEL ON THE RIGHT
     same look everywhere: Connect, Disconnect, Monitor, Local Mon, DTMF,
     the Permanent checkbox, Node Stats, Restart Asterisk (Full control
     only), the status table, and Favorites (Add, Edit and Delete Favorite).
-    A faint "SW 1.7.13" in its bottom right corner tells you it is the
+    A faint "SW 1.7.14" in its bottom right corner tells you it is the
     built-in panel. The color on Connect, Disconnect, Monitor or Local Mon
     fades out about 5 seconds after you click it.
   - IF YOUR NODE ALSO HAS THE CONNECT APP (the web app where you connect,
