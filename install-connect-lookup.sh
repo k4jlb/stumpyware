@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.7.13"
+VERSION="1.7.14"
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
 CUSTOM=/etc/asterisk/custom
@@ -2098,6 +2098,14 @@ a.nl{color:inherit}
 .empty{color:#777}
 .echo td:not(.live), .echo td:not(.live) a { color: #c4e8ff; }
 .mtag{color:#d8c35f;opacity:.75;font-weight:600}
+/* 1.7.14: small orange note under the description of a connected station that has come back 3 or more times in 24 hours */
+.rcn{color:#e08a2e;font-size:.78em;opacity:.9;margin-top:1px}
+/* 1.7.14: a station that connects while the page is open lights its row bright yellow, fading out completely in 8 seconds (colour only, no size change) */
+@keyframes newflash{from{background:rgba(255,215,40,.55)}to{background:rgba(255,215,40,0)}}
+#nowBody tr.newc{animation:newflash 8s linear backwards;animation-delay:var(--fd,0s)}
+body.day #nowBody tr.newc{animation-name:newflashday}
+@keyframes newflashday{from{background:rgba(235,150,0,.5)}to{background:rgba(235,150,0,0)}}
+@media (prefers-reduced-motion:reduce){#nowBody tr.newc{animation:none}}
 .mtag2{color:#7fc4ff}
 td{font-variant-numeric:tabular-nums}
 td[data-start]{min-width:7.5em;white-space:nowrap}
@@ -2204,6 +2212,7 @@ body.day .empty{color:#4a4a4a}
 body.day .echo td:not(.live),body.day .echo td:not(.live) a{color:#0a3d66}
 body.day .mtag{color:#5e4700}
 body.day .mtag2{color:#124e8a}
+body.day .rcn{color:#9a4f00}
 body.day tr.keyed td{background:#efd2d2}
 body.day .wl{color:#4f4f4f}
 body.day .daybtn{border-color:#919191;color:#3a3a3a}
@@ -2338,9 +2347,18 @@ function infoText(s){
   return [s.desc, s.loc].filter(function(x){ return x; }).join(' - ');
 }
 var lastSig = '';
+var seenLive = null, flashAt = {};
 function buildTables(){
   var nowT = data.now + (Date.now() - data.fetched)/1000;
   var live = data.sessions.filter(function(s){ return s.end === null; });
+  // 1.7.14: how many times each station has left and come back in the last 24 hours = its finished visits in the "Last 24 hours" list (counted only while it is connected again now)
+  var backN = {};
+  data.sessions.forEach(function(s){ if (s.end !== null && s.end > nowT - 86400) { var k = String(s.node); backN[k] = (backN[k] || 0) + 1; } });
+  // 1.7.14: a station that is connected now but was not on the previous list (the page was already open) gets the bright-yellow fade for 8 seconds; the first list after opening the page flashes nothing
+  var nowMs = Date.now(), curLive = {};
+  live.forEach(function(s){ curLive[String(s.node)] = 1; });
+  if (seenLive !== null) Object.keys(curLive).forEach(function(k){ if (!seenLive[k]) flashAt[k] = nowMs; });
+  seenLive = curLive;
   var nb = $('nowBody');
   nb.replaceChildren();
   if (!live.length) {
@@ -2352,12 +2370,16 @@ function buildTables(){
   live.forEach(function(s){
     var tr = document.createElement('tr');
     if (/^3[0-9]{6}$/.test(String(s.node))) tr.className = "echo";
+    var fa = flashAt[String(s.node)];
+    if (fa && nowMs - fa < 8000) { tr.classList.add('newc'); tr.style.setProperty('--fd', '-' + ((nowMs - fa) / 1000).toFixed(2) + 's'); }
     var nt = nodeCell(tr, s);
     if (s.mon) { var mt = document.createElement('span'); mt.className = (s.mon == 2 ? 'mtag mtag2' : 'mtag'); mt.textContent = '(M)'; mt.title = 'Listen-only connection (monitor)'; nt.appendChild(document.createTextNode(' ')); nt.appendChild(mt); }
     cell(tr, callCell(s));
     cell(tr, s.name || "-");
     var vv = s.via || "-"; cell(tr, vv, vv === "Direct" ? "live" : "");
-    cell(tr, infoText(s));
+    var itd = cell(tr, infoText(s));
+    var rcN = backN[String(s.node)] || 0;
+    if (rcN >= 3) { var rcd = document.createElement('div'); rcd.className = 'rcn'; rcd.textContent = 'reconnected ' + rcN + ' times in 24 h'; itd.appendChild(rcd); }
     cell(tr, s.start ? fmtBoth(s.start) : 'before logging began');
     if (s.start) cell(tr, dur(nowT - s.start), 'live').setAttribute('data-start', s.start);
     else cell(tr, '-', 'live');

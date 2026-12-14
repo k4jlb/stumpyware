@@ -3,6 +3,17 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-14 (version 1.7.14)
+- A station that connects while the page is open lights its row in "Connected now" bright yellow, and the
+  color fades out completely in 8 seconds, so you can see at a glance that someone just came in. Nothing
+  flashes when you first open or reload the page. It is color only: no size or layout change.
+- A small orange note, "reconnected 4 times in 24 h", appears under the description of a station that is
+  connected now and has left and come back 3 or more times in the last 24 hours. The number matches that
+  station's finished rows in "Last 24 hours". The node's log cannot tell a dropped link from a hang-up, so
+  the note only counts the returns.
+- Nothing else changed. Your favorites, buttons, history, name lists, password and Full control /
+  Read-only choice are not touched.
+
 ## 2026-12-13 (version 1.7.13)
 - Names and towns now all look alike. A name or town that a lookup site wrote in ALL CAPITALS (the FCC
   records do) is shown with normal capitals: JERRY L BOGGS becomes Jerry L Boggs and OWENS CROSS ROADS, AL
