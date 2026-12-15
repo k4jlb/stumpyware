@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.7.14"
+VERSION="1.7.15"
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
 CUSTOM=/etc/asterisk/custom
@@ -2348,9 +2348,23 @@ function infoText(s){
 }
 var lastSig = '';
 var seenLive = null, flashAt = {};
+// 1.7.15: a private node (node number below 2000) is always left off; a node of 2000 to 9999 with no callsign, name, description or place found is left off both lists (display only, nothing is deleted).
+// A connected one is kept for its first 2 minutes so a node still being looked up does not flicker away.
+function bareNode(s, nowT){
+  if (!/^[0-9]{1,4}$/.test(String(s.node))) return false;
+  if (parseInt(s.node, 10) < 2000) return true;   // private AllStar nodes (below 2000, like 1100 and 1500) are always left off, same as NetLogger 0.8.8
+  if (s.call || s.name || s.desc || s.loc) return false;
+  if (s.end === null && s.start && nowT - s.start < 120) {
+    var wt = (120 - (nowT - s.start)) * 1000 + 500;   // look again when this one's 2 minutes are over
+    if (!graceT || wt < graceAt) { if (graceT) clearTimeout(graceT); graceAt = wt; graceT = setTimeout(function(){ graceT = 0; graceAt = 0; if (data) buildTables(); }, wt); }
+    return false;
+  }
+  return true;
+}
+var graceT = 0, graceAt = 0;
 function buildTables(){
   var nowT = data.now + (Date.now() - data.fetched)/1000;
-  var live = data.sessions.filter(function(s){ return s.end === null; });
+  var live = data.sessions.filter(function(s){ return s.end === null && !bareNode(s, nowT); });
   // 1.7.14: how many times each station has left and come back in the last 24 hours = its finished visits in the "Last 24 hours" list (counted only while it is connected again now)
   var backN = {};
   data.sessions.forEach(function(s){ if (s.end !== null && s.end > nowT - 86400) { var k = String(s.node); backN[k] = (backN[k] || 0) + 1; } });
@@ -2387,7 +2401,7 @@ function buildTables(){
     tr.setAttribute("data-via", s.via || "");
     nb.appendChild(tr);
   });
-  var hb = $('histBody'); var done = data.sessions.filter(function(s){ return s.end !== null; }); $("nowCount").textContent = "(" + (data.sessions.length - done.length) + ")"; $("histCount").textContent = "(" + done.length + ")";
+  var hb = $('histBody'); var done = data.sessions.filter(function(s){ return s.end !== null && !bareNode(s, nowT); }); $("nowCount").textContent = "(" + live.length + ")"; $("histCount").textContent = "(" + done.length + ")";
   done.sort(function(a, b) { return b.end - a.end; });
   hb.replaceChildren();
   if (!done.length) {

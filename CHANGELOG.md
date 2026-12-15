@@ -3,6 +3,16 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-15 (version 1.7.15)
+- Private AllStar nodes are left off the page. Any node number below 2000 (for example 1100 or 1500) is
+  never listed, and a node numbered 2000 to 9999 is left off when no callsign, name, description or place
+  was found for it. A node that has just connected stays visible for its first 2 minutes so a lookup that is
+  still running does not make it flicker away. This applies to both "Connected now" and "Last 24 hours".
+- The counts next to "Connected now" and "Last 24 hours" match what is listed.
+- Display only: nothing is deleted, and the saved history still holds every visit.
+- Nothing else changed. Your favorites, buttons, history, name lists, password and Full control /
+  Read-only choice are not touched.
+
 ## 2026-12-14 (version 1.7.14)
 - A station that connects while the page is open lights its row in "Connected now" bright yellow, and the
   color fades out completely in 8 seconds, so you can see at a glance that someone just came in. Nothing
