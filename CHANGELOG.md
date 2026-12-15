@@ -3,6 +3,27 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-15 (version 1.7.16)
+- Right-side panel boxes: Connect, Disconnect, Monitor, Local Mon, Add Favorite, Edit Favorite, Delete Favorite,
+  DTMF and the Node# box are a touch smaller, so Connect, Disconnect, Monitor and Local Mon stay together on one
+  row on big screens (since 1.7.12 the narrower panel pushed Local Mon onto a second row). The word "Node#" now
+  sits inside the number box as faint text that goes away when you type, and what you type is centered. The box
+  is about as wide as Add Favorite and still shows a 7-digit EchoLink number in full.
+- Last 24 hours: a small search box right of the Clear history box. Type part of a node number or call sign and
+  only the matching rows stay visible (an EchoLink number such as 3510366 also finds its row, which is shown
+  without the leading 3). It only hides rows, never changes them; empty box = the list as before. It shows for
+  everyone, also in Read-only.
+- Favorites list, Location column: shown in the same standard form as Connected now: normal capitals
+  (WHITE PINE, TN -> White Pine, TN), a spelled-out US state as its two letters (Rogersville Tennessee ->
+  Rogersville, TN), a space after the comma, and ", USA" left off. Display only: your saved favorites are not changed.
+- Favorites list, red "#" column: stays full red while that favorite transmits and for 10 seconds after it stops,
+  then fades softly and is gone 30 seconds after it stopped (before: a slow fade over 10 minutes). Keying up
+  again brings full red back at once. Fixed: an old saved answer from the AllStarLink stats site that said
+  "keyed" was treated as new each time it was shown again, which kept restarting the red; saved answers now
+  carry their age and the fade counts from when the answer was really fetched.
+- Nothing else changed. Your favorites, buttons, history, name lists, password and Full control /
+  Read-only choice are not touched.
+
 ## 2026-12-15 (version 1.7.15)
 - Private AllStar nodes are left off the page. Any node number below 2000 (for example 1100 or 1500) is
   never listed, and a node numbered 2000 to 9999 is left off when no callsign, name, description or place
