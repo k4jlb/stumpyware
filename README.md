@@ -154,7 +154,7 @@ curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connec
 ```
 
 Check the download is intact. It should print exactly this:
-`513d1ce7bb714bb3914429780a47aa2f76c9068f88d23d98339d84350ac5f648`
+`ea9adbdf623c37c4b0be5fc9cdd35d8cba734c7836e4216ff29a9d0f28303701`
 
 ```
 sha256sum install-connect-lookup.sh
@@ -189,7 +189,7 @@ or a phone) where you connect, disconnect, monitor and keep favorites.
   same look and the same buttons everywhere: Connect, Disconnect, Monitor,
   Local Mon, DTMF, the Permanent checkbox, Node Stats and **Restart Asterisk**
   (the last one only on Full control), the node status table, and Favorites
-  (Add, Edit and Delete Favorite, sorted by any column). A faint "SW 1.7.15" in
+  (Add, Edit and Delete Favorite, sorted by any column). A faint "SW 1.7.16" in
   the bottom right corner tells you it is StumpyWare's built-in panel. It uses
   a small service of its own (`connect-lookup-panel.service`) that reads the
   node's status from Asterisk. When you click Connect, Disconnect, Monitor or
@@ -205,10 +205,15 @@ or a phone) where you connect, disconnect, monitor and keep favorites.
   saved in `/var/lib/connect-lookup/panel/`). The Full control / Read-only
   switch sets the app's visitor level the same way.
 - **Red in the Favorites "#" column:** bright red while that favorite is
-  transmitting, then darker red for 10 minutes after it stops, then its
-  usual color. A favorite linked straight to your node lights within about a
-  second (from your node's own status); any other favorite comes from the
-  AllStarLink stats site and can lag a minute or more.
+  transmitting and for 10 seconds after it stops, then it fades softly and is
+  gone 30 seconds after it stopped (keying up again brings full red back). A
+  favorite linked straight to your node lights within about a second (from
+  your node's own status); any other favorite comes from the AllStarLink
+  stats site and can lag a minute or more (its 10 and 30 seconds count from
+  when the answer was really fetched).
+- **The Location column** of the Favorites list is shown in the same standard
+  form as Connected now: normal capitals, a spelled-out US state as its two
+  letters, and no ", USA". Display only; your saved favorites are not changed.
 - **The "# Links" and "Rx%" columns** come from the AllStarLink stats site. If
   the site does not answer for a while, the panel keeps showing the last
   numbers it got (up to an hour) and waits a minute before asking again.
@@ -287,6 +292,10 @@ entry field and a **Clear** button. It appears only while the switch is on **Ful
   **Connected now** does not change.
 - It rewrites only the daily connection logs on your node (the three newest, the ones the
   page reads). Nothing else is touched.
+
+Right of the Clear button there is a small **Search node or call** box (shown to everyone, also
+in Read-only). Type part of a node number or call sign and only the matching rows of
+**Last 24 hours** stay visible; clear the box to see them all again. It only hides rows.
 
 ## Light background (the round icon)
 

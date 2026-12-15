@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.7.15"
+VERSION="1.7.16"
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
 CUSTOM=/etc/asterisk/custom
@@ -2187,7 +2187,11 @@ h2{margin:18px 0 6px}
 .optrow label{flex:1 1 0;min-width:0}
 .daybtn{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;background:none;border:1px solid #444;border-radius:50%;color:#aaa;cursor:pointer}
 .daybtn:hover{color:#e6e6e6;border-color:#888}
-.clr{margin:0 0 8px;font-size:13px;color:#aaa}
+.clr{margin:0;font-size:13px;color:#aaa}
+/* 1.7.16: small search box beside Clear history (shown to everyone, also in read-only) */
+.histbar{display:flex;flex-wrap:wrap;align-items:flex-start;gap:6px 14px;margin:0 0 8px}
+.hsrch{width:11em;max-width:100%;box-sizing:border-box;font-size:13px;padding:3px 6px;background:#1c1c1c;color:#e6e6e6;border:1px solid #333;border-radius:3px}
+#histBody tr[hidden]{display:none !important}
 .clr[hidden],.clrrow[hidden]{display:none}
 .clrrow{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px}
 .clr input{box-sizing:border-box;width:calc(10ch + 16px);max-width:100%;font:inherit;background:#1c1c1c;color:#e6e6e6;border:1px solid #333;border-radius:3px;padding:3px 6px}
@@ -2256,10 +2260,12 @@ body.day #main tr.behind{border-color:#a56a6a}
 <tbody id="nowBody"></tbody>
 </table>
 <h2>Last 24 hours <span id="histCount"></span></h2>
-<div id="clrBox" class="clr" hidden>
+<div class="histbar"><div id="clrBox" class="clr" hidden>
 <div id="clrAsk" class="clrrow"><label for="clrIn">Clear history:</label><input type="text" id="clrIn" maxlength="10" placeholder="Node or All" autocomplete="off" autocapitalize="off" spellcheck="false"><button type="button" id="clrBtn">Clear</button></div>
 <div id="clrSure" class="clrrow" hidden><span id="clrQ"></span><button type="button" id="clrYes">Yes, clear it</button><button type="button" id="clrNo">Cancel</button></div>
 <div id="clrMsg" class="clrmsg" role="status"></div>
+</div>
+<input type="search" id="hsrch" class="hsrch" maxlength="20" placeholder="Search node or call" aria-label="Search the last 24 hours by node number or call sign" autocomplete="off" autocapitalize="off" spellcheck="false">
 </div>
 <table>
 <thead><tr><th>Connected</th><th>Disconnected</th><th>Duration</th><th>Node</th><th>Callsign</th><th>Name</th><th>Description / Location</th></tr></thead>
@@ -2646,6 +2652,28 @@ function poll(){
     try { localStorage.setItem('cl-day', on ? '1' : '0'); } catch (e) {}
   });
 })();
+// 1.7.16: search box beside Clear history: type part of a node number or call sign and only the matching rows of "Last 24 hours" stay
+// visible (rows are only hidden, never changed; empty box = nothing hidden). Re-applied each time the list is redrawn.
+(function(){
+  var inp = $('hsrch'), hb = $('histBody');
+  if (!inp || !hb) return;
+  var busy = false;
+  function apply(){
+    if (busy) return; busy = true;
+    var t = inp.value.trim().toLowerCase(), t2 = /^3[0-9]{6}$/.test(t) ? t.slice(1) : '', rows = hb.rows, i, r, c, m;
+    for (i = 0; i < rows.length; i++) {
+      r = rows[i];
+      if (!t) { if (r.hidden) r.hidden = false; continue; }
+      if (r.cells.length < 5) { r.hidden = false; continue; }
+      c = (r.cells[3].textContent + ' ' + r.cells[4].textContent).toLowerCase();
+      m = c.indexOf(t) !== -1 || (t2 !== '' && c.indexOf(t2) !== -1);   // an EchoLink node is shown without its leading 3
+      if (r.hidden === m) r.hidden = !m;
+    }
+    busy = false;
+  }
+  inp.addEventListener('input', apply);
+  try { new MutationObserver(apply).observe(hb, { childList: true }); } catch (e) {}
+})();
 // 1.7.4: Clear history (top of "Last 24 hours"). Shown only while the switch says Full control is on (the node checks that again). One box:
 // a node number clears that node, the word All clears everything; "Are you sure?" comes first. Nodes connected right now are not changed.
 (function(){
@@ -2801,6 +2829,15 @@ table.grid,table.favs,#nodeForm{box-sizing:border-box !important;width:calc(100%
 #nodeForm input[type=text]{font-size:18px !important;padding:8px 10px !important;width:7.5em !important;margin:4px !important}
 #nodeForm input[type=button],#nodeForm input[type=submit],#nodeForm button{font-size:16px !important;padding:10px 16px !important;min-height:44px !important;margin:4px !important;cursor:pointer !important}
 #nodeForm input.small{font-size:14px !important;padding:8px 12px !important;min-height:38px !important}
+/* 1.7.16: every box in the Node# area (Node#, Connect, Disconnect, Monitor, Local Mon, Add/Edit/Delete Favorite, DTMF) a touch smaller so all four top buttons stay on one row; Node# label and box 0.3 inch to the left */
+#nodeForm input[type=text]{font-size:16px !important;padding:7px 9px !important;width:5.9em !important;margin:3px !important}
+#nodeForm fieldset{padding-left:4px !important;padding-right:4px !important}
+body:has(#sw-mark) #nodeForm #node{text-align:center !important}   /* rc5: Node# and typed digits sit in the middle of the box */
+/* 1.7.16-rc3: the word Node# sits inside the box as faint placeholder text (gone when typing); the separate label is hidden but kept for screen readers */
+body:has(#sw-mark) #nodeForm label[for="node"]{position:absolute !important;width:1px !important;height:1px !important;overflow:hidden !important;clip:rect(0 0 0 0) !important;margin:-1px !important;padding:0 !important;border:0 !important}
+#nodeForm input[type=button]:is([data-a="connect"],[data-a="disconnect"],[data-a="monitor"],[data-a="localmonitor"],[data-a="dtmf"]){font-size:14.5px !important;padding:8px 11px !important;min-height:40px !important;margin:3px !important}
+#nodeForm input.small{font-size:13px !important;padding:7px 10px !important;min-height:34px !important;margin:3px !important}
+body:not(:has(#sw-mark)) #nodeForm input[type=button]:is([value="Connect"],[value="Disconnect"],[value="Monitor"],[value="Local Monitor"],[value="Local Mon"]){font-size:14.5px !important;padding:6px 11px !important;min-height:40px !important}
 #nodeForm input[value="Connect"]{border-color:#2f7d4f !important}
 #nodeForm input[value="Disconnect"]{border-color:#a33 !important}
 #nodeForm input[type=checkbox]{transform:scale(1.4) !important;margin:0 8px 0 6px !important}
@@ -3619,6 +3656,48 @@ function el_calls() {
 // The columns shown for one favorite: [callsign/name, description, location]. The name comes from the label in the file, with what is
 // already in the other columns taken out; when nothing is left the callsign is used. Text that would be shown twice is shown once.
 // A description typed in the "Change a favorite" box (favorites-desc.txt) is shown instead of the AllStarLink one; $base = true gives the AllStarLink one.
+// 1.7.16-rc4: the Location column of the Favorites list is shown in the same standard form as "Connected now": normal capitals
+// (WHITE PINE, TN -> White Pine, TN), a spelled-out US state as its two letters (Rogersville Tennessee -> Rogersville, TN) and ", USA" left off a US place.
+// Display only: the saved favorites and the node's own lists are never changed. Text in [brackets], a dash, or anything with an accented letter is shown exactly as it was.
+function fav_loc($s) {
+    $s = trim((string)$s);
+    if ($s === '' || $s === '-' || $s[0] === '[' || preg_match('/[^\x00-\x7F]/', $s)) return $s;
+    $st = ['alabama'=>'AL','alaska'=>'AK','arizona'=>'AZ','arkansas'=>'AR','california'=>'CA','colorado'=>'CO','connecticut'=>'CT','delaware'=>'DE','florida'=>'FL','georgia'=>'GA','hawaii'=>'HI','idaho'=>'ID','illinois'=>'IL','indiana'=>'IN','iowa'=>'IA','kansas'=>'KS','kentucky'=>'KY','louisiana'=>'LA','maine'=>'ME','maryland'=>'MD','massachusetts'=>'MA','michigan'=>'MI','minnesota'=>'MN','mississippi'=>'MS','missouri'=>'MO','montana'=>'MT','nebraska'=>'NE','nevada'=>'NV','new hampshire'=>'NH','new jersey'=>'NJ','new mexico'=>'NM','new york'=>'NY','north carolina'=>'NC','north dakota'=>'ND','ohio'=>'OH','oklahoma'=>'OK','oregon'=>'OR','pennsylvania'=>'PA','rhode island'=>'RI','south carolina'=>'SC','south dakota'=>'SD','tennessee'=>'TN','texas'=>'TX','utah'=>'UT','vermont'=>'VT','virginia'=>'VA','washington'=>'WA','west virginia'=>'WV','wisconsin'=>'WI','wyoming'=>'WY'];
+    $names = array_keys($st); usort($names, function ($a, $b) { return strlen($b) - strlen($a); });   // longest first (West Virginia before Virginia)
+    $s = preg_replace('/\s+/', ' ', $s);
+    $us = false;
+    if (preg_match('/^(.*?)[\s,]+(USA|U\.S\.A\.|United States of America|United States)$/i', $s, $m) && trim($m[1], " ,") !== '') { $s = trim($m[1], " ,"); $us = true; }
+    // a spelled-out state at the end, after at least one word of town: "Rogersville Tennessee", "Rogersville, Tennessee" (a state name alone is left as it is)
+    if (isset($st[strtolower($s)])) { }
+    elseif (preg_match('/^(.+?)[\s,]+(' . implode('|', array_map('preg_quote', $names)) . ')$/i', $s, $m) && trim($m[1], " ,") !== '') {
+        $s = trim($m[1], " ,") . ', ' . $st[strtolower($m[2])];
+    } elseif (preg_match('/^(.+?)\s*,\s*([A-Za-z]{2})$/', $s, $m) && trim($m[1]) !== '') {
+        $s = trim($m[1]) . ', ' . strtoupper($m[2]);                       // "Whitesburg,TN" / "Rogersville, Tn" -> "Whitesburg, TN"
+    } elseif (preg_match('/^(.+?) ([A-Za-z]{2})$/', $s, $m) && in_array(strtoupper($m[2]), ['AL','AK','AZ','AR','CA','CO','CT','DE','FL','GA','HI','ID','IL','IN','IA','KS','KY','LA','ME','MD','MA','MI','MN','MS','MO','MT','NE','NV','NH','NJ','NM','NY','NC','ND','OH','OK','OR','PA','RI','SC','SD','TN','TX','UT','VT','VA','WA','WV','WI','WY'], true)
+              && ($m[2] === strtoupper($m[2]) || (ctype_upper($m[2][0]) && !in_array(strtoupper($m[2]), ['ME','HI','OK','LA','PA','MA','ID','IN','OR','OH','CO','DE'], true)))) {
+        $s = $m[1] . ', ' . strtoupper($m[2]);                              // "Rogersville Tn" / "White Pine TN" (no comma) -> "..., TN"
+    }
+    return nice_case_loc($s);
+}
+// normal capitals for the town part: a word written ALL IN CAPITALS or all in small letters is changed, a word with mixed capitals (McMinn, DeLuca) is kept; the state letters are always capitals
+function nice_case_loc($s) {
+    $part = ['de', 'van', 'von', 'der', 'den', 'da', 'di', 'du', 'la', 'le', 'del', 'della', 'bin', 'ibn', 'ten', 'ter', 'y'];
+    $first = true;
+    $s = preg_replace_callback("/[A-Za-z][A-Za-z']*/", function ($m) use (&$first, $part) {
+        $w = $m[0]; $isfirst = $first; $first = false;
+        if (strlen($w) < 2 || (strlen($w) === 2 && $w === strtoupper($w))) return $w;   // a two-letter word in capitals (TN, KY, HT) stays
+        $up = strtoupper($w); $lo = strtolower($w);
+        if ($w === $up) {
+            if (preg_match('/^(II|III|IV|VI|VII|VIII|IX)$/', $w)) return $w;
+            if (strpos($w, "'") !== false) return implode("'", array_map(function ($x) { return ucfirst(strtolower($x)); }, explode("'", $w)));
+            if (preg_match('/^MC[A-Z]{3,}$/', $w)) return 'Mc' . ucfirst(strtolower(substr($w, 2)));
+            return ucfirst($lo);
+        }
+        if ($w === $lo) return ($isfirst || !in_array($w, $part, true)) ? ucfirst($w) : $w;
+        return $w;
+    }, $s);
+    return preg_replace_callback('/,\s*([A-Za-z]{2})$/', function ($m) { return ', ' . strtoupper($m[1]); }, $s);
+}
 function fav_cols($node, $label, $base = false) {
     $known = astdb_all();
     if (isset($known[$node])) $row = $known[$node];
@@ -3806,7 +3885,8 @@ if (isset($_GET['fstats'])) {
     $keep = RUN . '/fstats-' . $n . '.json';
     $old = @json_decode((string)@file_get_contents($keep), true);
     $age = is_array($old) ? time() - (int)@filemtime($keep) : 99999;
-    if (is_array($old) && isset($old['stats']) && $age < 60) { echo json_encode($old); exit; }
+    // rc7: every reused answer says how old it is ('age', seconds), so the page counts the red fade from when the answer was really fetched, not from when it was shown again
+    if (is_array($old) && isset($old['stats']) && $age < 60) { $old['stats']['age'] = $age; echo json_encode($old); exit; }
     $code = 0; $raw = false;
     // after the stats site failed to answer, nobody on this node asks it again for 60 s (gentle on the site)
     $pause = RUN . '/fstats-pause';
@@ -3825,7 +3905,7 @@ if (isset($_GET['fstats'])) {
         if ($urls && $code !== 404 && is_dir(RUN) && is_writable(RUN)) @touch($pause);
         if (is_array($old) && isset($old['stats']) && $age < 3600 && $code !== 404) {
             $old['status'] = 'ASL stats ' . $why . '; showing the numbers from ' . max(1, (int)round($age / 60)) . ' min ago';
-            $old['saved'] = 1; echo json_encode($old); exit;
+            $old['saved'] = 1; $old['stats']['age'] = $age; echo json_encode($old); exit;
         }
         echo json_encode(['status' => 'ASL stats ' . $why, 'node' => $n, 'retcode' => $code]); exit;
     }
@@ -3997,7 +4077,7 @@ form + h2{margin-top:3px}
 <?php if ($full) { ?>
 <form action="./" method="post" id="nodeForm"><fieldset>
 <input name="fav_old" id="cl-fav-old" type="hidden" value=""><input name="fav_desc" id="cl-fav-desc" type="hidden" value=""><input name="fav_pos" id="cl-fav-pos" type="hidden" value="">
-<label for="node">Node#</label><input id="node" name="node" type="text" maxlength="10" inputmode="tel" pattern="[0-9A-Da-d*#]*" value="">
+<label for="node">Node#</label><input id="node" name="node" type="text" maxlength="10" placeholder="Node#" aria-label="Node number" inputmode="tel" pattern="[0-9A-Da-d*#]*" value="">
 <input data-a="connect" type="button" value="Connect">
 <input data-a="disconnect" type="button" value="Disconnect">
 <input data-a="monitor" type="button" value="Monitor">
@@ -4052,7 +4132,7 @@ else {
         echo '<td class="nodeNum" data-fav-desc="' . h($de) . '" data-fav-pos="' . $pos . '">' . h($n) . "</td>\n";
         echo '<td>' . (((int)$n >= 2000 && (int)$n < 3000000) ? '<a href="http://stats.allstarlink.org/stats/' . h($n) . '" target="stats">' . $nmh . '</a>' : $nmh) . "</td>\n";
         // 1.7.4: a favorite with no description shows an empty Description cell (before: a dash); the Location keeps its dash
-        echo '<td>' . ($de === '' || $de === '-' ? '' : h($de)) . "</td>\n<td>" . ($lo === '' ? '-' : h($lo)) . "</td>\n<td>&nbsp;</td>\n<td>&nbsp;</td>\n</tr>\n";
+        echo '<td>' . ($de === '' || $de === '-' ? '' : h($de)) . "</td>\n<td>" . ($lo === '' ? '-' : h(fav_loc($lo))) . "</td>\n<td>&nbsp;</td>\n<td>&nbsp;</td>\n</tr>\n";
     }
     echo "</table>\n";
 }
@@ -4280,16 +4360,20 @@ else {
   // ASL stats for the favorites, one node at a time (the stats site allows about 30 questions a minute from a node):
   // quickly at first, then more slowly the longer the page stays open, and never the same node more than about every 30 seconds
   var sIdx = 0, sCnt = 0, tx = {}, mark = null;
-  // 1.7.3: the # column of a favorite is bright red while it transmits and fades over 10 minutes after it stops (then its usual color).
+  // 1.7.3: the # column of a favorite is bright red while it transmits. 1.7.16-rc6: it stays full red for 10 seconds after the station stops (keying up again brings it
+  // back to full red at once), then fades softly into the row's usual color and is gone 30 seconds after the station stopped (before: a slow fade over 10 minutes).
   // A favorite linked to this node directly is known at once from the node's own status (keyed now, and seconds since it last
-  // transmitted); any other favorite from the stats site (keyed, or its transmit time went up since it was last asked).
-  var lastTx = {}, baseC = {}, TXFADE = 600;
+  // transmitted); any other favorite from the stats site (keyed, or its transmit time went up since it was last asked): its 10 and 30 seconds count from the moment this page sees the mark.
+  var lastTx = {}, baseC = {}, TXHOLD = 10, TXFADE = 30, CMIX = false;
+  try { CMIX = !!(window.CSS && CSS.supports && CSS.supports('color', 'color-mix(in srgb, red 50%, blue)')); } catch (e) {}
   function txColor(n){
-    var t = lastTx[n], a = t ? Math.floor(Date.now() / 1000) - t : TXFADE;
-    // the same reds as before (1.7.2): full while keyed, then darker until it is gone after 10 minutes
-    if (a < 3) return hsl(0, 100, 29);
-    if (a < TXFADE) return hsl(0, 100, shade(100 * (TXFADE - a) / TXFADE, 15, 27));
-    return baseC[n] || 'transparent';
+    var t = lastTx[n], a = t ? Math.floor(Date.now() / 1000) - t : TXFADE, b = baseC[n] || 'transparent';
+    if (a < TXHOLD) return hsl(0, 100, 29);
+    if (a < TXFADE) {
+      var f = (TXFADE - a) / (TXFADE - TXHOLD);   // 1 = just starting to fade, 0 = gone
+      return CMIX ? 'color-mix(in srgb, ' + hsl(0, 100, 29) + ' ' + Math.round(f * 100) + '%, ' + b + ')' : hsl(0, 100, shade(100 * f, 15, 27));
+    }
+    return b;
   }
   function favTxPaint(){
     for (var i = 0; i < fcells.length; i++) {
@@ -4347,7 +4431,8 @@ else {
       mark = c0; c0.classList.add('cl-now');
       if (scanBox) scanBox.textContent = c0.textContent + ': ' + status + ((st.keyed != 1 && o.avg) ? ' Tx%=' + o.avg + ' ' + kd + '/' + td : '');
       baseC[n] = st.active != 1 ? 'transparent' : hsl(150, 50, st.wt == 1 ? 20 : 15);
-      if (st.keyed == 1 || td > 0) { var tt = st.keyed == 1 ? now : now - Math.round(dt / 2); if (!(lastTx[n] >= tt)) lastTx[n] = tt; }
+      // rc7: the fade is counted from when the stats answer was really fetched (an old saved answer showing 'keyed' no longer keeps the red alive)
+      if (st.keyed == 1 || td > 0) { var tt = now - Math.max(0, Math.min(Number(st.age) || 0, 3600)); if (!(lastTx[n] >= tt)) lastTx[n] = tt; }
       favTxPaint();
       var bc = row.cells[5], lc = row.cells[6];
       bc.textContent = st.busyPct; bc.style.backgroundColor = st.busyPct > 2 ? hsl(125, 40, shade(2 * st.busyPct, 10, 30)) : 'transparent';

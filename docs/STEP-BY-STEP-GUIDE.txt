@@ -202,7 +202,7 @@ THE PANEL ON THE RIGHT
     same look everywhere: Connect, Disconnect, Monitor, Local Mon, DTMF,
     the Permanent checkbox, Node Stats, Restart Asterisk (Full control
     only), the status table, and Favorites (Add, Edit and Delete Favorite).
-    A faint "SW 1.7.15" in its bottom right corner tells you it is the
+    A faint "SW 1.7.16" in its bottom right corner tells you it is the
     built-in panel. The color on Connect, Disconnect, Monitor or Local Mon
     fades out about 5 seconds after you click it.
   - IF YOUR NODE ALSO HAS THE CONNECT APP (the web app where you connect,
@@ -217,10 +217,12 @@ THE PANEL ON THE RIGHT
     to the end of the shared list (the list as it was is saved in
     /var/lib/connect-lookup/panel/).
   - RED IN THE FAVORITES "#" COLUMN: bright red while that favorite is
-    transmitting, then darker red for 10 minutes after it stops, then its
-    usual color. A favorite linked straight to your node lights within
-    about a second; any other favorite comes from the AllStarLink stats
-    site and can lag a minute or more.
+    transmitting and for 10 seconds after it stops, then it fades softly
+    and is gone 30 seconds after it stopped. A favorite linked straight to
+    your node lights within about a second; any other favorite comes from
+    the AllStarLink stats site and can lag a minute or more.
+  - THE LOCATION COLUMN of the Favorites list uses the same standard form
+    as Connected now (normal capitals, two-letter US state, no ", USA").
   - "# Links" and "Rx%" come from the AllStarLink stats site. If the site
     does not answer for a while, the panel keeps showing the last numbers
     it got (up to an hour) and waits a minute before asking again.
@@ -290,6 +292,9 @@ CLEAR HISTORY, THE LIGHT BACKGROUND ICON, AND GOING BACK
   - Type a node number to clear just that node, or the word All to clear the whole
     24-hour list. It asks "Are you sure?" first.
   - Stations connected right now stay listed, so "Connected now" does not change.
+  - Right of the Clear button is a small "Search node or call" box. Type part of a
+    node number or call sign and only the matching rows stay visible. It also works
+    in Read-only.
 
   THE ROUND ICON. Under the page title, beside the outline checkbox, a small round icon
   switches the page and the panel between the black background and a soft light gray.
