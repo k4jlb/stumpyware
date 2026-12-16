@@ -3,6 +3,27 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-16 (version 1.7.17)
+- Blank towns fixed. A station whose name was saved by an older version never got a town (a saved name was
+  never asked again). Now a name with no town is asked again from callook.info, HamDB, RadioID and, if you
+  have a QRZ login on the node, QRZ. A lookup that finds nothing is tried again after 1 hour, then 6 hours,
+  then once a day, never given up. A name nobody could find is also tried again on that schedule (was 7 days).
+  A site that did not answer is retried in an hour. At most 20 favorites-only lookups per minute.
+- Favorites list, Location column: a favorite that has no location of its own (or only a dot or dash) shows the
+  town of its callsign (for example KN4TRV shows Pikeville, KY even though the hub's description says Black
+  Mountain). A location the AllStar node list itself gives is never replaced. Display only: your favorites
+  file is never written by any lookup, and a favorite stays until you delete it.
+- EchoLink favorites: the callsign is now looked up by the node itself on echolink.org (using the EchoLink
+  number without the leading 3), saved on the node, and shown in the Favorites list and used for the town. Up
+  to 8 per minute, with the same 1 hour / 6 hours / daily retry. Before, the callsign was found only by your
+  browser, so the node could not look up the town of an EchoLink favorite.
+- "Connected through": a node whose connection to stats.allstarlink.org stalls on the newest secure
+  connection type (TLS 1.3) but works with TLS 1.2 now retries once with TLS 1.2, remembers that for 6 hours,
+  and pauses the retry for 10 minutes when both stall, so a slow site is not asked twice every minute.
+- Nothing else changed. The Connected now and Last 24 hours tables (left side) are byte for byte the same code
+  as 1.7.16. Your favorites, buttons, history, name lists, password and Full control / Read-only choice are not
+  touched. Checked against AllScan v1.11 (same permission and detection values as v1.08).
+
 ## 2026-12-15 (version 1.7.16)
 - Right-side panel boxes: Connect, Disconnect, Monitor, Local Mon, Add Favorite, Edit Favorite, Delete Favorite,
   DTMF and the Node# box are a touch smaller, so Connect, Disconnect, Monitor and Local Mon stay together on one

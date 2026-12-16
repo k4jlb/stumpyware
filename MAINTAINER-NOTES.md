@@ -1,9 +1,9 @@
-# Maintainer notes (for K4JLB) - StumpyWare 1.7.16
+# Maintainer notes (for K4JLB) - StumpyWare 1.7.17
 
 Two parts: (A) how the program is built, (B) how to publish an update.
 Friends just download the new installer and run it again; it updates in place.
 
-## A. How StumpyWare 1.7.16 is put together
+## A. How StumpyWare 1.7.17 is put together
 
 **One file does everything.** `install-connect-lookup.sh` contains the web page, the
 background scripts and the service files. Running it writes them to the node. It keeps
@@ -52,6 +52,14 @@ dependence on the history or on an EchoLink module:
 - No node number, login, password or QRZ login of your own goes into any shipped file.
 - GPL-3.0, README credits AllScan, keep the "use at your own risk" notice and the AI note.
 - Plain wording for users. Fewer, batched releases.
+
+**Towns and EchoLink callsigns (new in 1.7.17).** `names.sh` asks again for a saved name that has no
+town (`peoplelocmiss.txt`, 1 h / 6 h / daily ladder), and for favorites that are not connected now (reads
+the favorites file, never writes it; at most 20 per run). For EchoLink favorites it asks echolink.org with the
+ID WITHOUT the leading 3 (at most 8 per run, `elmiss.txt`) and keeps the answer in `elnames.txt`. The
+Favorites page shows the callsign's town only where the node list gives no location (`el_town()` and
+`el_saved()` in the panel PHP). `topology.php` retries a stalled stats request once with TLS 1.2
+(`stats-tls12`, 6 h) and pauses the retry 10 minutes after both stall (`stats-t12fail`).
 
 ## B. How to publish an update
 
