@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.7.17"
+VERSION="1.7.18"
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
 CUSTOM=/etc/asterisk/custom
@@ -3034,6 +3034,11 @@ html[data-cl-day] .cl-ov .cl-it button.cl-del{color:#8f1212 !important}
 html[data-cl-day] table.favs tbody td:nth-child(7)[style*="rgb"]{color:#fff !important}
 html[data-cl-day] td.nodeNum[data-cl-fm]{color:#fff !important}
 html[data-cl-day] table.grid tr.lColor td,html[data-cl-day] table.grid tr.bColor td,html[data-cl-day] table.grid tr.cColor td.nodeNum{color:#fff !important}
+/* 1.7.18: phone (small touch screen): Node# box on its own line, then Connect | Disconnect and Monitor | Local Mon as two equal, bigger buttons a row */
+@media (max-width:600px) and (pointer:coarse){
+body:has(#sw-mark) #nodeForm #node{box-sizing:border-box !important;width:calc(100% - 10px) !important}
+#nodeForm input[type=button]:is([value="Connect"],[value="Disconnect"],[value="Monitor"],[value="Local Mon"],[value="Local Monitor"]){box-sizing:border-box !important;width:calc(50% - 10px) !important;min-height:46px !important;font-size:16px !important;padding:8px 4px !important;margin:3px !important}
+}
 CL_EOF_PANEL_CSS
 }
 

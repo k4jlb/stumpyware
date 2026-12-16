@@ -3,6 +3,15 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-16 (version 1.7.18)
+- Phone (iPhone and other small touch screens): in the panel on the right side (shown under the list on a phone), the Node# box
+  now has its own line across the whole width, and Connect | Disconnect and Monitor | Local Mon are two equal, bigger
+  buttons a row, so they fit the screen and are easy to tap. Before, Connect and Disconnect sat squeezed beside the Node#
+  box and Monitor and Local Mon dropped to a second, uneven row.
+- Computers (mouse) see no change. Add, Edit and Delete Favorite, DTMF and Permanent are unchanged everywhere.
+- Nothing else changed. The Connected now and Last 24 hours tables (left side) are byte for byte the same code as 1.7.17.
+  Your favorites, buttons, history, name lists, password and Full control / Read-only choice are not touched.
+
 ## 2026-12-16 (version 1.7.17)
 - Blank towns fixed. A station whose name was saved by an older version never got a town (a saved name was
   never asked again). Now a name with no town is asked again from callook.info, HamDB, RadioID and, if you
