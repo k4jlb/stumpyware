@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.7.16"
+VERSION="1.7.17"
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
 CUSTOM=/etc/asterisk/custom
@@ -679,10 +679,43 @@ qrzname() {
     [ -n "$v" ] && qq=${qq:+$qq, }$v
   done
 }
-for n in $( { cat $L; cat $H/$(date +%F).log $H/$(date -d yesterday +%F).log 2>/dev/null | awk '{print $5}'; } | sort -u ); do
+# 1.7.17-rc2: the nodes in this node's Favorites list are looked up too (their callsign's name and town fill the Favorites Location column
+# where the node gives none). Only the ones not already connected / in the 24-hour history are "favorites only" (fo=1): at most 6 of those
+# are asked on callook.info per run (20), the rest wait for the next run.
+FF=$(cat /var/lib/connect-lookup/panel/favorites-file.txt 2>/dev/null); [ -r "$FF" ] || FF=/var/lib/connect-lookup/panel/favorites.ini
+FAVN=$(grep -oE 'ilink [0-9]+ [0-9]{3,7}' "$FF" 2>/dev/null | awk '{print $3}' | sort -u | head -n 120)
+# rc3: the callsign written in a favorite's label ("KD4PBH-R 3530247"): used only where no other source gives the node's callsign (node|CALL)
+FAVL=$(awk -F'"' '/^label\[\]/ {lab=$2} /^cmd\[\]/ { if (match($0, /ilink [0-9]+ [0-9][0-9][0-9]+/)) { split(substr($0, RSTART, RLENGTH), a, " "); print a[3] "|" lab } }' "$FF" 2>/dev/null | while IFS='|' read -r fn fl; do fl=${fl^^}; [[ $fl =~ ([A-Z0-9]{1,3}[0-9][A-Z]{1,4}) ]] && echo "$fn|${BASH_REMATCH[1]}"; done)
+BASEN=$( { cat $L; cat $H/$(date +%F).log $H/$(date -d yesterday +%F).log 2>/dev/null | awk '{print $5}'; } | sort -u )
+FAVONLY=$(printf '%s\n' "$FAVN" | grep -vxF -f <(printf '%s\n' "$BASEN") 2>/dev/null)
+FK=0
+for n in $( { printf '%s\n' "$BASEN"; printf '%s\n' "$FAVONLY"; } | awk 'NF && !s[$0]++' ); do
+  fo=; [ -n "$FAVONLY" ] && printf '%s\n' "$FAVONLY" | grep -qxF "$n" && fo=1
   c=$(grep -m1 "^$n|" /var/lib/asterisk/astdb.txt | cut -d"|" -f2)
   [ -z "$c" ] && c=$(grep -m1 "^${n#3}|" $D/elnames.txt 2>/dev/null | cut -d"|" -f2)
   [ -z "$c" ] && c=$(grep -m1 "^$n|" $D/aslnames.txt 2>/dev/null | cut -d"|" -f2)
+  # 1.7.17-rc2: the callsign of an EchoLink favorite as the panel found it (echolink.json: node => callsign or "-")
+  [ -z "$c" ] && [[ "$n" =~ ^3[0-9]{6}$ ]] && c=$(grep -oE "\"$n\":\"[^\"]+\"" /run/connect-lookup-panel/echolink.json 2>/dev/null | cut -d'"' -f4)
+  [ "$c" = "-" ] && c=
+  [ -z "$c" ] && [ -n "$FAVL" ] && c=$(printf '%s\n' "$FAVL" | grep -m1 "^$n|" | cut -d"|" -f2)
+  # rc4: an EchoLink favorite whose callsign is nowhere on this node (the page's own lookup finds it in the browser but never saves it): ask
+  # echolink.org for it here, without the leading 3, and keep it in elnames.txt (as live.sh does for stations that connect). At most 8 per run;
+  # a miss is asked again after 1 hour, 6 hours, then daily (elmiss.txt); a site that did not answer in 5 minutes.
+  if [ -z "$c" ] && [ -n "$fo" ] && [[ "$n" =~ ^3[0-9]{6}$ ]] && [ ${EK:-0} -lt 8 ]; then
+    en=${n#3}; emm=$(grep "^$en " $D/elmiss.txt 2>/dev/null | head -n1); em=$(cut -d" " -f2 <<< "$emm"); ek=$(cut -d" " -f3 <<< "$emm"); [[ $ek =~ ^[0-9]+$ ]] || ek=0
+    ew=3600; [ $ek -ge 2 ] && ew=21600; [ $ek -ge 3 ] && ew=86400
+    if ! { [[ $em =~ ^[0-9]+$ ]] && [ $((now - em)) -lt $ew ]; }; then
+      EK=$((${EK:-0} + 1)); eq=$((10#$en)); sleep 1
+      curl -s -m 10 -c $D/elf.jar https://www.echolink.org/validation/node_lookup.jsp > /dev/null 2>&1
+      er=$(curl -s -m 10 -b $D/elf.jar -d "call=$eq" -w '\n%{http_code}' https://www.echolink.org/validation/node_lookup.jsp 2>/dev/null)
+      enet=1; [ "${er##*$'\n'}" = 200 ] && enet=0
+      c=$(printf '%s' "${er%$'\n'*}" | tr -d "\r\n" | grep -oE "<td>[^<]+</td><td align=\"right\">$eq</td>" | sed "s/<td>\([^<]*\)<\/td>.*/\1/" | head -n1)
+      sed -i "/^$en /d" $D/elmiss.txt 2>/dev/null
+      if [ -n "$c" ]; then echo "$en|$c|" >> $D/elnames.txt
+      elif [ $enet = 1 ]; then echo "$en $((now - ew + 300)) $ek" >> $D/elmiss.txt
+      else echo "$en $now $((ek + 1))" >> $D/elmiss.txt; fi
+    fi
+  fi
 [ -z "$c" ] && [[ ! "$n" =~ ^[0-9]+$ ]] && c=$n
   b=$(echo "${c%%-*}" | tr a-z A-Z)
   asl=0; [[ "$n" =~ ^[0-9]+$ ]] && [[ ! "$n" =~ ^3[0-9]{6}$ ]] && asl=1
@@ -703,6 +736,34 @@ for n in $( { cat $L; cat $H/$(date +%F).log $H/$(date -d yesterday +%F).log 2>/
   # is never asked again; one saved with a ONE-word name ("David") is asked again about once a day (stamp in peopleshort.txt) so a fuller
   # name from another source can replace it.
   ex=$(grep -m1 "^$b|" $D/people.txt 2>/dev/null | cut -d"|" -f2)
+  QRZON=0; [ -r /etc/asterisk/custom/qrz.conf ] && QRZON=1
+  # 1.7.17: a callsign whose NAME is saved but whose TOWN is not (the name came from an older version, which kept no town, or the source had
+  # no town that day) gets its town looked up now, on its own: callook.info, then HamDB, then RadioID, then QRZ where this node has a login.
+  # Every real callsign has a town somewhere, so a blank town is never accepted as final: it is asked again, first after 1 hour, then 6 hours,
+  # then every 24 hours for as long as it is blank (peoplelocmiss.txt: callsign, time, misses). A site that did not answer is asked again in
+  # 1 hour. Only the town is written (peopleloc.txt); the name is never touched. At most 20 such callsigns per run.
+  if [ -n "$ex" ] && [ ${LQ:-0} -lt 20 ] && { [ -z "$fo" ] || [ $FK -lt 20 ]; } && ! grep -q "^$b|." $D/peopleloc.txt 2>/dev/null; then
+    lmm=$(grep "^$b " $D/peoplelocmiss.txt 2>/dev/null | head -n1); lm=$(cut -d" " -f2 <<< "$lmm"); lk=$(cut -d" " -f3 <<< "$lmm"); [[ $lk =~ ^[0-9]+$ ]] || lk=0
+    lw=3600; [ $lk -ge 2 ] && lw=21600; [ $lk -ge 3 ] && lw=86400
+    if ! { [[ $lm =~ ^[0-9]+$ ]] && [ $((now - lm)) -lt $lw ]; }; then
+      LQ=$((${LQ:-0} + 1)); [ -n "$fo" ] && FK=$((FK + 1)); sleep 1
+      j=$(curl -s -m 10 -A "$UA" -w '\n%{http_code}' "https://callook.info/$b/json" 2>/dev/null); ch=${j##*$'\n'}; j=$(printf '%s' "${j%$'\n'*}" | tr -d "\n")
+      lq=""; linc=0; [ "$ch" = 200 ] || linc=1
+      if echo "$j" | grep -q '"status": "VALID"'; then
+        lq=$(echo "$j" | grep -oE '"line2": "[^"]+"' | tail -1 | cut -d'"' -f4 | sed -E 's/ +[0-9]{5}(-[0-9]{4})?$//; s/.*/\L&/; s/\b(.)/\u\1/g; s/, ([A-Za-z]{2})$/, \U\1/' | tr -d '|<>"&')
+      fi
+      op=$p; oq=$q; p=""; q=""; inc=0
+      if [ -z "$lq" ] && [ $HOFF = 0 ] && [ $NL -lt $NMAX ]; then NL=$((NL + 1)); ask hamdb "https://api.hamdb.org/$b/json/stumpyware"; lq=$q; q=""; fi
+      if [ -z "$lq" ] && [ $ROFF = 0 ] && [ $NL -lt $NMAX ]; then NL=$((NL + 1)); ask radioid "https://radioid.net/api/dmr/user/?callsign=$b"; lq=$q; q=""; fi
+      [ $inc = 1 ] && linc=1
+      if [ -z "$lq" ] && [ $QRZON = 1 ] && [ $QN -lt 10 ]; then QN=$((QN + 1)); qrzname "$b"; lq=$qq; fi
+      p=$op; q=$oq
+      sed -i "/^$b /d" $D/peoplelocmiss.txt 2>/dev/null
+      if [ -n "$lq" ]; then sed -i "/^$b|/d" $D/peopleloc.txt 2>/dev/null; echo "$b|$lq" >> $D/peopleloc.txt
+      elif [ $linc = 1 ]; then echo "$b $((now - lw + 3600)) $lk" >> $D/peoplelocmiss.txt
+      else echo "$b $now $((lk + 1))" >> $D/peoplelocmiss.txt; fi
+    fi
+  fi
   QT=0; QRZON=0; [ -r /etc/asterisk/custom/qrz.conf ] && QRZON=1
   if [ -n "$ex" ]; then
     if [ $QRZON = 1 ]; then
@@ -714,8 +775,11 @@ for n in $( { cat $L; cat $H/$(date +%F).log $H/$(date -d yesterday +%F).log 2>/
       [ $((now - sh)) -lt 86400 ] && continue
     fi
   fi
-  m=""; [ -z "$ex" ] && m=$(grep "^$b " $D/peoplemiss.txt 2>/dev/null | cut -d" " -f2)
-  if [ -n "$m" ] && [ $((now - m)) -lt 604800 ]; then continue; fi
+  # 1.7.17-rc2: a callsign no source knows is asked again after 1 hour, then 6 hours, then every day (was 7 days): peoplemiss.txt = callsign, time, misses
+  m=""; nk=0; if [ -z "$ex" ]; then nmm=$(grep "^$b " $D/peoplemiss.txt 2>/dev/null | head -n1); m=$(cut -d" " -f2 <<< "$nmm"); nk=$(cut -d" " -f3 <<< "$nmm"); fi
+  [[ $nk =~ ^[0-9]+$ ]] || nk=0
+  nw=3600; [ $nk -ge 2 ] && nw=21600; [ $nk -ge 3 ] && nw=86400
+  if [[ $m =~ ^[0-9]+$ ]] && [ $((now - m)) -lt $nw ]; then continue; fi
   if [ $QRZON = 1 ] && [ $QN -lt 10 ]; then
     QN=$((QN + 1)); QT=1; qrzname "$b"
     if [ -n "$qp" ]; then
@@ -734,6 +798,7 @@ for n in $( { cat $L; cat $H/$(date +%F).log $H/$(date -d yesterday +%F).log 2>/
   # are asked as before; if they do not know it, it is asked again in about an hour (not in 7 days), with HamDB / RadioID then.
   w=0; if [ $HOFF$ROFF != 22 ] && { [ $NL -ge $NMAX ] || { [ $HOFF != 0 ] && [ $ROFF != 0 ]; }; }; then w=1; fi
   [ $w = 1 ] && [ $NL -ge $NMAX ] && ! echo "$b" | grep -qE "^([KNW][A-Z]?|A[A-L])[0-9][A-Z]{1,3}$" && continue
+  [ -n "$fo" ] && { [ $FK -ge 20 ] && continue; FK=$((FK + 1)); sleep 0.3; }   # 1.7.17-rc2: favorites only: at most 6 asked per run
   # 1.7.8: if callook.info did not answer normally (no internet, error), that is not "unknown": inc=1 asks again in about an hour
   j=$(curl -s -m 10 -w '\n%{http_code}' "https://callook.info/$b/json"); ch=${j##*$'\n'}; j=$(printf '%s' "${j%$'\n'*}" | tr -d "\n")
   p=""; q=""; inc=0
@@ -780,7 +845,7 @@ for n in $( { cat $L; cat $H/$(date +%F).log $H/$(date -d yesterday +%F).log 2>/
   else
     sed -i "/^$b /d" $D/peoplemiss.txt 2>/dev/null
     # inc=1: HamDB or RadioID was not (fully) asked: the miss is dated so that it is asked again in about an hour instead of 7 days
-    if [ $inc = 0 ]; then echo "$b $now"; else echo "$b $((now - 604800 + 3600))"; fi >> $D/peoplemiss.txt
+    if [ $inc = 0 ]; then echo "$b $now $((nk + 1))"; else echo "$b $((now - nw + 3600)) $nk"; fi >> $D/peoplemiss.txt
   fi
 done
 # 1.7.8: keep a copy of the name lists on the card (only when they changed and are not shorter than the copy)
@@ -886,12 +951,30 @@ function get_stats1(string $node): ?array {
     if ($fetches >= $MAX_FETCH) return is_array($c) && !empty($c['ok']) ? $c : null;  // out of budget: use older answer if any
     if ($fetches > 0) usleep($PAUSE_US);
     $fetches++;
-    $cmd = 'curl -s -m 6 -A ConnectLookup/1 -H "Accept: application/json" -w "\n%{http_code}" '
-         . escapeshellarg($BASE . rawurlencode($node)) . ' 2>/dev/null';
-    $raw = (string)shell_exec($cmd);
-    $i = strrpos($raw, "\n");
-    $code = $i === false ? 0 : (int)substr($raw, $i + 1);
-    $body = $i === false ? '' : substr($raw, 0, $i);
+    // 1.7.17-rc2: some nodes (a USB network adapter, for example) can finish an old-style (TLS 1.2) secure connection to the stats site but stall
+    // on the new-style (TLS 1.3) one that curl tries first: no answer at all (code 0). Then the request is made again at once with TLS 1.2, and the
+    // node remembers it (stats-tls12 in the same RAM folder) for 6 hours, so it starts with TLS 1.2 and does not wait for a time-out every time.
+    $mark = dirname($CACHE) . '/stats-tls12';
+    $t12 = is_file($mark) && time() - (int)@filemtime($mark) < 21600;
+    $code = 0; $body = '';
+    for ($try = 0; $try < 2; $try++) {
+        $t1 = microtime(true);
+        $cmd = 'curl -s -m ' . ($t12 ? 8 : 6) . ($t12 ? ' --tls-max 1.2' : '') . ' -A ConnectLookup/1 -H "Accept: application/json" -w "\n%{http_code}" '
+             . escapeshellarg($BASE . rawurlencode($node)) . ' 2>/dev/null';
+        $raw = (string)shell_exec($cmd);
+        $i = strrpos($raw, "\n");
+        $code = $i === false ? 0 : (int)substr($raw, $i + 1);
+        $body = $i === false ? '' : substr($raw, 0, $i);
+        if ($code === 200 && $t12) @touch($mark);
+        // only a stall (no answer after several seconds) is tried the other way, and only once per run: a node with no internet at all
+        // (fast failure, or every try stalling) is not made to wait twice for every lookup
+        if ($code === 0 && $try === 1) @touch(dirname($CACHE) . '/stats-t12fail');   // both ways stalled: the site (or the connection) is just slow or down, do not double the requests for 10 minutes
+        if ($code !== 0 || $try === 1 || microtime(true) - $t1 < 4 || !empty($GLOBALS['t12tried'])
+            || (is_file(dirname($CACHE) . '/stats-t12fail') && time() - (int)@filemtime(dirname($CACHE) . '/stats-t12fail') < 600)) break;
+        $GLOBALS['t12tried'] = true;
+        $t12 = !$t12;   // once more the other way (TLS 1.2 first time round, TLS 1.3 if the mark was old)
+    }
+    if ($code === 200 && $t12 && !is_file($mark)) @touch($mark);
     $j = $code === 200 ? json_decode($body, true) : null;
     $data = is_array($j) ? ($j['stats']['data'] ?? null) : null;
     if (!is_array($data)) {
@@ -3653,6 +3736,32 @@ function el_calls() {
     if ($m === null) { $j = @file_get_contents(RUN . '/echolink.json', false, null, 0, 200000); $m = is_string($j) ? (json_decode($j, true) ?: []) : []; }
     return $m;
 }
+// 1.7.17-rc2: the town of an EchoLink favorite's station, from the town list this node keeps itself (peopleloc.txt, CALL|Town, ST; the same list the
+// "Connected now" table uses). The callsign comes from the EchoLink list, else from this node's own EchoLink name list (elnames.txt); the -L / -R / -E
+// ending is dropped. Nothing found: a dash as before. Display only; nothing is saved.
+// rc6: the callsign this node itself saved for an EchoLink node (elnames.txt, EchoLink ID without the 3), shown when the EchoLink list has none; '' if unknown
+function el_saved($node) {
+    if (!preg_match('/^3[0-9]{6}$/', (string)$node)) return '';
+    $n = substr((string)$node, 1); $f = '/var/log/asterisk/node-history/elnames.txt';
+    if (is_readable($f)) foreach (file($f, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $ln) { $p = explode('|', $ln); if (count($p) >= 2 && trim($p[0]) === $n && trim($p[1]) !== '' && trim($p[1]) !== '-') return strtoupper(trim($p[1])); }
+    return '';
+}
+function el_town($node, $who, $label = '') {
+    $d = '/var/log/asterisk/node-history';
+    // rc5: the callsign is the first callsign-shaped word of what the lists give ("KN4TRV HUB2" -> KN4TRV, "WA1TDH-L" -> WA1TDH, "W4KEV/R" -> W4KEV),
+    // not the whole text; rc3: none there: the one written in the favorite's label ("KD4PBH-R 3530247")
+    $c = '';
+    foreach ([(string)$who, (string)$label] as $src) { if (preg_match('/(?<![A-Z0-9])([A-Z0-9]{1,3}[0-9][A-Z]{1,4})(?![A-Z0-9])/', strtoupper($src), $lm)) { $c = $lm[1]; break; } }
+    if (($c === '' || $c === '-') && preg_match('/^3[0-9]{6}$/', (string)$node)) {
+        $n = substr((string)$node, 1); $c = '';
+        $f = $d . '/elnames.txt';
+        if (is_readable($f)) foreach (file($f, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $ln) { $p = explode('|', $ln); if (count($p) >= 2 && trim($p[0]) === $n) { $c = strtoupper(preg_replace('/-.*/', '', trim($p[1]))); break; } }
+    }
+    if ($c === '' || $c === '-') return '-';
+    $f = $d . '/peopleloc.txt';
+    if (is_readable($f)) foreach (file($f, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $ln) { $p = explode('|', $ln, 2); if (count($p) == 2 && strtoupper(trim($p[0])) === $c && trim($p[1]) !== '') return trim($p[1]); }
+    return '-';
+}
 // The columns shown for one favorite: [callsign/name, description, location]. The name comes from the label in the file, with what is
 // already in the other columns taken out; when nothing is left the callsign is used. Text that would be shown twice is shown once.
 // A description typed in the "Change a favorite" box (favorites-desc.txt) is shown instead of the AllStarLink one; $base = true gives the AllStarLink one.
@@ -3702,13 +3811,16 @@ function fav_cols($node, $label, $base = false) {
     $known = astdb_all();
     if (isset($known[$node])) $row = $known[$node];
     elseif ((int)$node < 3000000) $row = ['-', '[Unknown node]', '[Check the number]'];
-    else { $calls = el_calls(); $who = (string)($calls[$node] ?? ''); $row = [$who === '' ? '-' : $who, '[EchoLink: ' . (int)substr($node, 1) . ']', '-']; }
+    else { $calls = el_calls(); $who = (string)($calls[$node] ?? ''); if ($who === '' || $who === '-') $who = el_saved($node); $row = [$who === '' ? '-' : $who, '[EchoLink: ' . (int)substr($node, 1) . ']', '-']; }
     [$call, $desc, $loc] = $row;
     $edge = " .,;\n\r\t\v\x00";
     $clean = function ($t) use ($edge) { return trim(preg_replace('/ {2}/', ' ', (string)$t), $edge); };
     $name = (string)$label;
     foreach ([$node, $call, $desc, $loc, ' ,'] as $piece) if ((string)$piece !== '') $name = str_replace((string)$piece, ' ', $name);
     $call = $clean($call); $name = $clean($name); $desc = $clean($desc); $loc = $clean($loc);
+    // 1.7.17-rc2 / rc6: a favorite with no location of its own gets the town of its callsign's lookup (never replaces a location the node gives).
+    // rc6: tested AFTER the clean-up above, so a node list location that is only a dot ("593786|KN4TRV HUB2||.") counts as no location.
+    if (preg_match('#^[\s.,;/_-]*$#', $loc)) { $tw = el_town($node, $call, (string)$label); if ($tw !== '-') $loc = $tw; }   // rc6: only dots, dashes, commas, slashes, blanks = no location
     $units = ['mhz' => 'MHz', 'MHZ' => 'MHz', 'hz' => 'Hz'];
     $name = strtr($name, $units); $desc = strtr($desc, $units);
     $hasCall = $call !== '' && $call !== '-';
@@ -5478,7 +5590,8 @@ preflight() {
   else
     note "php command line is installed"
   fi
-  if curl -s -m 8 -o /dev/null -w '%{http_code}' https://stats.allstarlink.org/api/stats/$NODE 2>/dev/null | grep -q '^200$'; then
+  if curl -s -m 8 -o /dev/null -w '%{http_code}' https://stats.allstarlink.org/api/stats/$NODE 2>/dev/null | grep -q '^200$' \
+     || curl -s -m 8 --tls-max 1.2 -o /dev/null -w '%{http_code}' https://stats.allstarlink.org/api/stats/$NODE 2>/dev/null | grep -q '^200$'; then
     note "AllStarLink stats feed is reachable (used for the 'Connected through' column)"
   else
     warn "could not reach stats.allstarlink.org or it has no data for node $NODE; the 'Connected through' column may stay blank"
@@ -5593,7 +5706,7 @@ do_install() {
   put 755 "$CUSTOM/live.sh"   emit_live
   put 755 "$CUSTOM/track.sh"  emit_track
   put 755 "$CUSTOM/names.sh"  emit_names
-  rm -f "$LOGDIR/peoplemiss.txt" "$LOGDIR/elmiss.txt" "$LOGDIR/aslmiss.txt"   # names an earlier version could not find are looked up again
+  rm -f "$LOGDIR/peoplemiss.txt" "$LOGDIR/elmiss.txt" "$LOGDIR/aslmiss.txt" "$LOGDIR/peoplelocmiss.txt"   # names an earlier version could not find are looked up again
   put 755 "$CUSTOM/topology.php" emit_topology
   put 755 "$CUSTOM/checkver.sh" emit_checkver
   put 755 "$CUSTOM/macro.sh" emit_macro

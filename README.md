@@ -154,7 +154,7 @@ curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connec
 ```
 
 Check the download is intact. It should print exactly this:
-`ea9adbdf623c37c4b0be5fc9cdd35d8cba734c7836e4216ff29a9d0f28303701`
+`b081e7a26d73e683d2de931f7caa7f788312c915f3938394edc21f2e2ea6ecd8`
 
 ```
 sha256sum install-connect-lookup.sh
@@ -189,7 +189,7 @@ or a phone) where you connect, disconnect, monitor and keep favorites.
   same look and the same buttons everywhere: Connect, Disconnect, Monitor,
   Local Mon, DTMF, the Permanent checkbox, Node Stats and **Restart Asterisk**
   (the last one only on Full control), the node status table, and Favorites
-  (Add, Edit and Delete Favorite, sorted by any column). A faint "SW 1.7.16" in
+  (Add, Edit and Delete Favorite, sorted by any column). A faint "SW 1.7.17" in
   the bottom right corner tells you it is StumpyWare's built-in panel. It uses
   a small service of its own (`connect-lookup-panel.service`) that reads the
   node's status from Asterisk. When you click Connect, Disconnect, Monitor or
