@@ -3,6 +3,20 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-17 (version 1.7.18)
+- Phone layout. On a phone-sized screen only (up to 700 px wide) the page is shorter and tidier; a PC or
+  a wide window looks exactly as before (nothing changes above 700 px):
+  - The connect panel (Connect, Disconnect, Favorites ...) now sits between "Connected now" and
+    "Last 24 hours" instead of at the very bottom.
+  - "Connected now" and "Last 24 hours" show one slim line per station: call sign and name (the node
+    number when a station has no call sign). The other details stay on the PC page.
+  - "Last 24 hours" shows the latest 10 with a "Show all" button under them (while the search box is in
+    use, every match is shown).
+  - The panel's boxes and buttons are smaller and lined up in even rows, and the node status table fits
+    the screen with no cut-off column. Overlapping empty labels on the old phone cards are gone.
+- The panel's style file may now be up to 60 KB (the page read only the first 20 KB, which would have cut
+  off the new phone rules).
+
 ## 2026-12-16 (version 1.7.17)
 - Blank towns fixed. A station whose name was saved by an older version never got a town (a saved name was
   never asked again). Now a name with no town is asked again from callook.info, HamDB, RadioID and, if you

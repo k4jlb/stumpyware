@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.7.17"
+VERSION="1.7.18"
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
 CUSTOM=/etc/asterisk/custom
@@ -2129,7 +2129,7 @@ $PCSS = ''; $PW = []; $PR = []; $PJS = '';
 if ($PANEL !== null) {
     // panel.css: extra CSS applied inside the panel; panel-words.txt: lines  old|new  (or old, a TAB, then new, when old contains a | mark); plain text swaps, shown text only
     $f = '/var/www/html/connect-lookup/panel.css';
-    if (is_readable($f)) $PCSS = (string)@file_get_contents($f, false, null, 0, 20000);
+    if (is_readable($f)) $PCSS = (string)@file_get_contents($f, false, null, 0, 60000);   // 1.7.18: was 20000; panel.css grew past that with the phone rules
     $f = '/var/www/html/connect-lookup/panel-words.txt';
     if (is_readable($f)) foreach (array_slice(file($f, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [], 0, 40) as $l) {
         $l = rtrim($l, "\r");
@@ -2326,6 +2326,30 @@ body.day #main tr.keyed{background:#efd2d2;border-color:#9a3b3b}
 body.day #main tr.behind{border-color:#a56a6a}
 }
 @media (max-width:700px),(pointer:coarse){.clr input{font-size:16px}}
+/* 1.7.18: PHONE LAYOUT (screens up to 700 px wide only; nothing below applies to a PC): the connect panel sits between "Connected now" and "Last 24 hours",
+   both lists show one slim line per station (call sign and name; the node number when there is no call sign), "Last 24 hours" shows the latest 10 with a
+   "Show all" button. The tables' own cells are not changed, only hidden by this style. */
+#histMore{display:none}
+@media (max-width:700px){
+body.wp #wrap{display:flex;flex-direction:column;align-items:stretch;gap:0}
+body.wp #main{display:contents}
+body.wp #main>*{order:1}
+body.wp #main>.hh{order:3}
+body.wp #panel{order:2;height:78vh;margin:16px 0 6px}
+#main #nowBody tr,#main #histBody tr{display:flex;align-items:baseline;gap:10px;padding:8px 12px;margin:0 0 5px}
+#main #nowBody td,#main #histBody td{display:none;padding:0}
+#main #nowBody td::before,#main #histBody td::before{content:none}
+#main #nowBody td:nth-child(2),#main #nowBody td:nth-child(3),#main #histBody td:nth-child(5),#main #histBody td:nth-child(6){display:block}
+#main #nowBody td:nth-child(2),#main #histBody td:nth-child(5){flex:0 0 auto;font-weight:600;font-size:16px;min-width:5.5em}
+#main #nowBody td:nth-child(3),#main #histBody td:nth-child(6){flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px}
+#main #nowBody td.empty{display:block;white-space:normal}
+#main #nowBody tr.nocall td:nth-child(2),#main #histBody tr.nocall td:nth-child(5){display:none}
+#main #nowBody tr.nocall td:nth-child(1),#main #histBody tr.nocall td:nth-child(4){display:block;flex:0 0 auto;min-width:5.5em;font-weight:600;font-size:16px}
+#main #histBody.cap tr:nth-child(n+11){display:none}
+#histMore:not([hidden]){display:block;width:100%;box-sizing:border-box;margin:2px 0 10px;padding:10px;font:inherit;font-size:15px;background:#222;color:#7cc4ff;border:1px solid #333;border-radius:6px;cursor:pointer}
+body.wp #main>#histMore:not([hidden]){order:3}
+body.day #histMore{background:#f6f6f6;color:#08407a;border-color:#adadad}
+}
 </style>
 </head>
 <body<?php if ($PANEL !== null) echo ' class="wp"'; ?>>
@@ -2342,18 +2366,19 @@ body.day #main tr.behind{border-color:#a56a6a}
 <thead><tr><th>Node</th><th>Callsign</th><th>Name</th><th>Connected through</th><th>Description / Location</th><th>Connected at</th><th>So far</th></tr></thead>
 <tbody id="nowBody"></tbody>
 </table>
-<h2>Last 24 hours <span id="histCount"></span></h2>
-<div class="histbar"><div id="clrBox" class="clr" hidden>
+<h2 class="hh">Last 24 hours <span id="histCount"></span></h2>
+<div class="histbar hh"><div id="clrBox" class="clr" hidden>
 <div id="clrAsk" class="clrrow"><label for="clrIn">Clear history:</label><input type="text" id="clrIn" maxlength="10" placeholder="Node or All" autocomplete="off" autocapitalize="off" spellcheck="false"><button type="button" id="clrBtn">Clear</button></div>
 <div id="clrSure" class="clrrow" hidden><span id="clrQ"></span><button type="button" id="clrYes">Yes, clear it</button><button type="button" id="clrNo">Cancel</button></div>
 <div id="clrMsg" class="clrmsg" role="status"></div>
 </div>
 <input type="search" id="hsrch" class="hsrch" maxlength="20" placeholder="Search node or call" aria-label="Search the last 24 hours by node number or call sign" autocomplete="off" autocapitalize="off" spellcheck="false">
 </div>
-<table>
+<table class="hh">
 <thead><tr><th>Connected</th><th>Disconnected</th><th>Duration</th><th>Node</th><th>Callsign</th><th>Name</th><th>Description / Location</th></tr></thead>
 <tbody id="histBody"></tbody>
 </table>
+<button type="button" id="histMore" hidden></button>
 </div>
 <?php if ($PANEL !== null): $pe = htmlspecialchars($PANEL, ENT_QUOTES); ?>
 <aside id="panel">
@@ -2717,6 +2742,9 @@ function poll(){
     var d; try { d = f.contentDocument; } catch (e) { return; }
     if (!d || !d.head || !d.documentElement) return;
     if (!d.getElementById('cl-panel-css') && PANELCSS) { var st = d.createElement('style'); st.id = 'cl-panel-css'; st.textContent = PANELCSS; d.head.appendChild(st); }
+    // 1.7.18: on a phone-sized screen the panel gets data-cl-ph, which switches on its smaller phone layout (panel.css); a PC never sets it
+    var ph = false; try { ph = !!(window.matchMedia && window.matchMedia('(max-width:700px)').matches); } catch (e) {}
+    if (d.documentElement.hasAttribute('data-cl-ph') !== ph) { if (ph) d.documentElement.setAttribute('data-cl-ph', '1'); else d.documentElement.removeAttribute('data-cl-ph'); }
     // 1.7.4: the white background of the page (the small icon) also lights up the panel (its CSS has matching html[data-cl-day] rules)
     var dy = document.body.classList.contains('day');
     if (d.documentElement.hasAttribute('data-cl-day') !== dy) { if (dy) d.documentElement.setAttribute('data-cl-day', '1'); else d.documentElement.removeAttribute('data-cl-day'); }
@@ -2756,6 +2784,38 @@ function poll(){
   }
   inp.addEventListener('input', apply);
   try { new MutationObserver(apply).observe(hb, { childList: true }); } catch (e) {}
+})();
+// 1.7.18: phone layout helper (only acts on screens up to 700 px wide; on a PC it changes nothing): a row with no call sign is marked so the style shows its
+// node number instead, "Last 24 hours" is cut to its latest 10 rows with a "Show all" button (not while the search box is in use).
+(function(){
+  if (!window.matchMedia) return;
+  var mq = window.matchMedia('(max-width:700px)'), nb = $('nowBody'), hb = $('histBody'), btn = $('histMore'), inp = $('hsrch'), all = false;
+  if (!nb || !hb) return;
+  function marks(tb, ci, on){
+    var rows = tb.rows, i, r, t, w;
+    for (i = 0; i < rows.length; i++) {
+      r = rows[i]; w = false;
+      if (on && r.cells.length > ci) { t = r.cells[ci].textContent.replace(/\s+/g, ''); w = (t === '' || t === '-'); }
+      if (r.classList.contains('nocall') !== w) r.classList.toggle('nocall', w);
+    }
+  }
+  function upd(){
+    var on = mq.matches, n = 0, i, rows = hb.rows, q = inp ? inp.value.trim() : '';
+    marks(nb, 1, on); marks(hb, 4, on);
+    for (i = 0; i < rows.length; i++) if (rows[i].cells.length >= 5) n++;
+    var cap = on && !all && q === '' && n > 10;
+    if (hb.classList.contains('cap') !== cap) hb.classList.toggle('cap', cap);
+    if (btn) {
+      var show = on && q === '' && n > 10, tx = all ? 'Show only the latest 10' : 'Show all ' + n + ' (showing 10)';
+      if (btn.hidden === show) btn.hidden = !show;
+      if (btn.textContent !== tx) btn.textContent = tx;
+    }
+  }
+  if (btn) btn.addEventListener('click', function(){ all = !all; upd(); });
+  if (inp) inp.addEventListener('input', upd);
+  try { new MutationObserver(upd).observe(nb, { childList: true }); new MutationObserver(upd).observe(hb, { childList: true }); } catch (e) {}
+  try { mq.addEventListener('change', upd); } catch (e) { try { mq.addListener(upd); } catch (e2) {} }
+  upd();
 })();
 // 1.7.4: Clear history (top of "Last 24 hours"). Shown only while the switch says Full control is on (the node checks that again). One box:
 // a node number clears that node, the word All clears everything; "Are you sure?" comes first. Nodes connected right now are not changed.
@@ -3034,6 +3094,31 @@ html[data-cl-day] .cl-ov .cl-it button.cl-del{color:#8f1212 !important}
 html[data-cl-day] table.favs tbody td:nth-child(7)[style*="rgb"]{color:#fff !important}
 html[data-cl-day] td.nodeNum[data-cl-fm]{color:#fff !important}
 html[data-cl-day] table.grid tr.lColor td,html[data-cl-day] table.grid tr.bColor td,html[data-cl-day] table.grid tr.cColor td.nodeNum{color:#fff !important}
+/* 1.7.18: phone layout of the panel (only while the page sets data-cl-ph on a screen up to 700 px wide; a PC never gets it): smaller, even boxes */
+html[data-cl-ph] #nodeForm fieldset{display:grid !important;grid-template-columns:repeat(6,1fr);gap:6px;padding:8px !important;margin:6px 0 !important;border:1px solid #2a2a2a !important;border-radius:6px}
+html[data-cl-ph] #nodeForm fieldset>br,html[data-cl-ph] #nodeForm fieldset>label[for=node]{display:none !important}
+html[data-cl-ph] #nodeForm #node{grid-column:1/7;width:100% !important;box-sizing:border-box;height:30px !important;min-height:30px !important;font-size:13px !important;margin:0 !important;padding:0 8px !important}
+html[data-cl-ph] #nodeForm input[type=button],html[data-cl-ph] #nodeForm input[type=submit]{width:100% !important;box-sizing:border-box;height:30px !important;min-height:30px !important;font-size:12px !important;line-height:1 !important;padding:0 4px !important;margin:0 !important;border-width:1px !important;border-style:solid !important;border-radius:5px !important}
+html[data-cl-ph] #nodeForm [data-a=connect]{grid-column:1/4;grid-row:3}
+html[data-cl-ph] #nodeForm [data-a=disconnect]{grid-column:4/7;grid-row:3}
+html[data-cl-ph] #nodeForm [data-a=monitor]{grid-column:1/3;grid-row:4}
+html[data-cl-ph] #nodeForm [data-a=localmonitor]{grid-column:3/5;grid-row:4}
+html[data-cl-ph] #nodeForm [data-a=dtmf]{grid-column:5/7;grid-row:4}
+html[data-cl-ph] #nodeForm input.small[value="Add Favorite"]{grid-column:1/3;grid-row:5;font-size:11px !important}
+html[data-cl-ph] #nodeForm #favedit{grid-column:3/5;grid-row:5;font-size:11px !important}
+html[data-cl-ph] #nodeForm #favdel{grid-column:5/7;grid-row:5;font-size:11px !important}
+html[data-cl-ph] #nodeForm #cl-permwrap{grid-column:1/7;grid-row:6;display:flex;align-items:center;gap:6px}
+html[data-cl-ph] #nodeForm #cl-permwrap *{font-size:12px !important}
+html[data-cl-ph] #nodeForm input#permanent{appearance:auto;-webkit-appearance:checkbox;width:14px !important;height:14px !important;min-height:0 !important;margin:0 !important}
+html[data-cl-ph] #nodeForm #cl-echo-note{grid-column:1/7;grid-row:7;font-size:11px !important;line-height:1.25;text-align:left !important}
+html[data-cl-ph] table.favs{font-size:11px !important;width:100% !important}
+html[data-cl-ph] table.favs td,html[data-cl-ph] table.favs th{padding:3px 4px !important;font-size:11px !important;line-height:1.15 !important}
+html[data-cl-ph] h2,html[data-cl-ph] .cl-sec{font-size:13px !important;margin:8px 0 4px !important}
+html[data-cl-ph] table.grid{font-size:10px !important;table-layout:fixed;width:100% !important;min-width:0 !important}
+html[data-cl-ph] .twrap{overflow-x:hidden !important}
+html[data-cl-ph] table.grid td,html[data-cl-ph] table.grid th{padding:2px 2px !important;font-size:10px !important;overflow-wrap:anywhere}
+html[data-cl-ph] #cl-mac,html[data-cl-ph] #cl-mac *{font-size:11px !important}
+html[data-cl-ph] #cl-mac button,html[data-cl-ph] #cl-mac input{padding:2px 8px !important;min-height:26px !important;margin:2px !important}
 CL_EOF_PANEL_CSS
 }
 
