@@ -1,9 +1,9 @@
-# Maintainer notes (for K4JLB) - StumpyWare 1.7.17
+# Maintainer notes (for K4JLB) - StumpyWare 1.7.18
 
 Two parts: (A) how the program is built, (B) how to publish an update.
 Friends just download the new installer and run it again; it updates in place.
 
-## A. How StumpyWare 1.7.17 is put together
+## A. How StumpyWare 1.7.18 is put together
 
 **One file does everything.** `install-connect-lookup.sh` contains the web page, the
 background scripts and the service files. Running it writes them to the node. It keeps
@@ -52,6 +52,14 @@ dependence on the history or on an EchoLink module:
 - No node number, login, password or QRZ login of your own goes into any shipped file.
 - GPL-3.0, README credits AllScan, keep the "use at your own risk" notice and the AI note.
 - Plain wording for users. Fewer, batched releases.
+
+**Phone layout (new in 1.7.18).** Everything is under `@media (max-width:700px)` or gated, so a PC is unchanged:
+the page CSS (class `hh` on the "Last 24 hours" heading, search bar and table puts them after the panel;
+`#main` becomes `display:contents`), a small script (rows with no call sign get class `nocall` so the node
+number shows; `#histBody.cap` hides rows after the 10th; the `#histMore` button toggles it) and the panel
+rules in `panel.css`, which apply only under `html[data-cl-ph]` (the page's `dress()` sets that attribute on
+the panel only on a phone-sized screen). `index.php` reads `panel.css` with a 60000-byte limit (was 20000: the
+file passed 20 KB in 1.7.18 and its tail was cut off). Keep `panel.css` below that.
 
 **Towns and EchoLink callsigns (new in 1.7.17).** `names.sh` asks again for a saved name that has no
 town (`peoplelocmiss.txt`, 1 h / 6 h / daily ladder), and for favorites that are not connected now (reads
