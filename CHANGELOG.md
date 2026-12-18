@@ -3,6 +3,13 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-17 (version 1.7.19)
+- Web-app and phone links (names such as K4JLB or W1ABC-P, not plain node numbers) now get the red "keyed"
+  outline in "Connected now" while they transmit. Before, the connect panel's keyed list, which only knows
+  numbered nodes, replaced the node's own list, so these links never lit. Numbered nodes work exactly as
+  before. The page now asks the node for its keyed list four times a second all the time (it already did
+  on nodes without the panel). Nothing else on the page changes.
+
 ## 2026-12-17 (version 1.7.18)
 - Phone layout. On a phone-sized screen only (up to 700 px wide) the page is shorter and tidier; a PC or
   a wide window looks exactly as before (nothing changes above 700 px):
