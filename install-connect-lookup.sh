@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.7.18"
+VERSION="1.7.19"
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
 CUSTOM=/etc/asterisk/custom
@@ -2655,13 +2655,14 @@ function tick(){
   }
 }
 var kt = {}, kfeed = 0;
-function noteKeyed(a){ if (Date.now() - kfeed < 1500) return; var t = Date.now(); for (var j = 0; j < a.length; j++) kt[a[j]] = t; }
+// 1.7.19: while the panel feeds the list, names that are not plain numbers (an app client such as K4JLB) still come from the node's own keyed list: the panel's list only knows numbered links
+function noteKeyed(a){ var fresh = Date.now() - kfeed < 1500, t = Date.now(); for (var j = 0; j < a.length; j++) if (!fresh || !/^[0-9]+$/.test(a[j])) kt[a[j]] = t; }
 // while the node-connect panel is loaded it reports who is keyed, live; the page then follows that exactly (on and off together) instead of its own slower check
-function panelKeyed(a){ var t = Date.now(); kfeed = t; kt = {}; for (var j = 0; j < a.length; j++) kt[a[j]] = t; applyKeyed(); }
+function panelKeyed(a){ var t = Date.now(), old = kt; kfeed = t; kt = {}; for (var k in old) if (!/^[0-9]+$/.test(k) && t - old[k] < 2200) kt[k] = old[k]; for (var j = 0; j < a.length; j++) kt[a[j]] = t; applyKeyed(); }
 function applyKeyed(){ var t = Date.now(); var rows = document.querySelectorAll('#nowBody tr[data-node]'); for (var i = 0; i < rows.length; i++) { var s = kt[rows[i].getAttribute('data-node')]; var on = s !== undefined && t - s < 2200; rows[i].classList.toggle('keyed', on); var m = (rows[i].getAttribute('data-via') || '').match(/^via (\S+)/); var d = m ? kt[m[1]] : undefined; rows[i].classList.toggle('behind', BEHIND && !on && d !== undefined && t - d < 2200); } }
 function pollKeyed(){ fetch('?keyed=1', {cache:'no-store'}).then(function(r){ return r.json(); }).then(function(j){ if (data) { data.keyed = j.keyed; data.kat = Date.now(); } noteKeyed(j.keyed || []); applyKeyed(); }).catch(function(){}); }
 // the extra keyed check is needed unless the panel is reporting who is keyed; while the panel shows this node's own transmitter keyed it is still needed (the panel then reads RX from it)
-function keyedNeeded(){ return Date.now() - kfeed >= 1500 || window.clOwn === true; }
+function keyedNeeded(){ return true; }
 // "Node isn't answering": the page could not reach the node for at least 4 seconds (two or more failed tries, or no answer within 10 seconds),
 // or the node's web page answered but its status service (the live list) has not been updated for more than 30 seconds
 var fails = 0, firstFail = 0, lastOk = 0;
