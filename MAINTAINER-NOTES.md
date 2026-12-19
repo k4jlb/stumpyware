@@ -1,9 +1,9 @@
-# Maintainer notes (for K4JLB) - StumpyWare 1.7.19
+# Maintainer notes (for K4JLB) - StumpyWare 1.7.20
 
 Two parts: (A) how the program is built, (B) how to publish an update.
 Friends just download the new installer and run it again; it updates in place.
 
-## A. How StumpyWare 1.7.19 is put together
+## A. How StumpyWare 1.7.20 is put together
 
 **One file does everything.** `install-connect-lookup.sh` contains the web page, the
 background scripts and the service files. Running it writes them to the node. It keeps
@@ -60,6 +60,25 @@ number shows; `#histBody.cap` hides rows after the 10th; the `#histMore` button 
 rules in `panel.css`, which apply only under `html[data-cl-ph]` (the page's `dress()` sets that attribute on
 the panel only on a phone-sized screen). `index.php` reads `panel.css` with a 60000-byte limit (was 20000: the
 file passed 20 KB in 1.7.18 and its tail was cut off). Keep `panel.css` below that.
+
+**New look (1.7.20).** Display only; the page's data and the node's scripts are unchanged. In `index.php`: the title,
+top bar and summary pills are in `#top` (above `#wrap`); the two lists are `section.card`s (`#cardNow`, `#cardHist`;
+`#hscroll` wraps the 24 h table and makes its heading sticky on a PC); `updSum()` fills the summary pills; the
+"Direct" text is wrapped in `span.pill`; `syncBar()` lines the panel's top bar up with the panel's scroll bar. The
+phone rules (1.7.18) are unchanged apart from flattening the cards. In `panel.css` the whole 1.7.20 block sits just
+before the day-mode block and uses CSS variables `--cl-*` (set in `html` and `html[data-cl-day]`) so night and day
+share one set of rules; everything is gated by `html:not([data-cl-ph])`, so a phone is untouched. The old `#111`
+panel color is now the card color `#161d27`. Hover colors on Connect, Disconnect and Monitor are the last three rules
+(double `#nodeForm#nodeForm` to beat the older mode-tint rules). The new-station flash starts at .36 (night) / .32
+(day) instead of .55 / .5.
+Later in the 1.7.20 work: on a PC the panel's `table.favs` is wrapped by `dress()` in `#cl-favscroll` (the only
+scrolling part; `body` is a flex column of height 100vh, `table.favs{overflow:visible}` is needed for the sticky
+heading, and the Quick actions box is moved back out below it); `syncBar()` also sets the panel's height. A linked
+favorite is detected by the app's own green inline background on `td.nodeNum` (read from the inline style, not the
+computed one); the cell is then made transparent by CSS and a navy tag is drawn with `td.cl-gn::before`, its width
+from `--clw` (digit count). Edit macros is moved next to `#astrestart` into `#cl-botrow` on a PC only. In the page,
+`#cardHist` is a grid on a PC so the search and Clear history boxes (`.histbar`) share the heading line; the Clear
+history box shows only the placeholder "Clear history" there (set by script, Enter starts it as before).
 
 **Towns and EchoLink callsigns (new in 1.7.17).** `names.sh` asks again for a saved name that has no
 town (`peoplelocmiss.txt`, 1 h / 6 h / daily ladder), and for favorites that are not connected now (reads

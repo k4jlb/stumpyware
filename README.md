@@ -154,7 +154,7 @@ curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connec
 ```
 
 Check the download is intact. It should print exactly this:
-`07c3e0a7ebc321282c1495b53f8fd8632e816e3448793999652be7c76b567925`
+`6aecfbab33b1b7800d51de49e972e780bfb25ff08ba0a8d57f593e60bf820e57`
 
 ```
 sha256sum install-connect-lookup.sh
@@ -180,6 +180,31 @@ You can read the whole script in any text editor before running it. It
 contains no passwords and nothing that belongs to anyone else's node; your
 node number is the only thing that is filled in.
 
+## The look of the page (new in 1.7.20)
+
+The page has a cleaner, more professional look. Nothing it shows or does has changed:
+
+- The title line has the version beside it and a green "Live" dot at the right. The
+  day/night switch, the Outline choice and the network map link sit on one bar, and small
+  pills show how many stations are connected, how many are direct, how many come through
+  a link, and how many were connected in the last 24 hours.
+- "Connected now" and "Last 24 hours" are cards with small-capital headings and thin row
+  lines. "Direct" is a small green pill and "So far" is lined up on the right. On a PC
+  the Search box and the Clear history box sit on the same line as the "Last 24 hours"
+  heading (type a node number or All in Clear history and press Enter; it still asks
+  "Are you sure?" first, and only works on Full control). The heading row of the list
+  stays at the top of its box while you scroll.
+- On a PC the panel on the right is drawn as separate cards (connection table and
+  buttons, then Favorites, then Quick actions). The buttons are one even grid. Only the
+  Favorites list scrolls, inside its own box with its heading row kept in view; the
+  connection table and buttons above it stay in place. A favorite that is connected right
+  now shows its node number in white on a small navy tag. Restart Asterisk and a small
+  Edit macros box sit side by side at the bottom.
+- Pointing the mouse at Connect, Disconnect or Monitor fills the whole button green, red
+  or yellow before you click. Local Mon, DTMF and the other buttons keep their plain look.
+- The yellow flash for a station that has just connected is a little softer.
+- A phone keeps the 1.7.18 layout (Connected now, the panel, then Last 24 hours).
+
 ## The panel on the right
 
 The page always shows a panel on the right (below the lists on a narrow screen
@@ -189,11 +214,13 @@ or a phone) where you connect, disconnect, monitor and keep favorites.
   same look and the same buttons everywhere: Connect, Disconnect, Monitor,
   Local Mon, DTMF, the Permanent checkbox, Node Stats and **Restart Asterisk**
   (the last one only on Full control), the node status table, and Favorites
-  (Add, Edit and Delete Favorite, sorted by any column). A faint "SW 1.7.19" in
+  (Add, Edit and Delete Favorite, sorted by any column). A faint "SW 1.7.20" in
   the bottom right corner tells you it is StumpyWare's built-in panel. It uses
   a small service of its own (`connect-lookup-panel.service`) that reads the
   node's status from Asterisk. When you click Connect, Disconnect, Monitor or
-  Local Mon, the button's color fades out after about 5 seconds.
+  Local Mon, the button's color fades out after about 5 seconds. Since 1.7.20, pointing
+  the mouse at Connect, Disconnect or Monitor fills the whole button green, red or yellow
+  before you click (Local Mon, DTMF and the other buttons keep their plain look).
 - **If your node also has the connect app** (the web app where you connect,
   disconnect, monitor and keep favorites), it stays installed and untouched,
   and its own page still works. The two share **one favorites list**: which
