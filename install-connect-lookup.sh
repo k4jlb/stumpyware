@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.7.19"
+VERSION="1.7.20"
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
 CUSTOM=/etc/asterisk/custom
@@ -2183,11 +2183,11 @@ a.nl{color:inherit}
 .mtag{color:#d8c35f;opacity:.75;font-weight:600}
 /* 1.7.14: small orange note under the description of a connected station that has come back 3 or more times in 24 hours */
 .rcn{color:#e08a2e;font-size:.78em;opacity:.9;margin-top:1px}
-/* 1.7.14: a station that connects while the page is open lights its row bright yellow, fading out completely in 8 seconds (colour only, no size change) */
-@keyframes newflash{from{background:rgba(255,215,40,.55)}to{background:rgba(255,215,40,0)}}
+/* 1.7.20: softer than 1.7.14 (start strength .55 -> .36, day .5 -> .32). 1.7.14: a station that connects while the page is open lights its row yellow, fading out completely in 8 seconds (colour only, no size change) */
+@keyframes newflash{from{background:rgba(255,215,40,.36)}to{background:rgba(255,215,40,0)}}
 #nowBody tr.newc{animation:newflash 8s linear backwards;animation-delay:var(--fd,0s)}
 body.day #nowBody tr.newc{animation-name:newflashday}
-@keyframes newflashday{from{background:rgba(235,150,0,.5)}to{background:rgba(235,150,0,0)}}
+@keyframes newflashday{from{background:rgba(235,150,0,.32)}to{background:rgba(235,150,0,0)}}
 @media (prefers-reduced-motion:reduce){#nowBody tr.newc{animation:none}}
 .mtag2{color:#7fc4ff}
 td{font-variant-numeric:tabular-nums}
@@ -2284,6 +2284,100 @@ h2{margin:18px 0 6px}
 .clr #clrQ{overflow-wrap:anywhere}
 .clrmsg{color:#e0b45f;font-size:12px;margin-top:4px;overflow-wrap:anywhere}
 .clrmsg:empty{display:none}
+/* 1.7.20 NEW STYLE (display only; nothing about what is shown or how the node is read changes): darker blue-gray page, cards, small summary pills, tidy table headers, sticky Last 24 hours header on a PC.
+   Colors of meaning are unchanged (red = keyed, green = Direct / So far, orange = reconnect note, yellow = new station). A phone keeps the 1.7.18 layout. */
+body{background:#0f141b}
+th,td{border-bottom-color:#243040}
+th{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#8a97a8;border-bottom:1px solid #324258}
+.optrow{margin:12px 0 0;padding:8px 12px;background:#161d27;border:1px solid #243040;border-radius:10px;gap:6px 18px}
+.optrow label{flex:0 1 auto}
+.nmap{font-size:13px}
+.sumline{display:flex;flex-wrap:wrap;gap:8px 10px;margin:12px 0 0}
+.sumline[hidden]{display:none}
+.chip{background:#161d27;border:1px solid #243040;border-radius:999px;padding:4px 14px;font-size:13px;color:#8a97a8}
+.chip b{color:#e6e6e6;font-size:15px;margin-right:2px}
+.card{background:#161d27;border:1px solid #243040;border-radius:12px;padding:12px 16px 14px;margin:16px 0 0}
+.card h2{margin:0 0 8px}
+.cnt{background:#1f2c3d;color:#e6e6e6;border-radius:999px;padding:1px 9px;font-size:12px;font-weight:600;margin-left:4px;vertical-align:1px}
+.pill{background:rgba(95,224,138,.14);border-radius:999px;padding:1px 10px;font-size:12px;font-weight:600}
+tbody tr:last-child td{border-bottom:0}
+body.wp #panel{background:#161d27;border-color:#243040;border-radius:12px}
+#panelbar{border-bottom-color:#243040}
+#panelf{background:#161d27}
+@media (min-width:701px){
+#cardNow th:nth-child(7),#nowBody td:nth-child(7){text-align:right}
+.hscroll{max-height:68vh;overflow:auto;border-radius:8px}
+.hscroll thead th{position:sticky;top:0;z-index:2;background:#161d27;box-shadow:0 1px 0 #324258}
+}
+@media (max-width:700px){
+.card{background:none;border:0;border-radius:0;padding:0;margin:0}
+.card h2{margin:18px 0 6px}
+#main tr{background:#161d27;border-color:#243040}
+}
+/* 1.7.20-rc2: title line (name, version beside it, live dot at the right), tidy Last 24 hours search row, panel column as separate cards (the panel's own cards are drawn inside it, see panel.css) */
+.hdr{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 14px}
+.hdr h1{margin:0}
+#status.lv::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:#35d07f;box-shadow:0 0 6px #35d07f;margin-right:8px;vertical-align:1px}
+@media (min-width:701px){
+.hdr h1{font-size:22px}
+.hdr #status{margin-left:auto}
+.histbar{flex-wrap:nowrap;align-items:center;gap:8px;margin:0 0 10px}
+.histbar #hsrch{order:-1;flex:1 1 14em;width:auto;min-width:8em;font-size:14px;padding:7px 10px;background:#0f141b;border:1px solid #243040;border-radius:8px}
+.histbar #clrBox{flex:1 1 14em;min-width:0}
+.histbar .clrrow{flex-wrap:nowrap}
+.histbar .clr label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);margin:-1px;padding:0;border:0}
+.histbar .clr input{flex:1 1 auto;width:auto;min-width:0;max-width:none;font-size:14px;padding:7px 10px;background:#0f141b;border:1px solid #243040;border-radius:8px}
+.histbar .clr button{padding:7px 14px;font-size:14px;border-radius:8px;background:#1d2837;border:1px solid #33445a}
+body.wp #panel{background:transparent;border:0;border-radius:0;overflow:visible}
+#panelbar{background:#161d27;border:1px solid #243040;border-bottom:0;border-radius:12px 12px 0 0;padding:10px 16px 4px}
+#panelf{background:transparent}
+}
+@media (max-width:700px){.hdr #status{flex:1 0 100%}}
+/* 1.7.20-rc2: the title, top bar and summary pills run across the whole width above the two columns, so the Connected now card and the panel start level (as in the approved mock) */
+.nmap::after{content:" \2197"}
+@media (min-width:701px){
+#wrap{margin-top:16px}
+#main>.card:first-child{margin-top:0}
+}
+/* 1.7.20-rc6: tighter top of the page, compact Last 24 hours search row with its labels, slightly lighter column headings */
+@media (min-width:701px){
+#wrap{margin-top:12px}
+.optrow{margin-top:8px;padding:6px 12px}
+.sumline{margin-top:8px}
+.chip{padding:3px 14px}
+.histbar{justify-content:flex-start;gap:8px 10px}
+.histbar #hsrch{order:-1;flex:0 0 16em;width:16em;min-width:0}
+.histbar #clrBox{flex:0 0 auto;min-width:0}
+.histbar .clr label{display:none}
+.histbar #clrBtn{display:none}
+.histbar{flex-wrap:wrap}
+.histbar .clr:has(#clrSure:not([hidden])){flex:1 1 100%}
+.histbar .clr:has(#clrSure:not([hidden])) .clrrow{flex-wrap:wrap}
+.histbar .clr input{flex:0 0 16em;width:16em}
+.histbar .clr button{padding:6px 12px;font-size:13px}
+body:not(.day) th{color:#a9b5c5}
+}
+/* 1.7.20-rc6: one alignment: table text starts where the card heading starts; same control height */
+@media (min-width:701px){
+.card th:first-child,.card td:first-child{padding-left:0}
+.card th:last-child,.card td:last-child{padding-right:0}
+.histbar #hsrch,.histbar .clr input,.histbar .clr button{height:32px;box-sizing:border-box;padding-top:0;padding-bottom:0}
+}
+/* 1.7.20-rc6 extras (looks only): digits of equal width so times/durations line up, soft row highlight under the mouse, one blue focus ring on the boxes */
+td,th{font-variant-numeric:tabular-nums}
+@media (min-width:701px){
+#main tbody tr:hover{background:#1b2431}
+body.day #main tbody tr:hover{background:#e9edf1}
+.histbar input:focus,.optrow input[type=text]:focus{outline:none;border-color:#5b9bd5;box-shadow:0 0 0 2px rgba(91,155,213,.25)}
+body.day .histbar input:focus{border-color:#2a6db0;box-shadow:0 0 0 2px rgba(42,109,176,.2)}
+}
+/* 1.7.20-rc7: Search and Clear history boxes sit on the same line as the Last 24 hours heading (PC) */
+@media (min-width:701px){
+#cardHist{display:grid;grid-template-columns:auto 1fr;column-gap:20px;align-items:center}
+#cardHist>h2{grid-column:1;grid-row:1;margin:0 0 8px}
+#cardHist>.histbar{grid-column:2;grid-row:1;margin:0 0 8px;min-width:0}
+#cardHist>:not(h2):not(.histbar){grid-column:1 / -1}
+}
 /* 1.7.4-rc2: light background (the icon): a soft neutral light gray (not pure white) that is easy on the eyes, never pure white; panels and cards a little lighter than the page; the red outline of a transmitting row stays red */
 body.day{background:#e8e8e8;color:#1b1b1b}
 body.day h2{color:#0d3f73}
@@ -2326,6 +2420,22 @@ body.day #main tr.keyed{background:#efd2d2;border-color:#9a3b3b}
 body.day #main tr.behind{border-color:#a56a6a}
 }
 @media (max-width:700px),(pointer:coarse){.clr input{font-size:16px}}
+/* 1.7.20: the new style in the light (day) colors */
+body.day .optrow,body.day .chip,body.day .card{background:#f2f2f2;border-color:#c8c8c8}
+body.day .chip{color:#3a3a3a}
+body.day .chip b{color:#1b1b1b}
+body.day .cnt{background:#dcdcdc;color:#1b1b1b}
+body.day .pill{background:rgba(10,74,30,.12)}
+body.day .hscroll thead th{background:#f2f2f2;box-shadow:0 1px 0 #a8a8a8}
+@media (max-width:700px){body.day .card{background:none;border:0}}
+body.day #status.lv::before{background:#1f8a4a;box-shadow:none}
+@media (min-width:701px){
+body.day .histbar #hsrch,body.day .histbar .clr input{background:#f6f6f6;border-color:#adadad}
+body.day .histbar .clr button{background:#f6f6f6;border-color:#adadad}
+body.day.wp #panel{background:transparent;border:0}
+body.day #panelbar{background:#f2f2f2;border:1px solid #c8c8c8;border-bottom:0}
+body.day #panelf{background:transparent}
+}
 /* 1.7.18: PHONE LAYOUT (screens up to 700 px wide only; nothing below applies to a PC): the connect panel sits between "Connected now" and "Last 24 hours",
    both lists show one slim line per station (call sign and name; the node number when there is no call sign), "Last 24 hours" shows the latest 10 with a
    "Show all" button. The tables' own cells are not changed, only hidden by this style. */
@@ -2354,19 +2464,22 @@ body.day #histMore{background:#f6f6f6;color:#08407a;border-color:#adadad}
 </head>
 <body<?php if ($PANEL !== null) echo ' class="wp"'; ?>>
 <script>try { if (localStorage.getItem('cl-day') === '1') document.body.classList.add('day'); } catch (e) {}</script>
+<div id="top">
+<div class="hdr"><h1><span class="brand">StumpyWare</span> - Node @NODE@</h1><div class="sub" id="ver">Version @VERSION@</div><div class="sub" id="status">Loading...</div></div>
+<div class="opt optrow"><button type="button" id="dayBtn" class="daybtn" aria-label="Switch between a light and a black background" title="Light / black background"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg></button><label><input type="checkbox" id="behindBox">Outline the stations behind a link while that link is transmitting</label><a class="nmap" href="https://stats.allstarlink.org/stats/@NODE@/networkMap" target="_blank" rel="noopener noreferrer" title="AllStarLink stats site">Network map for node @NODE@</a></div>
+<div id="sumLine" class="sumline" hidden></div>
+</div>
 <div id="wrap">
 <div id="main">
-<div class="sub" id="ver">Version @VERSION@</div>
-<h1><span class="brand">StumpyWare</span> - Node @NODE@</h1>
-<div class="sub" id="status">Loading...</div>
-<div class="opt optrow"><button type="button" id="dayBtn" class="daybtn" aria-label="Switch between a light and a black background" title="Light / black background"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg></button><label><input type="checkbox" id="behindBox">Outline the stations behind a link while that link is transmitting</label></div>
-<div class="opt"><a href="https://stats.allstarlink.org/stats/@NODE@/networkMap" target="_blank" rel="noopener noreferrer">Network map for node @NODE@</a> (AllStarLink stats site)</div>
-<h2>Connected now <span id="nowCount"></span></h2>
+<section class="card" id="cardNow">
+<h2>Connected now <span id="nowCount" class="cnt"></span></h2>
 <table>
 <thead><tr><th>Node</th><th>Callsign</th><th>Name</th><th>Connected through</th><th>Description / Location</th><th>Connected at</th><th>So far</th></tr></thead>
 <tbody id="nowBody"></tbody>
 </table>
-<h2 class="hh">Last 24 hours <span id="histCount"></span></h2>
+</section>
+<section class="card hh" id="cardHist">
+<h2 class="hh">Last 24 hours <span id="histCount" class="cnt"></span></h2>
 <div class="histbar hh"><div id="clrBox" class="clr" hidden>
 <div id="clrAsk" class="clrrow"><label for="clrIn">Clear history:</label><input type="text" id="clrIn" maxlength="10" placeholder="Node or All" autocomplete="off" autocapitalize="off" spellcheck="false"><button type="button" id="clrBtn">Clear</button></div>
 <div id="clrSure" class="clrrow" hidden><span id="clrQ"></span><button type="button" id="clrYes">Yes, clear it</button><button type="button" id="clrNo">Cancel</button></div>
@@ -2374,10 +2487,13 @@ body.day #histMore{background:#f6f6f6;color:#08407a;border-color:#adadad}
 </div>
 <input type="search" id="hsrch" class="hsrch" maxlength="20" placeholder="Search node or call" aria-label="Search the last 24 hours by node number or call sign" autocomplete="off" autocapitalize="off" spellcheck="false">
 </div>
+<div class="hscroll" id="hscroll">
 <table class="hh">
 <thead><tr><th>Connected</th><th>Disconnected</th><th>Duration</th><th>Node</th><th>Callsign</th><th>Name</th><th>Description / Location</th></tr></thead>
 <tbody id="histBody"></tbody>
 </table>
+</div>
+</section>
 <button type="button" id="histMore" hidden></button>
 </div>
 <?php if ($PANEL !== null): $pe = htmlspecialchars($PANEL, ENT_QUOTES); ?>
@@ -2460,6 +2576,15 @@ function callCell(s){
 function infoText(s){
   return [s.desc, s.loc].filter(function(x){ return x; }).join(' - ');
 }
+// 1.7.20: the small summary pills above the lists (connected, direct, via a link, in the last 24 hours); display only, made from the same lists
+function updSum(live, hn){
+  var e = $('sumLine'); if (!e) return;
+  var d = 0, v = 0; live.forEach(function(s){ if (s.via === 'Direct') d++; else if (/^via /.test(s.via || '')) v++; });
+  var parts = [[live.length, 'connected'], [d, 'direct'], [v, 'via a link'], [hn, 'in the last 24 hours']];
+  e.replaceChildren();
+  parts.forEach(function(p){ var c = document.createElement('span'); c.className = 'chip'; var b = document.createElement('b'); b.textContent = p[0]; c.appendChild(b); c.appendChild(document.createTextNode(' ' + p[1])); e.appendChild(c); });
+  e.hidden = false;
+}
 var lastSig = '';
 var seenLive = null, flashAt = {};
 // 1.7.15: a private node (node number below 2000) is always left off; a node of 2000 to 9999 with no callsign, name, description or place found is left off both lists (display only, nothing is deleted).
@@ -2504,7 +2629,7 @@ function buildTables(){
     if (s.mon) { var mt = document.createElement('span'); mt.className = (s.mon == 2 ? 'mtag mtag2' : 'mtag'); mt.textContent = '(M)'; mt.title = 'Listen-only connection (monitor)'; nt.appendChild(document.createTextNode(' ')); nt.appendChild(mt); }
     cell(tr, callCell(s));
     cell(tr, s.name || "-");
-    var vv = s.via || "-"; cell(tr, vv, vv === "Direct" ? "live" : "");
+    var vv = s.via || "-"; var vpl = null; if (vv === "Direct") { vpl = document.createElement('span'); vpl.className = 'pill'; vpl.textContent = vv; } cell(tr, vpl || vv, vv === "Direct" ? "live" : "");
     var itd = cell(tr, infoText(s));
     var rcN = backN[String(s.node)] || 0;
     if (rcN >= 3) { var rcd = document.createElement('div'); rcd.className = 'rcn'; rcd.textContent = 'reconnected ' + rcN + ' times in 24 h'; itd.appendChild(rcd); }
@@ -2515,7 +2640,7 @@ function buildTables(){
     tr.setAttribute("data-via", s.via || "");
     nb.appendChild(tr);
   });
-  var hb = $('histBody'); var done = data.sessions.filter(function(s){ return s.end !== null && !bareNode(s, nowT); }); $("nowCount").textContent = "(" + live.length + ")"; $("histCount").textContent = "(" + done.length + ")";
+  var hb = $('histBody'); var done = data.sessions.filter(function(s){ return s.end !== null && !bareNode(s, nowT); }); $("nowCount").textContent = live.length; $("histCount").textContent = done.length; updSum(live, done.length);
   done.sort(function(a, b) { return b.end - a.end; });
   hb.replaceChildren();
   if (!done.length) {
@@ -2570,7 +2695,7 @@ function relabel(full){
     if (full) { wlBlock = false; for (i = 0; i < cs.length; i++) cs[i][0].classList.remove(cs[i][2]); }
     if (mob) { document.body.classList.remove('onel'); document.body.classList.remove('onelt'); }
     if (!mob) {
-      var ovf = function(){ var m = $('main'); return Math.max(document.documentElement.scrollWidth - document.documentElement.clientWidth, m ? m.scrollWidth - m.clientWidth : 0); };
+      var ovf = function(){ var m = $('main'), hs = $('hscroll'); return Math.max(document.documentElement.scrollWidth - document.documentElement.clientWidth, m ? m.scrollWidth - m.clientWidth : 0, hs ? hs.scrollWidth - hs.clientWidth : 0); };   // 1.7.20: the Last 24 hours list scrolls in its own box on a PC, so its sideways overflow counts too
       // one line each for node numbers, callsigns, times, headings: only if that does not make the page scroll sideways more than it does without
       var bd = document.body;
       var rowsH = function(){ var t = 0, rr = document.querySelectorAll('#nowBody tr,#histBody tr'), q; for (q = 0; q < rr.length; q++) t += rr[q].getBoundingClientRect().height; return t; };
@@ -2643,6 +2768,9 @@ function relabel(full){
     }
   } catch (e) {}
 }
+// 1.7.20-rc2: the panel's top bar is as wide as the panel's cards: the width of the panel's own scroll bar (Windows draws a wide one) is taken off its right side
+function syncBar(){ try { var f = $('panelf'), pb = $('panelbar'); if (!f || !pb || !f.contentDocument || !f.contentDocument.documentElement) return; var sb = Math.max(0, f.clientWidth - f.contentDocument.documentElement.clientWidth); if (window.matchMedia && window.matchMedia('(max-width:700px)').matches) sb = 0; var v = sb + 'px'; if (pb.style.marginRight !== v) pb.style.marginRight = v; var pn = $('panel'); if (pn) { var nv = sb ? '-' + v : ''; if (pn.style.marginRight !== nv) pn.style.marginRight = nv; var hv = ''; if (getComputedStyle(pn).position === 'sticky') { var tp = Math.max(16, pn.getBoundingClientRect().top); hv = Math.max(420, window.innerHeight - tp - 16) + 'px'; } if (pn.style.height !== hv) pn.style.height = hv; } } catch (e) {} }
+window.addEventListener('resize', syncBar); window.addEventListener('scroll', syncBar, {passive: true}); setInterval(syncBar, 1500); (function(){ var f = document.getElementById('panelf'); if (f) f.addEventListener('load', function(){ syncBar(); setTimeout(syncBar, 600); }); })();
 var wlTimer = 0;
 window.addEventListener('resize', function(){ if (wlTimer) return; wlTimer = setTimeout(function(){ wlTimer = 0; if (!document.hidden) relabel(true); }, 150); });
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(function(){ if (!document.hidden) relabel(true); });
@@ -2669,7 +2797,7 @@ var fails = 0, firstFail = 0, lastOk = 0;
 // 1.7.1: the page sends back the short mark (v) of the last full answer it got; when nothing but the clock changed the node answers only
 // {"same":1, now, liveAge} and the page uses its saved copy of that last answer (lastTxt), so the same list is not sent again every 3 seconds
 var lastTxt = '', lastV = '';
-function setStatus(t, bad){ var e = $('status'); e.textContent = t; e.classList.toggle('warn', !!bad); }
+function setStatus(t, bad){ var e = $('status'); e.textContent = t; e.classList.toggle('warn', !!bad); e.classList.toggle('lv', /^Live/.test(t)); }
 function poll(){
   var ac = typeof AbortController === 'function' ? new AbortController() : null;
   var to = ac ? setTimeout(function(){ ac.abort(); }, 10000) : 0;
@@ -2749,6 +2877,8 @@ function poll(){
     // 1.7.4: the white background of the page (the small icon) also lights up the panel (its CSS has matching html[data-cl-day] rules)
     var dy = document.body.classList.contains('day');
     if (d.documentElement.hasAttribute('data-cl-day') !== dy) { if (dy) d.documentElement.setAttribute('data-cl-day', '1'); else d.documentElement.removeAttribute('data-cl-day'); }
+    // 1.7.20-rc4: the Favorites table sits in its own box (#cl-favscroll) so only that list scrolls (on a PC; a phone keeps its layout, the box is then a plain wrapper); the Quick actions box is kept below the wrapper
+    try { var ftw = d.querySelector('table.favs'); if (ftw && ftw.parentNode && ftw.parentNode.id !== 'cl-favscroll') { var fw = d.createElement('div'); fw.id = 'cl-favscroll'; ftw.parentNode.insertBefore(fw, ftw); fw.appendChild(ftw); } var fw2 = d.getElementById('cl-favscroll'), mb2 = d.getElementById('cl-mac'); if (fw2 && mb2 && mb2.parentNode === fw2) fw2.parentNode.insertBefore(mb2, fw2.nextSibling); } catch (e) {}
     if (rx.length || PANELREMOVE.length || pfn) { swap(d); strip(d); extra(d); if (!d.documentElement.getAttribute('data-cl-w')) { d.documentElement.setAttribute('data-cl-w', '1'); try { new MutationObserver(function(){ swap(d); strip(d); extra(d); }).observe(d.documentElement, {childList:true, subtree:true, characterData:true}); } catch (e) {} } }
   }
   if (PANELCSS || rx.length || PANELREMOVE.length || pfn) { setInterval(dress, 100); f.addEventListener('load', dress); }
@@ -2838,6 +2968,10 @@ function poll(){
     try { $('clrNo').focus(); } catch (e) {}
   }
   $('clrBtn').addEventListener('click', start);
+  // 1.7.20-rc7 (PC): the box just says "Clear history"; type a node number or All and press Enter (the "Are you sure?" question still comes first). A phone keeps the label and the Clear button.
+  (function(){ var mq = window.matchMedia ? window.matchMedia('(min-width:701px)') : null, ph0 = inp.placeholder;
+    function pl(){ if (mq && mq.matches) { inp.placeholder = 'Clear history'; inp.title = 'Type a node number or the word All, then press Enter'; inp.setAttribute('aria-label', 'Clear history: type a node number or All, then press Enter'); } else { inp.placeholder = ph0; inp.title = ''; } }
+    pl(); if (mq && mq.addEventListener) mq.addEventListener('change', pl); })();
   inp.addEventListener('keydown', function(e){ if (e.key === 'Enter') { e.preventDefault(); start(); } });
   $('clrNo').addEventListener('click', function(){ if (!busy) back(); });
   $('clrYes').addEventListener('click', function(){
@@ -2941,34 +3075,34 @@ put() {
 
 emit_panel_css() { cat <<'CL_EOF_PANEL_CSS'
 /* Restyles the right-hand panel to match the StumpyWare page: black, same fonts and colors. */
-html,body{background:#111 !important;color:#e6e6e6 !important;font:15px system-ui,sans-serif !important;scrollbar-color:#555 #111 !important}
+html,body{background:#161d27 !important;color:#e6e6e6 !important;font:15px system-ui,sans-serif !important;scrollbar-color:#555 #161d27 !important}
 a{color:#7cc4ff !important}
-::-webkit-scrollbar{background:#111 !important}
+::-webkit-scrollbar{background:#161d27 !important}
 ::-webkit-scrollbar-thumb{background:#555 !important}
-header{background:#111 !important;color:#9ecbff !important;border-bottom:1px solid #2a2a2a !important;border-radius:0 !important;font-size:0 !important}
+header{background:#161d27 !important;color:#9ecbff !important;border-bottom:1px solid #243040 !important;border-radius:0 !important;font-size:0 !important}
 header a,header small{font-size:15px !important;margin-right:12px !important}
 /* the top line keeps only the version and node title (the app's name is not shown): no login, logout, settings, users, touch screen or update links */
 header a.logo,header a[href*="/user/"],header a[href*="/cfg/"],header a[href*="/simple/"],header a[href*="github.com"]{display:none !important}
 h1,h2,h3{color:#9ecbff !important}
-table.favs thead tr,table.grid thead tr{background:#111 !important}
+table.favs thead tr,table.grid thead tr{background:#161d27 !important}
 table.favs th,table.grid th{color:#999 !important;font-weight:600 !important;font-size:13px !important}
-table.favs td,table.grid td,table.favs th,table.grid th{border-bottom:1px solid #2a2a2a !important}
+table.favs td,table.grid td,table.favs th,table.grid th{border-bottom:1px solid #243040 !important}
 table.favs tbody tr:hover,table.grid tbody tr:hover{background:#1c1c1c !important}
-table.grid tr.gColor td{background:#111 !important}
-a.menu{background:#111 !important;color:#7cc4ff !important;border:1px solid #2a2a2a !important;border-radius:3px !important}
+table.grid tr.gColor td{background:#161d27 !important}
+a.menu{background:#161d27 !important;color:#7cc4ff !important;border:1px solid #243040 !important;border-radius:3px !important}
 a.menu:hover{background:#1c1c1c !important;text-decoration:underline !important}
 input[type=text],input[type=number],input[type=password],select,textarea{background:#1c1c1c !important;color:#e6e6e6 !important;border:1px solid #333 !important}
 input[type=button],input[type=submit],button,.button1{background:#222 !important;color:#e6e6e6 !important;border:1px solid #333 !important;border-radius:3px !important}
 input[type=button]:hover,input[type=submit]:hover,button:hover,.button1:hover{background:#333 !important}
-pre{background:#161616 !important;color:#e6e6e6 !important;border:1px solid #2a2a2a !important}
-.favEditPanel{background:#111 !important;border:1px solid #444 !important}
+pre{background:#161616 !important;color:#e6e6e6 !important;border:1px solid #243040 !important}
+.favEditPanel{background:#161d27 !important;border:1px solid #444 !important}
 /* the program's own logo and its outside links are not shown in this panel */
 img[src*="lscan" i],a[href*="lscan.info" i],a[href*="facebook" i],a[href*="idgsd" i]{display:none !important}
 /* nothing under the favorites list: file chooser, system details, temperature, Node Stats button and outside links */
 form:has(#_favsfile),#_favsfile,label[for="_favsfile"],#scanmsg,#statmsg,#cputemp,.m5,input[value="Node Stats"]{display:none !important}
 /* Connection Status table, node entry box and Favorites table: same width, about 0.4 inch of space on each side */
 table.grid,table.favs,#nodeForm{box-sizing:border-box !important;width:calc(100% - 0.8in) !important;max-width:none !important;margin-left:0.4in !important;margin-right:0.4in !important}
-#nodeForm fieldset{box-sizing:border-box !important;width:100% !important;margin:0 !important;border:1px solid #2a2a2a !important;border-radius:3px !important}
+#nodeForm fieldset{box-sizing:border-box !important;width:100% !important;margin:0 !important;border:1px solid #243040 !important;border-radius:3px !important}
 /* bigger, easier-to-hit controls */
 #nodeForm input[type=text]{font-size:18px !important;padding:8px 10px !important;width:7.5em !important;margin:4px !important}
 #nodeForm input[type=button],#nodeForm input[type=submit],#nodeForm button{font-size:16px !important;padding:10px 16px !important;min-height:44px !important;margin:4px !important;cursor:pointer !important}
@@ -3011,11 +3145,13 @@ table.favs td.cl-fo{box-shadow:inset 0 0 0 2px #a63636 !important}
 /* the Favorites Rx% column (6th) is hidden; it stays in the page, so the app's own script that fills it and LCnt keeps working */
 table.favs tr > :nth-child(6){display:none !important}
 /* a favorite that has not transmitted in the last 10 minutes: no red at all, just the plain row color */
-table.favs td.cl-fn{background-image:linear-gradient(#111,#111) !important}
+table.favs td.cl-fn{background-image:linear-gradient(#161d27,#161d27) !important}
 table.favs tbody tr:hover td.cl-fn{background-image:linear-gradient(#1c1c1c,#1c1c1c) !important}
 /* node numbers (Favorites list and Node Connection table): the same green as the So far times on the page (#5fe08a); a linked favorite's lit cell uses a dark fill of that same green, fading with the app's own fade */
 td.nodeNum,td.nodeNum a{color:#5fe08a !important}
-table.favs td.cl-gn{background-image:linear-gradient(var(--clgn,#14402a),var(--clgn,#14402a)) !important}
+table.favs td.cl-gn{background-image:none !important;background-color:transparent !important;position:relative;isolation:isolate}
+table.favs td.cl-gn::before{content:"";position:absolute;left:2px;top:50%;transform:translateY(-50%);height:20px;width:calc(var(--clw,6) * 1ch + 12px);border-radius:5px;background:var(--clgn,#143460);z-index:-1}
+table.favs td.nodeNum.cl-gn,table.favs td.nodeNum.cl-gn a{color:#e3eefb !important}
 /* 1.7.1: button outlines of the built-in panel only (body:has(#sw-mark) is true only on the built-in panel page, never on the AllScan panel):
    Connect double green, Disconnect double red, Monitor and Local Mon single amber (a little less bright than in rc3/rc4; 1.7.1-rc8: Local Mon a little more orange); Permanent sits beside DTMF */
 body:has(#sw-mark) #nodeForm input[data-a="connect"]{border:3px double #36a465 !important}
@@ -3053,6 +3189,103 @@ table.favs td.nodeNum.cl-fmr{background-image:linear-gradient(#6a5014,#6a5014) !
 table.favs td.nodeNum.cl-fml{background-image:linear-gradient(#724a14,#724a14) !important}
 body:has(#sw-mark) #cl-permwrap{margin-left:14px !important;vertical-align:middle !important}
 body:has(#sw-mark) #cl-echo-note{margin:2px 0 0 !important}
+/* 1.7.20-rc2 NEW STYLE of the panel (PC only; a phone, which has data-cl-ph, keeps its 1.7.18 layout): the top part (title, connection table, buttons) is one card, the Favorites list a second card, the Quick actions box a third;
+   buttons in one even grid; table headings in small capitals with thin row lines. Colors of meaning (red keyed, green linked, mode tints on the buttons) are untouched. */
+html{--cl-card:#161d27;--cl-line:#243040;--cl-bg:#0f141b;--cl-hov:#1b2431;--cl-btnbg:#1d2837;--cl-btnbd:#33445a;--cl-txt:#e6e6e6;--cl-inp:#0f141b;--cl-g:#2a8a5a;--cl-gt:#35d07f;--cl-r:#a04545;--cl-rt:#ff8a8a;--cl-a:#9a7b2c;--cl-at:#f2c94c;--cl-gh:#27824f;--cl-rh:#b03f3f;--cl-ah:#a9831f;--cl-hh:#fff;--cl-ahh:#fff}
+html[data-cl-day]{--cl-card:#f2f2f2;--cl-line:#c8c8c8;--cl-bg:#e8e8e8;--cl-hov:#e2e2e2;--cl-btnbg:#f6f6f6;--cl-btnbd:#adadad;--cl-txt:#1b1b1b;--cl-inp:#f6f6f6;--cl-g:#1f6b3a;--cl-gt:#0a4a1e;--cl-r:#8f1212;--cl-rt:#8f1212;--cl-a:#8a6414;--cl-at:#6b4500;--cl-gh:#2f8f5b;--cl-rh:#c14d4d;--cl-ah:#e0b63a;--cl-hh:#fff;--cl-ahh:#1b1b1b}
+html:not([data-cl-ph]){overflow:hidden !important}
+html:not([data-cl-ph])::-webkit-scrollbar,html:not([data-cl-ph]) ::-webkit-scrollbar{width:8px !important}
+html:not([data-cl-ph]),html:not([data-cl-ph]) body{background:var(--cl-bg) !important}
+html:not([data-cl-ph]) body{padding:0 !important;margin:0 !important;max-width:none !important;min-width:0 !important;text-align:left !important}
+html:not([data-cl-ph]) body>br,html:not([data-cl-ph]) body h2.cl-sec{display:none !important}
+html:not([data-cl-ph]) body header{display:flex !important;width:100% !important;box-sizing:border-box !important;background:var(--cl-card) !important;border:1px solid var(--cl-line) !important;border-top:0 !important;border-bottom:0 !important;border-radius:0 !important;padding:2px 16px 8px !important}
+html:not([data-cl-ph]) body .twrap{display:block !important;width:100% !important;box-sizing:border-box !important;background:var(--cl-card) !important;border:1px solid var(--cl-line) !important;border-top:0 !important;border-radius:0 0 12px 12px !important;padding:0 16px 8px !important}
+html:not([data-cl-ph]) body .twrap:has(~ #nodeForm){border-bottom:0 !important;border-radius:0 !important}
+html:not([data-cl-ph]) body table.grid{width:100% !important;min-width:0 !important;margin:0 !important;border-radius:0 !important;overflow:visible !important}
+html:not([data-cl-ph]) body table.grid thead tr:first-child{display:none !important}
+html:not([data-cl-ph]) body table tr th,html:not([data-cl-ph]) body table tr td{border-left:0 !important;border-right:0 !important;border-top:0 !important;border-radius:0 !important;border-bottom:1px solid var(--cl-line) !important;text-align:left}
+html:not([data-cl-ph]) body table.favs tbody tr:last-child td{border-bottom:0 !important}
+html:not([data-cl-ph]) body table.favs th,html:not([data-cl-ph]) body table.grid th{text-transform:uppercase !important;letter-spacing:.06em !important;font-size:11px !important;font-weight:600 !important;padding:8px !important}
+html:not([data-cl-ph]) body table.favs td,html:not([data-cl-ph]) body table.grid td{padding:5px 8px !important}
+html:not([data-cl-ph]) body table.favs tr>:first-child,html:not([data-cl-ph]) body table.grid tr>:first-child{padding-left:12px !important}
+html:not([data-cl-ph]) body table.favs tr>:last-child,html:not([data-cl-ph]) body table.grid tr>:last-child{padding-right:12px !important}
+html:not([data-cl-ph]) body table.favs thead tr,html:not([data-cl-ph]) body table.grid thead tr,html:not([data-cl-ph]) body table.grid tr.gColor td{background:var(--cl-card) !important}
+html:not([data-cl-ph]) body table.favs tbody tr:hover,html:not([data-cl-ph]) body table.grid tbody tr:hover{background:var(--cl-hov) !important}
+html:not([data-cl-ph]) body table.favs td.cl-fn{background-image:linear-gradient(var(--cl-card),var(--cl-card)) !important}
+html:not([data-cl-ph]) body table.favs tbody tr:hover td.cl-fn{background-image:linear-gradient(var(--cl-hov),var(--cl-hov)) !important}
+html:not([data-cl-ph]) body form#nodeForm{display:block !important;width:100% !important;max-width:none !important;margin:0 !important;box-sizing:border-box !important;background:var(--cl-card) !important;border:1px solid var(--cl-line) !important;border-top:0 !important;border-radius:0 0 12px 12px !important}
+html:not([data-cl-ph]) body #nodeForm#nodeForm fieldset{display:grid !important;grid-template-columns:repeat(auto-fill,minmax(max(96px,calc((100% - 32px) / 5)),1fr));gap:8px;align-items:center;width:100% !important;margin:0 !important;box-sizing:border-box !important;border:0 !important;border-radius:0 !important;padding:6px 16px 16px !important;background:none !important}
+html:not([data-cl-ph]) body #nodeForm#nodeForm fieldset>br{display:none !important}
+html:not([data-cl-ph]) body #nodeForm#nodeForm input[type=text]#node{width:100% !important;height:38px !important;box-sizing:border-box !important;margin:0 !important;padding:0 8px !important;font-size:15px !important;background:var(--cl-inp) !important;border:1px solid var(--cl-line) !important;border-radius:8px !important}
+html:not([data-cl-ph]) body #nodeForm#nodeForm input[type=button],html:not([data-cl-ph]) body #nodeForm#nodeForm input[type=submit],html:not([data-cl-ph]) body #nodeForm#nodeForm button{width:100% !important;height:38px !important;min-height:38px !important;box-sizing:border-box !important;margin:0 !important;padding:0 4px !important;font-size:13.5px !important;font-weight:500 !important;white-space:nowrap !important;color:var(--cl-txt) !important;border:1px solid var(--cl-btnbd) !important;border-radius:8px !important;cursor:pointer}
+html:not([data-cl-ph]) body #nodeForm input[type=button],html:not([data-cl-ph]) body #nodeForm input[type=submit],html:not([data-cl-ph]) body #nodeForm button{background:var(--cl-btnbg) !important}
+html:not([data-cl-ph]) body #nodeForm#nodeForm :is([data-a="connect"],input[type=button][value="Connect"]){border-color:var(--cl-g) !important;color:var(--cl-gt) !important}
+html:not([data-cl-ph]) body #nodeForm#nodeForm :is([data-a="disconnect"],input[type=button][value="Disconnect"]){border-color:var(--cl-r) !important;color:var(--cl-rt) !important}
+html:not([data-cl-ph]) body #nodeForm#nodeForm :is([data-a="monitor"],input[type=button][value="Monitor"]){border-color:var(--cl-a) !important;color:var(--cl-at) !important}
+html:not([data-cl-ph]) body #nodeForm#nodeForm #cl-permwrap{display:flex !important;align-items:center;justify-content:center;gap:6px;margin:0 !important;vertical-align:baseline !important;white-space:nowrap}
+html:not([data-cl-ph]) body #nodeForm#nodeForm #cl-permwrap label{font-size:13px !important}
+html:not([data-cl-ph]) body #nodeForm#nodeForm input[type=checkbox]{transform:none !important;margin:0 !important}
+html:not([data-cl-ph]) body #nodeForm#nodeForm #cl-echo-note{grid-column:1/-1;margin:2px 0 0 !important;text-align:left !important;font-size:12px}
+html:not([data-cl-ph]) body>h2:has(+ #cl-favscroll),html:not([data-cl-ph]) body>h2:has(+ table.favs){margin:16px 0 0 !important;padding:12px 16px 8px !important;background:var(--cl-card);border:1px solid var(--cl-line);border-bottom:0;border-radius:12px 12px 0 0;text-align:left;font-style:normal !important;font-size:16px;color:#9ecbff !important;font-weight:700}
+html:not([data-cl-ph]) body table.favs{overflow:visible !important;display:table !important;width:100% !important;max-width:none !important;margin:0 !important;box-sizing:border-box !important;background:none;border:0 !important;border-radius:0 !important}
+html:not([data-cl-ph]) body #cl-mac{width:100% !important;margin:16px 0 0 !important;border-radius:12px !important;background:var(--cl-card) !important}
+/* 1.7.20-rc3: pointing the mouse at Connect, Disconnect or Monitor fills the whole button green, red or yellow before any click (Local Mon and the other buttons keep their plain hover) */
+html:not([data-cl-ph]) body #nodeForm#nodeForm :is([data-a="connect"],input[type=button][value="Connect"]):hover{background:var(--cl-gh) !important;border-color:var(--cl-gh) !important;color:var(--cl-hh) !important}
+html:not([data-cl-ph]) body #nodeForm#nodeForm :is([data-a="disconnect"],input[type=button][value="Disconnect"]):hover{background:var(--cl-rh) !important;border-color:var(--cl-rh) !important;color:var(--cl-hh) !important}
+html:not([data-cl-ph]) body #nodeForm#nodeForm :is([data-a="monitor"],input[type=button][value="Monitor"]):hover{background:var(--cl-ah) !important;border-color:var(--cl-ah) !important;color:var(--cl-ahh) !important}
+/* 1.7.20-rc4: only the Favorites list scrolls (its heading row stays in view); the top part (connection table, buttons) stays in place and grows; the Quick actions box stays below */
+html:not([data-cl-ph]) body{display:flex !important;flex-direction:column;height:100vh !important;overflow-y:auto !important;overflow-x:hidden !important;box-sizing:border-box !important}
+html:not([data-cl-ph]) body>*{flex:0 0 auto}
+html:not([data-cl-ph]) body>#cl-favscroll{flex:1 1 auto;min-height:150px;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;background:var(--cl-card);border:1px solid var(--cl-line);border-top:0;border-radius:0 0 12px 12px}
+html:not([data-cl-ph]) body>#cl-favscroll table.favs thead th{position:sticky;top:0;z-index:2;background:var(--cl-card) !important;box-shadow:0 1px 0 var(--cl-line)}
+html:not([data-cl-ph]) body>input.small{align-self:flex-start;margin:8px 16px 0}
+html:not([data-cl-ph]) body>#cl-mac{margin-bottom:8px !important}
+
+/* 1.7.20-rc6: Edit macros: its own small button, same size and style as Restart Asterisk, right beside it (PC) */
+html:not([data-cl-ph]) body>#cl-botrow{display:inline-grid;grid-auto-flow:column;grid-auto-columns:1fr;align-self:flex-start;align-items:stretch;gap:8px;margin:8px 16px 0}
+html:not([data-cl-ph]) #cl-botrow>input.small{margin:0 !important;width:auto !important}
+html:not([data-cl-ph]) #cl-botrow a.cl-mac-edit{display:block;box-sizing:border-box;margin:0;padding:1px 6px;font:11px/13.75px Verdana,Arial,Helvetica,sans-serif !important;text-align:center;white-space:nowrap;background:#222 !important;color:#e6e6e6 !important;border:1px solid #333;border-radius:3px;cursor:pointer;text-decoration:none}
+html:not([data-cl-ph]) #cl-botrow a.cl-mac-edit:hover{background:#2c2c2c !important}
+html:not([data-cl-ph]) #cl-botrow a.cl-mac-edit.off{color:#777 !important;cursor:not-allowed}
+html:not([data-cl-ph]) #cl-mac .cl-mac-edrow:empty{display:none}
+/* 1.7.20-rc5: thin silver line between the connection table and the Node#/Connect/Disconnect/Monitor buttons */
+html:not([data-cl-ph]) body form#nodeForm{position:relative}
+html:not([data-cl-ph]) body form#nodeForm::before{content:"";position:absolute;top:0;left:16px;right:16px;height:1px;background:#8d99a8;opacity:.75}
+html[data-cl-day]:not([data-cl-ph]) body form#nodeForm::before{background:#9aa4af;opacity:1}
+html[data-cl-day] #cl-botrow a.cl-mac-edit{background:#f6f6f6 !important;color:#1b1b1b !important;border-color:#adadad !important}
+html[data-cl-day] #cl-botrow a.cl-mac-edit:hover{background:#e8e8e8 !important}
+html[data-cl-day] #cl-botrow a.cl-mac-edit.off{color:#777 !important}
+/* 1.7.20-rc6: Favorites heading left and blue like the others; Description left, # Links centered; lighter headings; Quick actions in one neat row */
+html[data-cl-day] body>h2:has(+ #cl-favscroll),html[data-cl-day] body>h2:has(+ table.favs){color:#0d3f73 !important}
+html:not([data-cl-ph]) body table.favs th:nth-child(4),html:not([data-cl-ph]) body table.favs td:nth-child(4){text-align:left !important}
+html:not([data-cl-ph]) body table.favs th:last-child,html:not([data-cl-ph]) body table.favs td:last-child{text-align:center !important}
+html:not([data-cl-ph]):not([data-cl-day]) body table.favs th,html:not([data-cl-ph]):not([data-cl-day]) body table.grid th{color:#a9b5c5 !important}
+html:not([data-cl-ph]) body #cl-mac{display:flex !important;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:2px 14px;padding:6px 14px !important}
+html:not([data-cl-ph]) #cl-mac .cl-mac-lab{margin:0 !important;flex:0 0 auto}
+html:not([data-cl-ph]) #cl-mac .cl-mac-edrow{margin:0 !important;flex:0 0 auto}
+html:not([data-cl-ph]) #cl-mac .cl-mac-note{margin:0 !important;flex:1 1 auto;text-align:right}
+html:not([data-cl-ph]) #cl-mac .cl-mac-row{flex:1 1 100%;order:3;margin-top:4px}
+html:not([data-cl-ph]) #cl-mac .cl-mac-row:empty{display:none}
+/* 1.7.20-rc6: one alignment, one corner radius for buttons, one border color for the three cards */
+html:not([data-cl-ph]) body .twrap table.grid tr>:first-child{padding-left:0 !important}
+html:not([data-cl-ph]) body .twrap table.grid tr>:last-child{padding-right:0 !important}
+html:not([data-cl-ph]) body table.favs tr>:first-child{padding-left:16px !important}
+html:not([data-cl-ph]) body table.favs tr>:last-child{padding-right:16px !important}
+html:not([data-cl-ph]) body #nodeForm#nodeForm :is(input[type=button],input[type=submit],button,input[type=text]#node){border-radius:8px !important}
+html:not([data-cl-ph]) #cl-botrow>input.small,html:not([data-cl-ph]) #cl-botrow a.cl-mac-edit{border-radius:6px !important}
+html:not([data-cl-ph]) body #cl-mac,html[data-cl-day]:not([data-cl-ph]) body #cl-mac{border-color:var(--cl-line) !important}
+/* 1.7.20-rc6 extras (looks only) */
+html:not([data-cl-ph]) body table.favs td,html:not([data-cl-ph]) body table.grid td{font-variant-numeric:tabular-nums}
+html:not([data-cl-ph]) body #nodeForm input[type=text]:focus{outline:none !important;border-color:#5b9bd5 !important;box-shadow:0 0 0 2px rgba(91,155,213,.25)}
+html[data-cl-day]:not([data-cl-ph]) body #nodeForm input[type=text]:focus{border-color:#2a6db0 !important}
+/* 1.7.20-rc7: quiet gray lines (orange means "reconnect" elsewhere), same row height in both tables, Restart Asterisk / Edit macros dressed like the other panel buttons */
+html:not([data-cl-ph]) #cl-mac .cl-mac-note{color:#8a97a8 !important}
+html[data-cl-day]:not([data-cl-ph]) #cl-mac .cl-mac-note{color:#5f6b7a !important}
+html:not([data-cl-ph]) body #nodeForm#nodeForm #cl-echo-note{font-size:11px !important;color:#7d8998 !important}
+html[data-cl-day]:not([data-cl-ph]) body #nodeForm#nodeForm #cl-echo-note{color:#6b7480 !important}
+html:not([data-cl-ph]) body table.favs td,html:not([data-cl-ph]) body table.grid td{line-height:18px !important}
+html:not([data-cl-ph]) #cl-botrow>input.small,html:not([data-cl-ph]) #cl-botrow a.cl-mac-edit{border-radius:8px !important;border-color:var(--cl-btnbd) !important;background:var(--cl-btnbg) !important;color:var(--cl-txt) !important}
+html:not([data-cl-ph]) #cl-botrow a.cl-mac-edit:hover,html:not([data-cl-ph]) #cl-botrow>input.small:hover{background:var(--cl-hov) !important}
 /* 1.7.4-rc2: light background (the page sets data-cl-day on this panel while its day / night icon is on "light"): the same panel in soft neutral light gray colors, never pure white */
 html[data-cl-day],html[data-cl-day] body{background:#e8e8e8 !important;color:#1b1b1b !important;scrollbar-color:#adadad #e8e8e8 !important}
 html[data-cl-day] ::-webkit-scrollbar{background:#e8e8e8 !important}
@@ -3290,17 +3523,18 @@ if (need.length && !E.busy) {
   for (var z = 0; z < nc2.length; z++) {
     var d = nc2[z], gcol = '';
     try {
-      var m2 = (w.getComputedStyle(d).backgroundColor || '').match(/rgba?\(([^)]+)\)/);
+      var m2 = (d.style.backgroundColor || w.getComputedStyle(d).backgroundColor || '').match(/rgba?\(([^)]+)\)/);
       if (m2) {
         var p2 = m2[1].split(/[ ,\/]+/).map(Number), a2 = p2.length > 3 ? p2[3] : 1;
         if (a2 > 0.05 && p2[1] > p2[0] + 10) {
           var t2 = Math.max(0, Math.min(1, (p2[1] * a2 - 30) / 90));
-          gcol = 'rgb(' + Math.round(16 + t2 * 14) + ',' + Math.round(40 + t2 * 52) + ',' + Math.round(26 + t2 * 30) + ')';
+          gcol = 'rgb(' + Math.round(12 + t2 * 8) + ',' + Math.round(28 + t2 * 26) + ',' + Math.round(50 + t2 * 48) + ')';   // 1.7.20-rc7: muted dark blue (was dark green), same fade
         }
       }
     } catch (e) {}
     if (d.classList.contains('cl-gn') !== (gcol !== '')) d.classList.toggle('cl-gn', gcol !== '');
     if (gcol && d.style.getPropertyValue('--clgn') !== gcol) d.style.setProperty('--clgn', gcol);
+    if (gcol) { var wl = String((d.textContent || '').trim().length || 6); if (d.style.getPropertyValue('--clw') !== wl) d.style.setProperty('--clw', wl); }
   }
 })();
 // The app's Node Connection table learns who is transmitting the moment it happens; hand its keyed rows to the page's red outline, so both sides switch on and off together.
@@ -3480,8 +3714,23 @@ emit_panel_macros() { cat <<'CL_EOF_PANEL_MACROS'
     // 1.7.4-rc2: the whole Quick actions box (title, Edit macros link and the buttons) is BELOW the Favorites list, so a button is never pressed by accident; nothing of it is above Favorites
     var ft = doc.getElementById('favs') || doc.querySelector('table.favs') || anchor.nextElementSibling;
     if (ft === box) ft = box.previousElementSibling;
+    if (ft && ft.parentNode && ft.parentNode.id === 'cl-favscroll') ft = ft.parentNode;   // 1.7.20-rc4: the box goes below the scrolling Favorites box, not inside it
     if (ft && ft.parentNode) { if (box.parentNode !== ft.parentNode || box.previousSibling !== ft) ft.parentNode.insertBefore(box, ft.nextSibling); }
     else if (box.parentNode) box.parentNode.removeChild(box);
+    // 1.7.20-rc7: on a PC the small "Edit macros" link sits on the same line as the Restart Asterisk button (phone and read-only keep it in the Quick actions box)
+    try {
+      var ea0 = doc.querySelector('a.cl-mac-edit'), rb0 = doc.getElementById('astrestart'), br0 = doc.getElementById('cl-botrow'), ph0 = doc.documentElement.hasAttribute('data-cl-ph');
+      if (ea0 && rb0 && !ph0) {
+        if (!br0) { br0 = doc.createElement('div'); br0.id = 'cl-botrow'; rb0.parentNode.insertBefore(br0, rb0); }
+        if (rb0.parentNode !== br0) br0.appendChild(rb0);
+        if (ea0.parentNode !== br0) br0.appendChild(ea0);
+        if (br0.previousSibling !== box && box.parentNode === br0.parentNode) box.parentNode.insertBefore(br0, box.nextSibling);
+      } else if (ea0 && ph0 && br0 && ea0.parentNode === br0) {
+        var er0 = box.querySelector('.cl-mac-edrow'); if (er0) er0.appendChild(ea0);
+        if (rb0 && rb0.parentNode === br0) { br0.parentNode.insertBefore(rb0, br0); }
+        br0.parentNode.removeChild(br0);
+      }
+    } catch (e) {}
     var say = function (t, keep) {
       var n = box.querySelector('.cl-mac-note'); if (!n) return;
       n.textContent = t || ''; clearTimeout(M.tm);
@@ -3619,7 +3868,7 @@ emit_panel_macros() { cat <<'CL_EOF_PANEL_MACROS'
     var sig = JSON.stringify([full, !!st.switch, M.busy, st.node, list]);
     if (box.__sig === sig) return;
     box.__sig = sig;
-    var lb = box.querySelector('.cl-mac-ttl'), rw = box.querySelector('.cl-mac-row'), el = box.querySelector('.cl-mac-edit');
+    var lb = box.querySelector('.cl-mac-ttl'), rw = box.querySelector('.cl-mac-row'), el = doc.querySelector('a.cl-mac-edit') || box.querySelector('.cl-mac-edit');
     var lt = 'Quick actions for node ' + String(st.node || '');
     if (lb.textContent !== lt) lb.textContent = lt;
     el.classList.toggle('off', !full);

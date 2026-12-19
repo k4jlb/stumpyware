@@ -3,6 +3,28 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-19 (version 1.7.20)
+- New look, display only (nothing the page shows or does changed): the title line has the version beside it and
+  a green Live dot; the day/night switch, Outline choice and network map link are on one bar; small pills show
+  connected, direct, via a link and last 24 hours counts; "Connected now" and "Last 24 hours" are cards with
+  small-capital headings and thin row lines; "Direct" is a small green pill; "So far" is lined up on the right.
+  On a PC the Search and Clear history boxes sit on the "Last 24 hours" heading line, and the list's heading row
+  stays at the top of its box while you scroll. The new-station yellow flash is a little softer.
+- Clear history (PC): one small box; type a node number or All and press Enter. The "Are you sure?" question
+  still comes first and it is still Full control only. A phone keeps its label and Clear button.
+- On a PC the panel on the right is separate cards (connection table and buttons, Favorites, Quick actions) with
+  the buttons in one even grid. Only the Favorites list scrolls, in its own box with its heading row kept in view;
+  the connection table and buttons stay in place and grow. A connected favorite shows its node number in white on
+  a small navy tag (it used to be a green cell). Restart Asterisk and a small Edit macros box sit side by side at
+  the bottom; the Quick actions line is one row. Table headings are small capitals with thin row lines, a thin
+  silver line separates the connection table from the buttons, and the panel's colors for keyed stations are
+  unchanged.
+- Pointing the mouse at Connect, Disconnect or Monitor fills the whole button green, red or yellow before you
+  click. Local Mon, DTMF and the other buttons are unchanged. The 5 second fade after a click is unchanged.
+- Small touches: digits of equal width in the tables, a soft row highlight under the mouse in the two lists, a
+  blue outline on the boxes you click into.
+- A phone keeps the 1.7.18 layout. The page still never scrolls sideways.
+
 ## 2026-12-17 (version 1.7.19)
 - Web-app and phone links (names such as K4JLB or W1ABC-P, not plain node numbers) now get the red "keyed"
   outline in "Connected now" while they transmit. Before, the connect panel's keyed list, which only knows
