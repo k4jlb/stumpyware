@@ -154,7 +154,7 @@ curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connec
 ```
 
 Check the download is intact. It should print exactly this:
-`68e6e83c3a2b0ae71a0fa3cbad3c349a3a6f1b0d5c342dee6220a36964d23c6f`
+`fb6b70b2d644893057883584382d86d6236e086027011be60faf6701896fe2bf`
 
 ```
 sha256sum install-connect-lookup.sh
@@ -191,6 +191,10 @@ node number is the only thing that is filled in.
 - The faint "SW version" mark is no longer drawn in the panel on a PC (it sat on top of the Quick actions
   row); the version is shown at the top of the page and in the footer line. A phone keeps it.
 - **Block** is the same size as **Unblock** (PC and phone).
+- **Stop incoming / Allow incoming** always show the state: allowed = a check mark on Allow incoming and a normal
+  Stop pill; stopped = the Stop pill turns red and slowly fades in and out. After an Asterisk restart the state
+  is not known (the node does not report it), so Allow incoming shows "?" until you press one of the two.
+- The "N nodes linked" text no longer shifts sideways when someone keys or un-keys.
 
 ## New in 1.7.24
 

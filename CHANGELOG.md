@@ -12,7 +12,11 @@ match the checksum in README.md.
 - Block pill the same size as Unblock (PC and phone).
 - Proven in a test setup (fake node, stubbed lookup sites, headless browser): installs and updates, colors at
   134/135/169/170 F in day and night, slash tests. NOT proven on a real hot node or on every screen size.
-- Known, not changed: the "N nodes linked" text can shift sideways when someone keys.
+- Stop incoming / Allow incoming: allowed = check mark on Allow incoming, Stop normal; stopped = Stop turns red and
+  fades slowly in and out (day and night); after an Asterisk restart "?" on Allow incoming (the node does not
+  report this setting, so the page only knows what this node last sent; what a restart does to the setting is not proven).
+- The "N nodes linked" text no longer shifts when someone keys (it is anchored on the fixed callsign slot of a
+  row with a callsign link). Proven in a headless browser by changing a row's text; not on a busy real node.
 
 ## 2026-12-20 (version 1.7.24)
 - Rows with no real callsign or real name are hidden (lists and counts); a callsign at the start of the

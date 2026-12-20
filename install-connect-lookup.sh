@@ -2525,6 +2525,9 @@ body.day #panel{background:#e6eaef;border-color:#c8c8c8}
 #panelbar #blkrow>button{border:1px solid #2f7d4f;border-radius:11px;padding:1px 10px;line-height:1.35;color:#c3cad4;background:none;cursor:pointer;font-size:12px}
 #panelbar #blkrow>button:hover{text-decoration:none;background:#1c1c1c}
 #panelbar #blkrow>#blkAdd,#panelbar #blkrow>#blkDel{min-width:6.55em;box-sizing:border-box;text-align:center}   /* 1.7.25: Block as wide as Unblock (the same size) */
+#panelbar #blkrow>#blkStop.inc-on{color:#ff2a2a;border-color:#ff2a2a;font-weight:600;animation:clpulse 4s ease-in-out infinite}
+body.day #panelbar #blkrow>#blkStop.inc-on{color:#e00000;border-color:#e00000}
+@media (prefers-reduced-motion:reduce){#panelbar #blkrow>#blkStop.inc-on{animation:none}}
 #blkrow .blksep{width:1px;height:14px;background:#2f7d4f;opacity:.6;margin:0 3px}
 body.day #blkrow .blksep{background:#1f6b3a}
 #blkPop{position:absolute;top:26px;left:50%;transform:translateX(-50%);z-index:60;min-width:300px;max-width:min(92vw,480px);padding:6px;border-radius:8px;font-size:12px;line-height:1.5;background:#10161e;color:#d3d8df;border:1px solid #33445a;box-shadow:0 6px 18px rgba(0,0,0,.45);white-space:normal}
@@ -3149,10 +3152,10 @@ function poll(){
           for (var lkn = 0; lkn < lkcs.length && lkl === null; lkn++) {
             var lkta = lkcs[lkn].querySelector('a.cl-qrz'), lktn = null, lkix = 0;
             if (lkta && lkta.nextSibling && lkta.nextSibling.nodeType === 3) { lktn = lkta.nextSibling; lkix = lktn.data.search(/\S/); }
-            else { var lkw2 = d.createTreeWalker(lkcs[lkn], 4, null); var lkx2 = lkw2.nextNode(); if (lkx2) { var lksp = lkx2.data.indexOf(' '); if (lksp > 0) { lktn = lkx2; lkix = lksp + 1; } } }
-            if (lktn && lkix >= 0 && lkix < lktn.data.length) { var lkrg = d.createRange(); lkrg.setStart(lktn, lkix); lkrg.setEnd(lktn, lkix + 1); var lkq = lkrg.getBoundingClientRect(); if (lkq && lkq.width > 0) lkl = lkq.left; }
+            // 1.7.25: only a row with a callsign link is used (its callsign slot has a fixed width), and the start is measured from the slot, not from the text, so keying / un-keying (a row that changes its text, a longer callsign) never moves it
+            if (lktn && lkix >= 0 && lkix < lktn.data.length) { var lkrg = d.createRange(); lkrg.setStart(lktn, lkix); lkrg.setEnd(lktn, lkix + 1); var lkq = lkrg.getBoundingClientRect(); if (lkq && lkq.width > 0) { var lkr0 = lkta.getBoundingClientRect(), lkp0 = parseFloat(d.defaultView.getComputedStyle(lkcs[lkn]).paddingLeft) || 0; lkl = lkcs[lkn].getBoundingClientRect().left + lkp0 + Math.max(0, lkq.left - lkr0.right); } }
           }
-          var lhb = lkh.getBoundingClientRect(), lwb = lkw.getBoundingClientRect(); if (lkl === null) lkl = lhb.left + 90;
+          var lhb = lkh.getBoundingClientRect(), lwb = lkw.getBoundingClientRect(); if (lkl !== null) lkt.__off0 = lkl - lwb.left; else lkl = lkt.__off0 != null ? lkt.__off0 + lwb.left : lhb.left + 90;   // 1.7.25: with no callsign row at the moment, the last position is kept
           var lkoff = Math.max(Math.round(lkl - lwb.left), Math.round(lhb.left - lwb.left) + 70), lkmax = lkrh ? Math.max(Math.round(lkrh.getBoundingClientRect().left - lwb.left - lkoff - 8), 0) : 240, lktop = Math.round(lhb.top - lwb.top), lkht = Math.round(lhb.height);
           if (lkt.style.left !== lkoff + 'px') lkt.style.left = lkoff + 'px'; if (lkt.style.maxWidth !== lkmax + 'px') lkt.style.maxWidth = lkmax + 'px'; if (lkt.style.top !== lktop + 'px') lkt.style.top = lktop + 'px'; if (lkt.style.height !== lkht + 'px') lkt.style.height = lkht + 'px';
         } } catch (e) {} } catch (e) {}
@@ -3364,7 +3367,8 @@ function poll(){
   });
   // Stop / Allow incoming (control operator commands 49 / 50). A check mark shows only what this node last sent since Asterisk started; after a restart no mark is shown (state unknown).
   var stopB = $('blkStop'), allowB = $('blkAllow');
-  function incMark(st){ stopB.textContent = st === 'stopped' ? '\u2713 Incoming stopped' : 'Stop incoming'; allowB.textContent = st === 'allowed' ? '\u2713 Allow incoming' : 'Allow incoming'; }
+  // 1.7.25: one of the two pills always carries a mark: allowed = check mark on Allow incoming (Stop looks normal); stopped = Stop incoming turns red and fades in and out (class inc-on), Allow unmarked; not known (Asterisk restarted since the last click) = "?" on Allow incoming. The node cannot report this setting, so it is only what this node last sent.
+  function incMark(st){ stopB.textContent = st === 'stopped' ? '\u2713 Incoming stopped' : 'Stop incoming'; stopB.classList.toggle('inc-on', st === 'stopped'); allowB.textContent = st === 'allowed' ? '\u2713 Allow incoming' : (st === 'stopped' ? 'Allow incoming' : '? Allow incoming'); stopB.title = st === 'stopped' ? 'Incoming connections are STOPPED. Press Allow incoming to let stations connect again.' : 'Stop all incoming connections to this node (until you press Allow incoming)'; allowB.title = st === 'unknown' ? 'Not known: Asterisk has restarted since the last click, and the node does not report this setting. Press Allow incoming (or Stop incoming) to set it.' : 'Allow incoming connections to this node again'; }
   window.clIncState = function(){ if (window.clFullOn !== true) return; call('inc_state').then(function(j){ if (j && j.ok && j.inc) incMark(j.inc); }).catch(function(){}); };
   function incConfirm(kind){
     if (busy) return; if (!pop.hidden && mode === 'inc') { shut(); return; }
