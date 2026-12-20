@@ -3,6 +3,17 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-20 (version 1.7.25)
+- CPU Temp moved to the right end of the page's top bar (PC), same size as the node description line; white-ish
+  at night, dark by day; orange from 135 F, bright red and bold from 170 F. A phone keeps it in the panel.
+- Names for calls with a slash: `NX3F/L` (also /R /P /M /QRP /MM /AM, a letter or a digit) is looked up and saved
+  as `NX3F`; `VE3/NX3F` as `NX3F`; `W1AW/VE3` (two readings) is not looked up. `-L` / `-R` unchanged.
+- The faint "SW version" mark is hidden in the panel on a PC (it overlapped the Quick actions row); a phone keeps it.
+- Block pill the same size as Unblock (PC and phone).
+- Proven in a test setup (fake node, stubbed lookup sites, headless browser): installs and updates, colors at
+  134/135/169/170 F in day and night, slash tests. NOT proven on a real hot node or on every screen size.
+- Known, not changed: the "N nodes linked" text can shift sideways when someone keys.
+
 ## 2026-12-20 (version 1.7.24)
 - Rows with no real callsign or real name are hidden (lists and counts); a callsign at the start of the
   description is used; numbered stations get a 10-minute wait, web logins none; nodes below 2000 always hidden.

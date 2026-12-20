@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.7.24"
+VERSION="1.7.25"
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
 CUSTOM=/etc/asterisk/custom
@@ -659,6 +659,13 @@ owner_of() { printf '%s\n' "$OW" | awk -F"|" -v n="$1" -v c="$2" 'function t(x) 
   $1 == n { l = substr($0, length($1) + length($2) + 3); if (c == "" || t(l) == t(c)) print $2; exit }'; }
 # rc11 tie-break (as the page's cs_swap4 and topology.php): label base $1 gives way to owner $2 only when both are callsign-shaped, they
 # differ, and $1 ends in a digit and exactly four letters (P0WELL, N0NAME)
+# 1.7.25: a callsign with a slash. NX3F/L (/R /P /M /QRP /MM /AM, a letter or a digit after the slash) is looked up and saved as NX3F; VE3/NX3F (a prefix
+# that is not a callsign by itself, then one callsign) as NX3F. Anything else with a slash (W1AW/VE3: two readings) gives nothing, so nothing is looked up or saved.
+slashbase() { local s=$1 p1 p2; case "$s" in */*/*) echo ""; return;; */*) ;; *) echo "$s"; return;; esac
+  p1=${s%%/*}; p2=${s#*/}
+  if echo "$p1" | grep -qE "$CSRE"; then if [[ "$p2" =~ ^([A-Z]|QRP|MM|AM|[0-9])$ ]]; then echo "$p1"; else echo ""; fi
+  elif [[ "$p1" =~ ^[A-Z0-9]{1,4}$ ]] && echo "$p2" | grep -qE "$CSRE"; then echo "$p2"
+  else echo ""; fi; }
 sw4() { [ -n "$2" ] && [ "$1" != "$2" ] && [[ "$1" =~ [0-9][A-Z]{4}$ ]] && echo "$1" | grep -qE "$CSRE" && echo "$2" | grep -qE "$CSRE"; }
 # 1.7.12: QRZ is the authority for the name where this node has a QRZ login (--qrz): the name is saved exactly as QRZ gives it, one word or
 # four, and replaces a name any other source gave. The login goes to curl through its standard input, not its command line, so the password
@@ -717,11 +724,11 @@ for n in $( { printf '%s\n' "$BASEN"; printf '%s\n' "$FAVONLY"; } | awk 'NF && !
     fi
   fi
 [ -z "$c" ] && [[ ! "$n" =~ ^[0-9]+$ ]] && c=$n
-  b=$(echo "${c%%-*}" | tr a-z A-Z)
+  b=$(slashbase "$(echo "${c%%-*}" | tr a-z A-Z)")
   asl=0; [[ "$n" =~ ^[0-9]+$ ]] && [[ ! "$n" =~ ^3[0-9]{6}$ ]] && asl=1
   # not callsign-shaped (as the page): a first word that is a callsign ("KN4TRV HUB2"), else the owner's callsign from the stats record
   if ! echo "$b" | grep -qE "$CSRE"; then
-    w=""; case "$c" in *" "*) w=${c%% *}; w=$(echo "${w%%-*}" | tr a-z A-Z) ;; esac
+    w=""; case "$c" in *" "*) w=${c%% *}; w=$(slashbase "$(echo "${w%%-*}" | tr a-z A-Z)") ;; esac
     if echo "$w" | grep -qE "$CSRE"; then b=$w
       if [ $asl = 1 ] && [[ "$b" =~ [0-9][A-Z]{4}$ ]]; then o=$(owner_of "$n" "$c"); sw4 "$b" "$o" && b=$o; fi
     elif [ $asl = 1 ]; then
@@ -1722,11 +1729,11 @@ function add_via($r) {
         if ($lab !== '' && stripos($d, $lab) === false) $r['sessions'][$k]['desc'] = $d === '' ? $lab : $lab . ', ' . $d;
     }
     $pp = []; foreach ([LOGDIR . "/people.txt", "/var/www/html/connect-lookup/people.txt"] as $pf) { if (is_readable($pf)) foreach (file($pf, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $pl) { $pq = explode("|", $pl, 2); if (count($pq) == 2) $pp[strtoupper(trim($pq[0]))] = trim($pq[1]); } }
-    foreach ($r["sessions"] as $k => $s) { $bc = strtoupper(preg_replace("/-.*/", "", (string)$s["call"])); $r["sessions"][$k]["name"] = nice_case(rtrim($pp[$bc] ?? "", " .")); }   // 1.7.13: normal capitals
+    foreach ($r["sessions"] as $k => $s) { $bc = cs_key($s["call"]); $r["sessions"][$k]["name"] = nice_case(rtrim($pp[$bc] ?? "", " .")); }   // 1.7.13: normal capitals
     // town / state / country of callsigns found on HamDB or RadioID (names.sh writes peopleloc.txt, CALL|Place); shown only where the
     // Location part of "Description / Location" would otherwise be empty (the AllStarLink / EchoLink location always comes first)
     $pl = []; $plf = LOGDIR . "/peopleloc.txt"; if (is_readable($plf)) foreach (file($plf, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $ln) { $pq = explode("|", $ln, 2); if (count($pq) == 2 && trim($pq[1]) !== "") $pl[strtoupper(trim($pq[0]))] = trim($pq[1]); }
-    if ($pl) foreach ($r["sessions"] as $k => $s) { $bc = strtoupper(preg_replace("/-.*/", "", (string)$s["call"])); if (trim((string)($s["loc"] ?? "")) === "" && isset($pl[$bc], $pp[$bc])) $r["sessions"][$k]["loc"] = nice_case(preg_replace("/,\\s*(United States of America|United States|USA)$/i", "", $pl[$bc]), true); }   // 1.7.12: ", United States" is left off, also on places saved by earlier versions
+    if ($pl) foreach ($r["sessions"] as $k => $s) { $bc = cs_key($s["call"]); if (trim((string)($s["loc"] ?? "")) === "" && isset($pl[$bc], $pp[$bc])) $r["sessions"][$k]["loc"] = nice_case(preg_replace("/,\\s*(United States of America|United States|USA)$/i", "", $pl[$bc]), true); }   // 1.7.12: ", United States" is left off, also on places saved by earlier versions
     // the faded yellow (M) beside the node number marks the station that is actually doing the monitoring:
     // a monitored direct link, or a station further out that is itself connected listen-only. Stations that are only
     // heard through one of this node's monitored links are listen-only too, but they are not marked (the (M) is on that link).
@@ -1748,6 +1755,12 @@ function add_via($r) {
 function add_keyed($r) { $k = []; $f = sfile('keyed.txt'); if (is_readable($f) && time() - filemtime($f) < 10) foreach (file($f, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $l) { $l = trim($l); if ($l !== '') $k[] = $l; } $r['keyed'] = $k; mark_viewed(); return $r; }
 // callsign shape (as names.sh and topology.php): a prefix of 1 to 3 letters/digits with at least one letter, a digit, 1 to 4 letters
 const CSRE = '/^([A-Z][A-Z0-9]{0,2}|[0-9][A-Z][A-Z0-9]?|[0-9]{2}[A-Z])[0-9][A-Z]{1,4}$/';
+// 1.7.25: the key of a station in people.txt / peopleloc.txt: the callsign without -L / -R, and without a slash suffix (NX3F/L -> NX3F) or a prefix (VE3/NX3F -> NX3F); the same rule as names.sh (slashbase).
+// Two readings (W1AW/VE3) give the callsign as it was (nothing is found for it).
+function cs_key($s): string { $u = strtoupper(preg_replace("/-.*/", "", trim((string)$s))); if (substr_count($u, '/') !== 1) return $u; list($a, $b) = explode('/', $u);
+    if (preg_match(CSRE, $a)) return preg_match('/^([A-Z]|QRP|MM|AM|[0-9])$/', $b) ? $a : $u;
+    if (preg_match('/^[A-Z0-9]{1,4}$/', $a) && preg_match(CSRE, $b)) return $b;
+    return $u; }
 // rc11 tie-break: true when a callsign-shaped label (or the first word of one) gives way to the owner's callsign: both callsign-shaped
 // (uppercased, -SUFFIX dropped), different, and the label ends in a digit and exactly four letters (P0WELL, N0NAME). Never otherwise.
 function cs_swap4($lab, $own) {
@@ -2511,6 +2524,7 @@ body.day #panel{background:#e6eaef;border-color:#c8c8c8}
 #blkrow[hidden]{display:none}
 #panelbar #blkrow>button{border:1px solid #2f7d4f;border-radius:11px;padding:1px 10px;line-height:1.35;color:#c3cad4;background:none;cursor:pointer;font-size:12px}
 #panelbar #blkrow>button:hover{text-decoration:none;background:#1c1c1c}
+#panelbar #blkrow>#blkAdd,#panelbar #blkrow>#blkDel{min-width:6.55em;box-sizing:border-box;text-align:center}   /* 1.7.25: Block as wide as Unblock (the same size) */
 #blkrow .blksep{width:1px;height:14px;background:#2f7d4f;opacity:.6;margin:0 3px}
 body.day #blkrow .blksep{background:#1f6b3a}
 #blkPop{position:absolute;top:26px;left:50%;transform:translateX(-50%);z-index:60;min-width:300px;max-width:min(92vw,480px);padding:6px;border-radius:8px;font-size:12px;line-height:1.5;background:#10161e;color:#d3d8df;border:1px solid #33445a;box-shadow:0 6px 18px rgba(0,0,0,.45);white-space:normal}
@@ -2537,7 +2551,7 @@ body.day #blkPop .bw{color:#6b4500}
 body.day #blkPop .bb button{background:#eef1f5;color:#1b1b1b;border-color:#adadad}
 body.day #blkPop .bb button.go{border-color:#8f1212;color:#8f1212}
 body.cls:not(.day) #panelbar #blkrow>button:hover{background:#222}
-@media (max-width:700px){#blkrow{margin:0}#blkPop{left:0;transform:none}}
+@media (max-width:700px){#blkrow{margin:0}#blkPop{left:0;transform:none}#panelbar #blkrow>#blkAdd,#panelbar #blkrow>#blkDel{align-self:stretch;display:inline-flex;align-items:center;justify-content:center}}
 body.day #panelbar{border-bottom-color:#c8c8c8;color:#3a3a3a}
 body.day #panelbar b,body.day #panelbar button{color:#08407a}
 body.day #panelbar #permBtn{border-color:#1f6b3a;color:#0a4a1e}
@@ -2660,7 +2674,11 @@ body:not(.day):not(.cls) .hscroll,body:not(.day):not(.cls) #nscroll,html:has(bod
 body.day #top .optrow label{color:#5f6b7a}
 #cl-linked{display:inline;color:#8a97a8;font-size:12px;margin-left:12px;white-space:nowrap}
 body.day #cl-linked{color:#5f6b7a}
+/* 1.7.25: CPU Temp at the right end of the top bar (PC): white at night, dark in day mode, orange from 135 F, bright red from 170 F (set by the script) */
+#cl-cpu{order:6;margin:10px 0 0 auto;align-self:center;flex:0 0 auto;font-size:13px;color:#f2f4f7;white-space:nowrap;font-variant-numeric:tabular-nums}
+body.day #cl-cpu{color:#1b1b1b}
 }
+@media (max-width:700px){#cl-cpu{display:none !important}}
 
 </style>
 </head>
@@ -3108,6 +3126,15 @@ function poll(){
     try { if (ph) { var ph_h = Math.ceil(d.body.getBoundingClientRect().height + (parseFloat(d.defaultView.getComputedStyle(d.body).marginTop) || 0) + (parseFloat(d.defaultView.getComputedStyle(d.body).marginBottom) || 0)); if (ph_h > 200 && Math.abs(ph_h - (parseInt(f.style.height, 10) || 0)) > 2) f.style.height = ph_h + 'px'; } else if (f.style.height) f.style.height = ''; } catch (e) {}
     // 1.7.21-rc3 (PC): the Mode column of the connection table is hidden (cells are only marked cl-mc, never changed or removed; the tint logic still reads them)
     try { var gts = d.querySelectorAll('table.grid'); for (var gi = 0; gi < gts.length; gi++) { var ghr = gts[gi].querySelectorAll('thead tr'); ghr = ghr.length ? ghr[ghr.length - 1].cells : []; var gmc = -1; for (var gh = 0; gh < ghr.length; gh++) if (/^mode$/i.test((ghr[gh].textContent || '').trim())) gmc = gh; if (gmc < 0) continue; var grs = gts[gi].querySelectorAll('tr'); for (var gr = 0; gr < grs.length; gr++) { var gc = grs[gr].cells[gmc]; if (!gc || grs[gr].cells.length !== ghr.length) continue; if (gc.classList.contains('cl-mc') === ph) gc.classList.toggle('cl-mc', !ph); } } } catch (e) {}
+    // 1.7.25 (PC): the CPU Temp text of the panel is also shown at the right end of the top bar (white at night, dark by day; orange from 135 F, bright red from 170 F)
+    try { var ct1 = d.getElementById('cl-temp'), cp1 = document.getElementById('cl-cpu'), tp1 = document.getElementById('top');
+      if (ct1 && tp1 && !ph) { if (!cp1) { cp1 = document.createElement('span'); cp1.id = 'cl-cpu'; tp1.appendChild(cp1); }
+        var rw1 = ct1.getAttribute('data-raw') || ct1.textContent, tx1 = ct1.textContent; if (cp1.textContent !== tx1) cp1.textContent = tx1;
+        var tf1 = rw1.match(/(-?[0-9]+(?:\.[0-9]+)?)\s*\u00b0?\s*F\b/), tc1 = rw1.match(/(-?[0-9]+(?:\.[0-9]+)?)\s*\u00b0?\s*C\b/), tv1 = tf1 ? parseFloat(tf1[1]) : (tc1 ? parseFloat(tc1[1]) * 9 / 5 + 32 : NaN);
+        var col1 = tv1 >= 170 ? (dy ? '#e00000' : '#ff2a2a') : (tv1 >= 135 ? (dy ? '#a85400' : '#ff9f1c') : ''), fw1 = tv1 >= 170 ? '700' : (tv1 >= 135 ? '600' : '');
+        if ((cp1.style.getPropertyValue('color') || '') !== col1) { if (col1) cp1.style.setProperty('color', col1, 'important'); else cp1.style.removeProperty('color'); }
+        if ((cp1.style.getPropertyValue('font-weight') || '') !== fw1) { if (fw1) cp1.style.setProperty('font-weight', fw1, 'important'); else cp1.style.removeProperty('font-weight'); } }
+      else if (cp1 && ph) cp1.remove(); } catch (e) {}
     // 1.7.21 (PC): a # Links cell the app tints gets the same small soft blue pill as the node numbers (the tint itself is hidden by CSS; the app's own color is read from the cell's inline style)
     try { var lrs = d.querySelectorAll('table.favs tbody tr'); for (var lri = 0; lri < lrs.length; lri++) { var lcc = lrs[lri].cells[6]; if (!lcc) continue; var lbg = lcc.style.backgroundColor || '', lm = lbg.match(/rgba?\(([^)]+)\)/), lon = false; if (lm) { var lp = lm[1].split(/[ ,\/]+/).map(Number); lon = (lp.length > 3 ? lp[3] : 1) > 0.05; } if (lcc.classList.contains('cl-lkb') !== lon) lcc.classList.toggle('cl-lkb', lon); if (lon) { var lw = String((lcc.textContent || '').trim().length || 1); if (lcc.style.getPropertyValue('--clw') !== lw) lcc.style.setProperty('--clw', lw); } } } catch (e) {}
     // 1.7.21 (PC): the "N nodes linked (x direct, y adjacent)" line is shown at the top of the panel, beside the Full control pill, and hidden in the table
@@ -3687,6 +3714,8 @@ html:not([data-cl-ph]) body table.grid td:nth-child(2) a{margin-right:.6em}
 html:not([data-cl-ph]) body table.grid th:nth-child(n+3),html:not([data-cl-ph]) body table.grid td:nth-child(n+3){padding-left:12px !important}
 html:not([data-cl-ph]) header #cl-temp{float:none;margin:0 0 0 auto !important;font-size:11px !important;color:#7d8998 !important;font-weight:400 !important;white-space:nowrap}
 html[data-cl-day]:not([data-cl-ph]) header #cl-temp{color:#6b7480 !important}
+/* 1.7.25 (PC): the CPU Temp readout is shown on the page's top bar (right end) instead of in this box; a phone keeps it here */
+html:not([data-cl-ph]) header #cl-temp{display:none !important}
 html:not([data-cl-ph]) body table.favs th{padding-top:12px !important}
 html:not([data-cl-ph]) body>#cl-favscroll.sc thead th{box-shadow:0 1px 0 var(--cl-line),0 8px 8px -6px rgba(0,0,0,.5) !important}
 html[data-cl-day]:not([data-cl-ph]) body>#cl-favscroll.sc thead th{box-shadow:0 1px 0 var(--cl-line),0 8px 8px -6px rgba(0,0,0,.25) !important}
@@ -3785,7 +3814,8 @@ html[data-cl-cls]:not([data-cl-day]) a.menu{background:#111 !important;border-co
 html[data-cl-cls]:not([data-cl-day]) #nodeForm fieldset,html[data-cl-cls]:not([data-cl-day]) body #cl-mac,html[data-cl-cls]:not([data-cl-day]):not([data-cl-ph]) body #cl-mac{border-color:#2a2a2a !important}
 html[data-cl-cls]:not([data-cl-day]) #cl-botrow a.cl-mac-edit,html[data-cl-cls]:not([data-cl-day]) #cl-mac button.cl-mb{background:#222 !important;border-color:#333 !important;color:#e6e6e6 !important}
 html[data-cl-cls]:not([data-cl-day]):not([data-cl-ph]) #cl-mac .cl-mac-lab,html[data-cl-cls]:not([data-cl-day]) #cl-mac .cl-mac-note,html[data-cl-cls]:not([data-cl-day]) header #cl-temp{color:#999 !important}
-html:not([data-cl-ph]) #sw-mark{bottom:auto !important;top:14px !important;left:auto !important;right:84px !important;font-size:9px !important;line-height:9px !important;opacity:.8}
+/* 1.7.25 (PC): the faint "SW version" mark of the panel (it sat on top of the Quick actions row / under the CPU Temp) is kept in the page but not drawn; the version is shown at the top of the page and in the footer line. A phone keeps it as before. */
+html:not([data-cl-ph]) #sw-mark{position:absolute !important;width:1px !important;height:1px !important;overflow:hidden !important;clip:rect(0 0 0 0) !important;white-space:nowrap !important}
 /* 1.7.18: phone layout of the panel (only while the page sets data-cl-ph on a screen up to 700 px wide; a PC never gets it): smaller, even boxes */
 html[data-cl-ph] #nodeForm fieldset{display:grid !important;grid-template-columns:repeat(6,1fr);gap:6px;padding:8px !important;margin:6px 0 !important;border:1px solid #2a2a2a !important;border-radius:6px}
 html[data-cl-ph] #nodeForm fieldset>br,html[data-cl-ph] #nodeForm fieldset>label[for=node]{display:none !important}
@@ -3835,10 +3865,10 @@ if (ct && hd) { var rawt = ct.textContent; var tb = doc.getElementById('cl-temp'
   var sd = tb.__stamp, sh = sd.getHours(), sm = sd.getMinutes(); var stime = (sh % 12 || 12) + ':' + (sm < 10 ? '0' : '') + sm + ' ' + (sh >= 12 ? 'PM' : 'AM');
   var tt = rawt.replace(/\s+/g, ' ').replace(/\s*\/\s*-?[0-9.]+\s*\u00b0?\s*C\b/, '').replace(/\s*@\s*[0-9]{1,2}:[0-9]{2}(:[0-9]{2})?/, '').trim() + ' @ ' + stime;
   if (tb.textContent !== tt) tb.textContent = tt;
-  // 1.7.21-rc4: above 120 degrees F the CPU Temp text turns red (the app's text is e.g. "CPU Temp: 105°F / 40.5°C"; the °F number is used, a Celsius-only text is converted)
-  try { var tf = rawt.match(/(-?[0-9]+(?:\.[0-9]+)?)\s*\u00b0?\s*F\b/), tcm = rawt.match(/(-?[0-9]+(?:\.[0-9]+)?)\s*\u00b0?\s*C\b/), tv = tf ? parseFloat(tf[1]) : (tcm ? parseFloat(tcm[1]) * 9 / 5 + 32 : NaN), hot = tv > 120;
-    var tcol = hot ? (doc.documentElement.hasAttribute('data-cl-day') ? '#c0182b' : '#ff6b6b') : '';
-    if ((tb.style.getPropertyValue('color') || '') !== tcol) { if (tcol) tb.style.setProperty('color', tcol, 'important'); else tb.style.removeProperty('color'); } } catch (e) {} }
+  // 1.7.25: at 135 degrees F or higher the CPU Temp text turns orange, at 170 BRIGHT red and bold (the node starts to slow itself down at about 176); below 170 it keeps its normal look. (1.7.21-rc4 text: the CPU Temp text turned red (the app's text is e.g. "CPU Temp: 105°F / 40.5°C"; the °F number is used, a Celsius-only text is converted)
+  try { var tf = rawt.match(/(-?[0-9]+(?:\.[0-9]+)?)\s*\u00b0?\s*F\b/), tcm = rawt.match(/(-?[0-9]+(?:\.[0-9]+)?)\s*\u00b0?\s*C\b/), tv = tf ? parseFloat(tf[1]) : (tcm ? parseFloat(tcm[1]) * 9 / 5 + 32 : NaN), hot = tv >= 135; var dayp = doc.documentElement.hasAttribute('data-cl-day');
+    var tcol = tv >= 170 ? (dayp ? '#e00000' : '#ff2a2a') : (hot ? (dayp ? '#a85400' : '#ff9f1c') : '');
+    if ((tb.style.getPropertyValue('color') || '') !== tcol) { if (tcol) { tb.style.setProperty('color', tcol, 'important'); tb.style.setProperty('font-weight', tv >= 170 ? '700' : '600', 'important'); } else { tb.style.removeProperty('color'); tb.style.removeProperty('font-weight'); } } } catch (e) {} }
 var pw = doc.defaultView; if (pw && !pw.__clTemp && typeof pw.xhttpApiInit === 'function') { pw.__clTemp = pw.setInterval(function () { try { pw.xhttpApiInit('f=getCpuTemp'); } catch (e) {} }, 10000); }
 var E = window.__clEcho;
 if (!E) {

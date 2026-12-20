@@ -1,9 +1,9 @@
-# Maintainer notes (for K4JLB) - StumpyWare 1.7.24
+# Maintainer notes (for K4JLB) - StumpyWare 1.7.25
 
 Two parts: (A) how the program is built, (B) how to publish an update.
 Friends just download the new installer and run it again; it updates in place.
 
-## A. How StumpyWare 1.7.24 is put together
+## A. How StumpyWare 1.7.25 is put together
 
 **One file does everything.** `install-connect-lookup.sh` contains the web page, the
 background scripts and the service files. Running it writes them to the node. It keeps
@@ -87,7 +87,7 @@ is off, `.hscroll`/`#nscroll` overflow visible, panel sticky, `#cl-favscroll` ov
 both looks, so requests are identical (195 per 30 s in the sandbox). Night colors: card `#10161e`, page `#0a0f15`, line `#1b2633`, text `#d3d8df`;
 day: card `#e6eaef`, page `#d9dfe6`. The panel's Mode column cells get class `cl-mc` (hidden by CSS, still read by the tint logic). Mode tint
 mapping is swapped on purpose: `data-cl-mode="T"` (connected) tints Disconnect, `"N"` (not connected) tints Connect; `pick()` and the
-connection-table click set `nKey = null` so every click restarts the 5 s tint. CPU Temp: `#cl-temp` gets an inline `color !important` above 120 F
+connection-table click set `nKey = null` so every click restarts the 5 s tint. CPU Temp (1.7.21-1.7.24 only; see 1.7.25): `#cl-temp` gets an inline `color !important` above 120 F
 (the F number is read from the app's `#cputemp` text). Phone: `dress()` sets the iframe height to the panel body height (no inner vertical
 scroll) and `overflow-x:hidden` guards page and panel. The terminal theme tried in rc2 was removed in rc3.
 
@@ -167,3 +167,5 @@ with a `SHA256` file. Jerry uploads by hand; copies of the upload files go to
 
 Never put a node number of your own, a login name, a password or a QRZ login in any of
 these files. The installer only ever uses the node number its user types.
+
+**1.7.25.** CPU Temp: the panel still builds `#cl-temp` (text, 135/170 F colors) and hides it on a PC (`html:not([data-cl-ph]) header #cl-temp`); the page's `dress()` mirrors its text into `#cl-cpu`, a span appended to `#top` (order 6, right end, white night / dark day, orange from 135 F, red from 170 F; hidden on phone). `#sw-mark` stays in the panel page (CSS keys on `body:has(#sw-mark)`) but is clipped on a PC. Slash calls: names.sh `slashbase()` (one slash: `CALL/SUFFIX` with suffix A-Z, QRP, MM, AM or a digit gives CALL; `PREFIX/CALL` gives CALL; anything else gives nothing) and the page's `cs_key()` give the same key for people.txt / peopleloc.txt. Block and Unblock share `min-width:6.55em`. Known, not fixed: the "N nodes linked" text anchor (`.cl-lkt` left) is taken from the first table row whose 2nd cell has a space, so it can move when the node's own row changes.

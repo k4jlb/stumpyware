@@ -154,7 +154,7 @@ curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connec
 ```
 
 Check the download is intact. It should print exactly this:
-`e34c9f2a39ad45e650c604da772f4facddf52d1f3528e170f5a3c2e22957e496`
+`68e6e83c3a2b0ae71a0fa3cbad3c349a3a6f1b0d5c342dee6220a36964d23c6f`
 
 ```
 sha256sum install-connect-lookup.sh
@@ -179,6 +179,18 @@ stations connect.
 You can read the whole script in any text editor before running it. It
 contains no passwords and nothing that belongs to anyone else's node; your
 node number is the only thing that is filled in.
+
+## New in 1.7.25
+
+- **CPU Temp** moved out of the panel box to the right end of the top bar of the page (PC), in the same size
+  as the node description line. White-ish at night and dark in day mode; **orange from 135 F, bright red
+  (bold) from 170 F**. A phone keeps it in the panel. On a narrower window it sits on its own line at the right.
+- **Names for calls with a slash.** `NX3F/L`, `/R`, `/P`, `/M`, `/QRP`, `/7` are looked up and saved under
+  the plain call (NX3F); `VE3/NX3F` under NX3F. A call with two possible readings (`W1AW/VE3`) is not looked
+  up. `-L` / `-R` endings work as before. The call shown in the Callsign column is unchanged.
+- The faint "SW version" mark is no longer drawn in the panel on a PC (it sat on top of the Quick actions
+  row); the version is shown at the top of the page and in the footer line. A phone keeps it.
+- **Block** is the same size as **Unblock** (PC and phone).
 
 ## New in 1.7.24
 
@@ -277,8 +289,8 @@ or a phone) where you connect, disconnect, monitor and keep favorites.
   same look and the same buttons everywhere: Connect, Disconnect, Monitor,
   Local Mon, DTMF, the Permanent checkbox, Node Stats and **Restart Asterisk**
   (the last one only on Full control), the node status table, and Favorites
-  (Add, Edit and Delete Favorite, sorted by any column). A faint "SW 1.7.24" next
-  to the Reload link at the top tells you it is StumpyWare's built-in panel. It uses
+  (Add, Edit and Delete Favorite, sorted by any column). The page
+  shows the version at the top and in the footer line. It uses
   a small service of its own (`connect-lookup-panel.service`) that reads the
   node's status from Asterisk. When you click Connect, Disconnect, Monitor or
   Local Mon, the button's color fades out after about 5 seconds. Since 1.7.20, pointing
