@@ -3,6 +3,19 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-20 (version 1.7.24)
+- Rows with no real callsign or real name are hidden (lists and counts); a callsign at the start of the
+  description is used; numbered stations get a 10-minute wait, web logins none; nodes below 2000 always hidden.
+- Clear history is a box again: `all` or a node number + Enter; callsigns and names are refused.
+- New (Full control only): Block / Unblock (AllStarLink 3 deny list through the Asterisk database, EchoLink
+  numbers on the same list) and Stop incoming / Allow incoming (`rpt cmd <node> cop 49` / `cop 50`). Nothing
+  in rpt.conf or echolink.conf is edited and no existing list entry is touched.
+- "N nodes linked" text moved onto the Node info heading line (PC) and shown for one link too.
+- Proven only in a test setup (fake Asterisk): the page, the commands sent, Full control off refusing
+  everything. NOT proven on a real node: real Asterisk accepting the database and `cop 49/50` commands,
+  whether blocks and "incoming stopped" survive an Asterisk restart or reboot, whether EchoLink 3xxxxxx numbers
+  are matched by the deny list, whether an already connected node stays connected after Block.
+
 ## 2026-12-20 (version 1.7.23)
 - Display only: the right side (connection table and Favorites) no longer bounces on every key / un-key (the
   redrawn table is finished in the same moment instead of 0.08 s later). Proven in a test setup, not yet on a

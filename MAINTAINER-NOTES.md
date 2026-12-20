@@ -1,9 +1,9 @@
-# Maintainer notes (for K4JLB) - StumpyWare 1.7.23
+# Maintainer notes (for K4JLB) - StumpyWare 1.7.24
 
 Two parts: (A) how the program is built, (B) how to publish an update.
 Friends just download the new installer and run it again; it updates in place.
 
-## A. How StumpyWare 1.7.23 is put together
+## A. How StumpyWare 1.7.24 is put together
 
 **One file does everything.** `install-connect-lookup.sh` contains the web page, the
 background scripts and the service files. Running it writes them to the node. It keeps
@@ -60,6 +60,13 @@ number shows; `#histBody.cap` hides rows after the 10th; the `#histMore` button 
 rules in `panel.css`, which apply only under `html[data-cl-ph]` (the page's `dress()` sets that attribute on
 the panel only on a phone-sized screen). `index.php` reads `panel.css` with a 60000-byte limit (was 20000: the
 file passed 20 KB in 1.7.18 and its tail was cut off). Keep `panel.css` below that.
+
+**1.7.24.** Hide rule in the page JS: `bareNode()`, `csWord()`, `CS_RE` (wide callsign shape), `realCall`, `realName`; `data.sessions` is normalised at the top
+of `buildTables()` (callsign from the description start). Clear history IIFE (`pend`): `all` or 1-7 digits only. Block/Unblock/incoming: PHP `?blk=1`
+(POST JSON `{a,n}`, header `X-CL-Blk: 1`, needs `macro_full()`) writes a `blk-<id>` request file into `/run/connect-lookup/macro-q`; `macro.sh blk_do()`
+runs `database put/del/show denylist/<node>`, `database show allowlist/<node>`, `rpt cmd <node> cop 49|50 x`, and keeps the incoming state only while
+Asterisk's start time is unchanged (`/run/connect-lookup/incoming.txt`). Nodes-linked text: span `.cl-lkt` in `.twrap` (outside the table; never change
+heading text, `linkCall()` depends on it); the panel emits the row for 1+ links (`tr.cl-one` for one link, hidden on phone). Unproven on a real node: see CHANGELOG.
 
 **1.7.23.** Bounce fix: the built-in panel's `poll()` fires a `cl-redraw` event on its document after `draw()`, `favLinked()` and
 `favTxLive()`; the page's `dress()` attaches a listener once per iframe document (`d.__clRd`) and runs itself synchronously, so the hidden Mode
