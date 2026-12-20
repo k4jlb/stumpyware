@@ -154,7 +154,7 @@ curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connec
 ```
 
 Check the download is intact. It should print exactly this:
-`fb6b70b2d644893057883584382d86d6236e086027011be60faf6701896fe2bf`
+`1aad392ea87601b42d89d4540d3c915d51663c5be5f8e3ecfb24b9e6f23b7450`
 
 ```
 sha256sum install-connect-lookup.sh
@@ -180,6 +180,16 @@ You can read the whole script in any text editor before running it. It
 contains no passwords and nothing that belongs to anyone else's node; your
 node number is the only thing that is filled in.
 
+## New in 1.7.26
+
+- **Allow incoming** always shows its check mark unless Stop incoming was pressed (never a "?"). The page asks the
+  node (`rpt stats`, which prints "Incoming connections: ENABLED / DISABLED") and falls back to the last
+  command sent; after an Asterisk restart incoming is allowed again. Stop incoming stays red and fading while stopped.
+- **Favorites sorting without a reload:** the headings #, Node, Name, Desc and Location sort the list right in
+  the browser (same order as before; a second click turns it round). The typed Node#, the picked row and the
+  scroll position stay. The choice is remembered in that browser. Nothing is written to the favorites file and
+  nothing re-sorts by itself.
+
 ## New in 1.7.25
 
 - **CPU Temp** moved out of the panel box to the right end of the top bar of the page (PC), in the same size
@@ -192,8 +202,7 @@ node number is the only thing that is filled in.
   row); the version is shown at the top of the page and in the footer line. A phone keeps it.
 - **Block** is the same size as **Unblock** (PC and phone).
 - **Stop incoming / Allow incoming** always show the state: allowed = a check mark on Allow incoming and a normal
-  Stop pill; stopped = the Stop pill turns red and slowly fades in and out. After an Asterisk restart the state
-  is not known (the node does not report it), so Allow incoming shows "?" until you press one of the two.
+  Stop pill; stopped = the Stop pill turns red and slowly fades in and out. (1.7.26: the "?" state is gone, see above.)
 - The "N nodes linked" text no longer shifts sideways when someone keys or un-keys.
 
 ## New in 1.7.24

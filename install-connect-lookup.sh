@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.7.25"
+VERSION="1.7.26"
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
 CUSTOM=/etc/asterisk/custom
@@ -1403,7 +1403,10 @@ blk_do() {
       *) reply "$id" "ERR Bad request."; return ;;
     esac
     st=unknown
-    if [ -r "$sf" ]; then read -r sv ss < "$sf"; if [[ $ss =~ ^[0-9]+$ ]] && [ "$cur" -gt 0 ] && [ $((cur - ss)) -le 5 ] && [ $((ss - cur)) -le 5 ]; then [ "$sv" = STOP ] && st=stopped; [ "$sv" = ALLOW ] && st=allowed; fi; fi
+    # 1.7.26: the node DOES report this setting: "rpt stats <node>" prints "Incoming connections....: ENABLED / DISABLED" (the app_rpt source reads the same flag that cop 49 / 50 set). That is used first; the last command sent (kept with the Asterisk start time) is only the fallback.
+    rs=$("$AST" -rx "rpt stats @NODE@" 2>&1 | grep -i -m1 '^Incoming connections')
+    case "$rs" in *DISABLED*) st=stopped ;; *ENABLED*) st=allowed ;; esac
+    if [ "$st" = unknown ] && [ -r "$sf" ]; then read -r sv ss < "$sf"; if [[ $ss =~ ^[0-9]+$ ]] && [ "$cur" -gt 0 ] && [ $((cur - ss)) -le 5 ] && [ $((ss - cur)) -le 5 ]; then [ "$sv" = STOP ] && st=stopped; [ "$sv" = ALLOW ] && st=allowed; fi; fi
     reply "$id" "OKINC $st"; return
   fi
   case "$a" in
@@ -3368,13 +3371,13 @@ function poll(){
   // Stop / Allow incoming (control operator commands 49 / 50). A check mark shows only what this node last sent since Asterisk started; after a restart no mark is shown (state unknown).
   var stopB = $('blkStop'), allowB = $('blkAllow');
   // 1.7.25: one of the two pills always carries a mark: allowed = check mark on Allow incoming (Stop looks normal); stopped = Stop incoming turns red and fades in and out (class inc-on), Allow unmarked; not known (Asterisk restarted since the last click) = "?" on Allow incoming. The node cannot report this setting, so it is only what this node last sent.
-  function incMark(st){ stopB.textContent = st === 'stopped' ? '\u2713 Incoming stopped' : 'Stop incoming'; stopB.classList.toggle('inc-on', st === 'stopped'); allowB.textContent = st === 'allowed' ? '\u2713 Allow incoming' : (st === 'stopped' ? 'Allow incoming' : '? Allow incoming'); stopB.title = st === 'stopped' ? 'Incoming connections are STOPPED. Press Allow incoming to let stations connect again.' : 'Stop all incoming connections to this node (until you press Allow incoming)'; allowB.title = st === 'unknown' ? 'Not known: Asterisk has restarted since the last click, and the node does not report this setting. Press Allow incoming (or Stop incoming) to set it.' : 'Allow incoming connections to this node again'; }
+  function incMark(st){ stopB.textContent = st === 'stopped' ? '\u2713 Incoming stopped' : 'Stop incoming'; stopB.classList.toggle('inc-on', st === 'stopped'); allowB.textContent = st === 'stopped' ? 'Allow incoming' : '\u2713 Allow incoming'; stopB.title = st === 'stopped' ? 'Incoming connections are STOPPED. Press Allow incoming to let stations connect again.' : 'Stop all incoming connections to this node (until you press Allow incoming)'; allowB.title = st === 'unknown' ? 'Shown as allowed: the node did not report this setting, and incoming connections are allowed again whenever Asterisk starts (unless Stop incoming is pressed).' : 'Allow incoming connections to this node again'; }
   window.clIncState = function(){ if (window.clFullOn !== true) return; call('inc_state').then(function(j){ if (j && j.ok && j.inc) incMark(j.inc); }).catch(function(){}); };
   function incConfirm(kind){
     if (busy) return; if (!pop.hidden && mode === 'inc') { shut(); return; }
     pop.replaceChildren(); pop.hidden = false; mode = 'inc';
     pop.appendChild(el('div', 'bt', kind === 'stop'
-      ? 'Stop incoming? No station can connect to this node until you press Allow incoming. Stations connected now stay connected. The node does not report this setting back, and it may reset when Asterisk restarts.'
+      ? 'Stop incoming? No station can connect to this node until you press Allow incoming. Stations connected now stay connected. Incoming is allowed again whenever Asterisk restarts.'
       : 'Allow incoming? Stations can connect to this node again.'));
     var bb = el('div', 'bb'), go = el('button', 'go', kind === 'stop' ? 'Yes, stop incoming' : 'Yes, allow incoming'), no = el('button', '', 'Cancel');
     go.type = 'button'; no.type = 'button'; bb.appendChild(go); bb.appendChild(no); pop.appendChild(bb);
@@ -3383,7 +3386,7 @@ function poll(){
       if (busy) return; busy = true; go.disabled = true;
       call(kind === 'stop' ? 'inc_stop' : 'inc_allow').then(function(j){
         busy = false; pop.replaceChildren();
-        if (j && j.ok) { incMark(j.inc || 'unknown'); note(j.msg + (j.inc === 'unknown' ? ' (The node does not report back, so no check mark is shown.)' : '')); setTimeout(function(){ if (mode === 'inc') shut(); }, 4000); }
+        if (j && j.ok) { incMark(j.inc || 'unknown'); note(j.msg + (j.inc === 'unknown' ? ' (The node did not report the setting back.)' : '')); setTimeout(function(){ if (mode === 'inc') shut(); }, 4000); }
         else note(j && j.msg ? j.msg : 'The node could not do that.', true);
       }).catch(function(){ busy = false; pop.replaceChildren(); note('Could not reach the node. Try again.', true); });
     });
@@ -5073,7 +5076,7 @@ else {
         $nmh = h($nm) . ($long ? '&hellip;' : '');
         $pos = array_search($i, array_keys($favs), true) + 1;
         echo '<tr><td>' . h($i) . "</td>\n";
-        echo '<td class="nodeNum" data-fav-desc="' . h($de) . '" data-fav-pos="' . $pos . '">' . h($n) . "</td>\n";
+        echo '<td class="nodeNum" data-fav-desc="' . h($de) . '" data-fav-pos="' . $pos . '" data-s1="' . h($n) . '" data-s2="' . h($nm) . '" data-s4="' . h($lo) . '">' . h($n) . "</td>\n";
         echo '<td>' . (((int)$n >= 2000 && (int)$n < 3000000) ? '<a href="http://stats.allstarlink.org/stats/' . h($n) . '" target="stats">' . $nmh . '</a>' : $nmh) . "</td>\n";
         // 1.7.4: a favorite with no description shows an empty Description cell (before: a dash); the Location keeps its dash
         echo '<td>' . ($de === '' || $de === '-' ? '' : h($de)) . "</td>\n<td>" . ($lo === '' ? '-' : h(fav_loc($lo))) . "</td>\n<td>&nbsp;</td>\n<td>&nbsp;</td>\n</tr>\n";
@@ -5255,6 +5258,8 @@ else {
     ftbl.addEventListener('click', function(e){
       var a = e.target.closest ? e.target.closest('a[data-sort]') : null;
       if (a) { e.preventDefault(); sortStats(Number(a.getAttribute('data-sort'))); return; }
+      var a5 = e.target.closest ? e.target.closest('th a[href^="./?fs="]') : null;
+      if (a5) { e.preventDefault(); sortMain(a5); return; }
       var c = e.target.closest ? e.target.closest('td.nodeNum') : null; if (c) pick(c);
     });
     ftbl.addEventListener('dblclick', function(e){ var c = e.target.closest ? e.target.closest('td.nodeNum') : null; if (c && rnode) { pick(c); press('connect'); } });
@@ -5268,7 +5273,45 @@ else {
     list.sort(function(a, b){ if (a.x || b.x) return a.x && b.x ? a.i - b.i : (a.x ? 1 : -1); return a.v === b.v ? a.i - b.i : (sAsc ? a.v - b.v : b.v - a.v); });
     list.forEach(function(o){ tb2.appendChild(o.r); });
     [5, 6].forEach(function(k){ var sp = $('cl-arrow' + k); if (sp) sp.textContent = k === col ? (sAsc ? '\u25B2' : '\u25BC') : ''; });
+    var oa = ftbl.querySelectorAll('thead th span.arrow'); for (var oi = 0; oi < oa.length; oi++) oa[oi].parentNode.removeChild(oa[oi]); mCol = -1;   // 1.7.26: only one heading shows an arrow
   }
+  // 1.7.26: the five main headings (#, Node, Name, Desc, Location) sort the list here in the browser, with no page reload: the typed Node#, the picked row and the scroll position stay.
+  // Same order as the page's own ?fs= / ?fso= sort (the # column by number, the others by text without regard to capitals; equal values keep their list order); a second click on the
+  // same heading turns it round. The choice is remembered in this browser (localStorage "cl-favsort") and applied again when the panel is shown again. Nothing is written to the favorites file and nothing re-sorts by itself.
+  var FSK = ['num', 'node', 'name', 'desc', 'loc'], mCol = 0, mAsc = true;
+  function mainArrows(col, asc){
+    var ths = ftbl ? ftbl.querySelectorAll('thead th') : [];
+    for (var i = 0; i < ths.length; i++) { var o = ths[i].querySelector('span.arrow'); if (o) o.parentNode.removeChild(o); }
+    [5, 6].forEach(function(k){ var sp = $('cl-arrow' + k); if (sp) sp.textContent = ''; });
+    if (col >= 0 && col < 5 && ths[col]) { var ar = document.createElement('span'); ar.className = 'arrow'; ar.textContent = asc ? '\u25B2' : '\u25BC'; ths[col].appendChild(ar); }
+    for (var j = 0; j < 5 && j < ths.length; j++) { var lk = ths[j].querySelector('a'); if (lk) lk.setAttribute('href', './?fs=' + FSK[j] + '&fso=' + (j === col && asc ? 'd' : 'a')); }
+  }
+  function applyMain(col, asc){
+    if (!ftbl || !ftbl.tBodies.length) return;
+    var tb2 = ftbl.tBodies[0], list = Array.prototype.slice.call(tb2.rows).map(function(r){ var i = parseFloat(r.cells[0] ? r.cells[0].textContent : ''), t = col === 0 ? '' : String(col === 3 ? (r.cells[1].getAttribute('data-fav-desc') || '') : (r.cells[1].getAttribute('data-s' + col) || '')).toLowerCase(); return {r: r, i: isNaN(i) ? 0 : i, t: t}; });   // the keys are the same ones the page's own sort uses (the favorite's own values, not what the panel shows after dressing)
+    list.sort(function(a, b){
+      var c = col === 0 ? (a.i - b.i) : (a.t < b.t ? -1 : (a.t > b.t ? 1 : 0));
+      if (c === 0) return a.i - b.i;
+      return asc ? c : -c;
+    });
+    list.forEach(function(o){ tb2.appendChild(o.r); });
+    mCol = col; mAsc = asc; sCol = -1; mainArrows(col, asc);
+  }
+  function sortMain(a){
+    var m = /[?&]fs=([a-z]+)/.exec(a.getAttribute('href') || ''), col = m ? FSK.indexOf(m[1]) : -1;
+    if (col < 0 || !ftbl || !ftbl.tBodies.length || ftbl.tBodies[0].rows.length < 2) return;
+    var asc = col === mCol ? !mAsc : true;
+    applyMain(col, asc);
+    try { localStorage.setItem('cl-favsort', col + (asc ? 'a' : 'd')); } catch (e) {}
+  }
+  (function(){
+    if (!ftbl || !ftbl.tBodies.length || ftbl.tBodies[0].rows.length < 2) return;
+    var cur = ftbl.querySelector('thead th span.arrow'), th = cur ? cur.parentNode : null, ths = ftbl.querySelectorAll('thead th');
+    for (var i = 0; i < ths.length; i++) if (ths[i] === th) { mCol = i; mAsc = cur.textContent.indexOf('\u25B2') >= 0; }
+    if (/[?&]fs=/.test(location.search)) return;   // a sort chosen through the old address stays as the page made it
+    var sv2 = ''; try { sv2 = localStorage.getItem('cl-favsort') || ''; } catch (e) {}
+    var mm = /^([0-4])([ad])$/.exec(sv2); if (mm && !(Number(mm[1]) === mCol && (mm[2] === 'a') === mAsc)) applyMain(Number(mm[1]), mm[2] === 'a');
+  })();
   // Edit Favorite: a box to change the node number, its place in the list and its description
   var modal = document.getElementById('cl-fe'), deWas = '';
   function findPicked(){

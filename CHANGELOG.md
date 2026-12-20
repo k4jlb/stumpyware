@@ -3,6 +3,16 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-20 (version 1.7.26)
+- Allow incoming always shows its check mark unless Stop incoming was pressed (never "?"). The node's state is read
+  with `rpt stats <node>` ("Incoming connections: ENABLED / DISABLED"); the last command sent is only the fallback;
+  after an Asterisk restart incoming is allowed again (the app_rpt source keeps this flag in memory only).
+  Proven in a test setup with a fake Asterisk and in the app_rpt source; the exact `rpt stats` wording on a real
+  node is not separately proven (on 684973 the check mark showed and Stop went red and fading; whether the check mark came from `rpt stats` or from the fallback was not told apart).
+- Favorites sorting in the browser, no page reload, for #, Node, Name, Desc and Location (same order as the page's
+  own sort, ties keep list order; second click reverses; choice remembered in this browser). Typed Node#, picked
+  row and scroll position stay. Nothing written to the favorites file; no automatic re-sorting.
+
 ## 2026-12-20 (version 1.7.25)
 - CPU Temp moved to the right end of the page's top bar (PC), same size as the node description line; white-ish
   at night, dark by day; orange from 135 F, bright red and bold from 170 F. A phone keeps it in the panel.

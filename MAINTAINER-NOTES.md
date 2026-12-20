@@ -1,9 +1,9 @@
-# Maintainer notes (for K4JLB) - StumpyWare 1.7.25
+# Maintainer notes (for K4JLB) - StumpyWare 1.7.26
 
 Two parts: (A) how the program is built, (B) how to publish an update.
 Friends just download the new installer and run it again; it updates in place.
 
-## A. How StumpyWare 1.7.25 is put together
+## A. How StumpyWare 1.7.26 is put together
 
 **One file does everything.** `install-connect-lookup.sh` contains the web page, the
 background scripts and the service files. Running it writes them to the node. It keeps
@@ -169,3 +169,5 @@ Never put a node number of your own, a login name, a password or a QRZ login in 
 these files. The installer only ever uses the node number its user types.
 
 **1.7.25.** CPU Temp: the panel still builds `#cl-temp` (text, 135/170 F colors) and hides it on a PC (`html:not([data-cl-ph]) header #cl-temp`); the page's `dress()` mirrors its text into `#cl-cpu`, a span appended to `#top` (order 6, right end, white night / dark day, orange from 135 F, red from 170 F; hidden on phone). `#sw-mark` stays in the panel page (CSS keys on `body:has(#sw-mark)`) but is clipped on a PC. Slash calls: names.sh `slashbase()` (one slash: `CALL/SUFFIX` with suffix A-Z, QRP, MM, AM or a digit gives CALL; `PREFIX/CALL` gives CALL; anything else gives nothing) and the page's `cs_key()` give the same key for people.txt / peopleloc.txt. Block and Unblock share `min-width:6.55em`. `.cl-lkt` left is anchored only on rows with a callsign link (td left + padding-left + the space after the link; last value kept when no such row), so a row changing its text cannot move it. Stop/Allow incoming: `incMark()` sets `inc-on` on `#blkStop` (red, `clpulse` fade) when stopped; Allow shows a check when allowed and "?" when unknown. State is only the last command sent (`/run/connect-lookup/incoming.txt`, tied to the Asterisk start time).
+
+**1.7.26.** Incoming state: `macro.sh blk_do` (INC) first reads `rpt stats @NODE@` (line "Incoming connections....: ENABLED|DISABLED", app_rpt `rpt_cli.c`; the flag `noincomingconns` is set by cop 49/50 and lives in memory only), then falls back to the last-command record (`incoming.txt` + Asterisk start time); `incMark()` shows "unknown" as allowed (check mark). Favorites sort: the panel PHP puts `data-s1` (node), `data-s2` (name), `data-s4` (location) on `td.nodeNum` (description = `data-fav-desc`); the panel JS `applyMain()` / `sortMain()` sort `#favs` rows by those keys (col 0 = list number), ties by list number, descending keeps ties in list order, arrows via `mainArrows()`, choice in `localStorage cl-favsort` ("2a" = column 2 ascending). The headings keep their `?fs=` hrefs (updated to the next direction) as a fallback. Rx% / LCnt sort is separate (`sortStats`) and clears the main arrow.
