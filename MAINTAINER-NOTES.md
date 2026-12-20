@@ -1,9 +1,9 @@
-# Maintainer notes (for K4JLB) - StumpyWare 1.7.22
+# Maintainer notes (for K4JLB) - StumpyWare 1.7.23
 
 Two parts: (A) how the program is built, (B) how to publish an update.
 Friends just download the new installer and run it again; it updates in place.
 
-## A. How StumpyWare 1.7.22 is put together
+## A. How StumpyWare 1.7.23 is put together
 
 **One file does everything.** `install-connect-lookup.sh` contains the web page, the
 background scripts and the service files. Running it writes them to the node. It keeps
@@ -60,6 +60,13 @@ number shows; `#histBody.cap` hides rows after the 10th; the `#histMore` button 
 rules in `panel.css`, which apply only under `html[data-cl-ph]` (the page's `dress()` sets that attribute on
 the panel only on a phone-sized screen). `index.php` reads `panel.css` with a 60000-byte limit (was 20000: the
 file passed 20 KB in 1.7.18 and its tail was cut off). Keep `panel.css` below that.
+
+**1.7.23.** Bounce fix: the built-in panel's `poll()` fires a `cl-redraw` event on its document after `draw()`, `favLinked()` and
+`favTxLive()`; the page's `dress()` attaches a listener once per iframe document (`d.__clRd`) and runs itself synchronously, so the hidden Mode
+column (`cl-mc`), the `cl-lk` "nodes linked" row, the callsign links and the tags are in place before the next paint (before, the 100 ms timer
+did it and the rebuilt table was 18-51 px taller for ~80 ms). Test: wrap `fetch('?st=1')` to flip rx/tx and sample the Favorites box top with
+requestAnimationFrame. Night scroll bars: `scrollbar-color:#2e3b4d #10161e` on `.hscroll`, `#nscroll`, the page (when it scrolls) and the panel
+(`html:not([data-cl-day]):not([data-cl-cls])`).
 
 **1.7.22.** PC panel only: in the connection table a Node info cell that starts with `a.cl-qrz` gets a hanging indent
 (`td:has(> a.cl-qrz:first-child)`, `--cl-cw`-style variable `--cw:5.6em`, `text-indent:-var(--cw)`, the link `min-width:var(--cw)`), so
