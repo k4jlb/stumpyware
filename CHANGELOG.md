@@ -3,6 +3,11 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-20 (version 1.7.22)
+- Display only (PC panel): in the connection table the description in Node info starts on one straight line
+  (fixed-width callsign slot, wrapped descriptions line up under themselves, wider Node info, Received / Dir /
+  Connected moved a little right). A phone is unchanged.
+
 ## 2026-12-20 (version 1.7.21)
 - Looks only (the data the page shows and does is unchanged). On a PC window at least 1101 wide and 640 high
   the page no longer scrolls: Connected now grows then scrolls in its own box, Last 24 hours scrolls in its

@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.7.21"
+VERSION="1.7.22"
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
 CUSTOM=/etc/asterisk/custom
@@ -3383,10 +3383,13 @@ html:not([data-cl-ph]) header{display:flex !important;align-items:baseline}
 html[data-cl-ph],html[data-cl-ph] body{overflow-x:hidden !important}
 html[data-cl-ph] #cl-favscroll{overflow-x:auto}
 html[data-cl-ph] body table.favs th,html[data-cl-ph] body table.favs td{padding-left:3px !important;padding-right:3px !important}
+/* 1.7.22 (PC panel): in the connection table the description in Node info starts on one straight line: the callsign gets a fixed-width slot (a longer callsign pushes only its own row), and a description that wraps lines up under itself (hanging indent) */
+html:not([data-cl-ph]) body table.grid td:has(> a.cl-qrz:first-child){--cw:5.6em;padding-left:calc(10px + var(--cw)) !important;text-indent:calc(-1 * var(--cw))}
+html:not([data-cl-ph]) body table.grid td > a.cl-qrz:first-child{display:inline-block;min-width:var(--cw);box-sizing:border-box;text-indent:0;margin-right:0 !important;white-space:nowrap}
 html:not([data-cl-ph]) body .cl-mc{display:none !important}
-html:not([data-cl-ph]) body table.grid th:nth-child(2){width:42%}
+html:not([data-cl-ph]) body table.grid th:nth-child(2){width:52%}
 html:not([data-cl-ph]) body table.grid td:nth-child(2) a{margin-right:.6em}
-html:not([data-cl-ph]) body table.grid th:nth-child(n+3),html:not([data-cl-ph]) body table.grid td:nth-child(n+3){padding-left:18px !important}
+html:not([data-cl-ph]) body table.grid th:nth-child(n+3),html:not([data-cl-ph]) body table.grid td:nth-child(n+3){padding-left:12px !important}
 html:not([data-cl-ph]) header #cl-temp{float:none;margin:0 0 0 auto !important;font-size:11px !important;color:#7d8998 !important;font-weight:400 !important;white-space:nowrap}
 html[data-cl-day]:not([data-cl-ph]) header #cl-temp{color:#6b7480 !important}
 html:not([data-cl-ph]) body table.favs th{padding-top:12px !important}

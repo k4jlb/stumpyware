@@ -154,7 +154,7 @@ curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connec
 ```
 
 Check the download is intact. It should print exactly this:
-`805eacae211e535a58d55f5916539b5fce18f487ab16b4de7236caf5b60ff8b5`
+`7c1022abd54d6f8977300f3e965b594d74f9b680c7d22bb36a3f1427d6e3b220`
 
 ```
 sha256sum install-connect-lookup.sh
@@ -179,6 +179,12 @@ stations connect.
 You can read the whole script in any text editor before running it. It
 contains no passwords and nothing that belongs to anyone else's node; your
 node number is the only thing that is filled in.
+
+## New in 1.7.22
+
+- In the panel's connection table (PC) the description in the Node info column starts on one straight
+  line: the callsign has a fixed-width slot, a description that wraps lines up under itself, Node info is
+  wider and Received, Dir and Connected moved a little to the right. A phone is unchanged.
 
 ## New in 1.7.21 (looks and small fixes only)
 
@@ -242,7 +248,7 @@ or a phone) where you connect, disconnect, monitor and keep favorites.
   same look and the same buttons everywhere: Connect, Disconnect, Monitor,
   Local Mon, DTMF, the Permanent checkbox, Node Stats and **Restart Asterisk**
   (the last one only on Full control), the node status table, and Favorites
-  (Add, Edit and Delete Favorite, sorted by any column). A faint "SW 1.7.21" next
+  (Add, Edit and Delete Favorite, sorted by any column). A faint "SW 1.7.22" next
   to the Reload link at the top tells you it is StumpyWare's built-in panel. It uses
   a small service of its own (`connect-lookup-panel.service`) that reads the
   node's status from Asterisk. When you click Connect, Disconnect, Monitor or

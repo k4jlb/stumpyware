@@ -1,9 +1,9 @@
-# Maintainer notes (for K4JLB) - StumpyWare 1.7.21
+# Maintainer notes (for K4JLB) - StumpyWare 1.7.22
 
 Two parts: (A) how the program is built, (B) how to publish an update.
 Friends just download the new installer and run it again; it updates in place.
 
-## A. How StumpyWare 1.7.21 is put together
+## A. How StumpyWare 1.7.22 is put together
 
 **One file does everything.** `install-connect-lookup.sh` contains the web page, the
 background scripts and the service files. Running it writes them to the node. It keeps
@@ -60,6 +60,10 @@ number shows; `#histBody.cap` hides rows after the 10th; the `#histMore` button 
 rules in `panel.css`, which apply only under `html[data-cl-ph]` (the page's `dress()` sets that attribute on
 the panel only on a phone-sized screen). `index.php` reads `panel.css` with a 60000-byte limit (was 20000: the
 file passed 20 KB in 1.7.18 and its tail was cut off). Keep `panel.css` below that.
+
+**1.7.22.** PC panel only: in the connection table a Node info cell that starts with `a.cl-qrz` gets a hanging indent
+(`td:has(> a.cl-qrz:first-child)`, `--cl-cw`-style variable `--cw:5.6em`, `text-indent:-var(--cw)`, the link `min-width:var(--cw)`), so
+descriptions start on one line; `th:nth-child(2)` is 52% wide and columns 3+ have `padding-left:12px`. Three CSS rules in panel.css, no JS.
 
 **1.7.21 (looks and small fixes).** Page CSS: a PC block `@media (min-width:1101px) and (min-height:640px)` makes `body.wp:not(.cls)` a
 100vh flex column (`#cardNow` max 55% with inner `#nscroll`, `#cardHist` fills with `#hscroll`, `#panel` static); every rule in it
