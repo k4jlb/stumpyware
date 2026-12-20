@@ -3,6 +3,25 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-20 (version 1.7.21)
+- Looks only (the data the page shows and does is unchanged). On a PC window at least 1101 wide and 640 high
+  the page no longer scrolls: Connected now grows then scrolls in its own box, Last 24 hours scrolls in its
+  own box and the panel fits the window.
+- New Classic button beside the day/night icon: the 1.7.19 colors and scrolling (left side one long page,
+  right panel scrolls by itself). One look is active at a time; nothing extra is loaded; remembered per browser.
+- Night lettering softer, backgrounds a touch darker; day backgrounds soft gray-blue instead of near white.
+- Day/night icon, Outline choice and map link on the summary line; "N nodes linked" beside Full control;
+  Restart Asterisk and Edit macros small buttons on the Quick actions heading line; all Quick actions buttons
+  the same small size; footer line with the GitHub link.
+- Favorites: connected node number as a soft blue tag, "# Links" tag, thin side bar in the "#" column, CPU Temp
+  small and gray and red above 120 F, soft row hover, soft shadow under list headings when scrolled.
+- Panel connection table: more room for Node info, Mode column hidden.
+- Clear history is one button that clears everything (still asks "Are you sure?", Full control only).
+- Fix: the 5 second Connect/Disconnect fade starts again on every click of the same node; connected shows
+  Disconnect, not connected shows Connect.
+- Phone: the panel grows to full height so all Favorites show; the page and panel cannot scroll sideways.
+- The faint "SW" version label sits beside Reload at the top of the panel.
+
 ## 2026-12-19 (version 1.7.20)
 - New look, display only (nothing the page shows or does changed): the title line has the version beside it and
   a green Live dot; the day/night switch, Outline choice and network map link are on one bar; small pills show

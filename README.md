@@ -154,7 +154,7 @@ curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connec
 ```
 
 Check the download is intact. It should print exactly this:
-`6aecfbab33b1b7800d51de49e972e780bfb25ff08ba0a8d57f593e60bf820e57`
+`805eacae211e535a58d55f5916539b5fce18f487ab16b4de7236caf5b60ff8b5`
 
 ```
 sha256sum install-connect-lookup.sh
@@ -179,6 +179,34 @@ stations connect.
 You can read the whole script in any text editor before running it. It
 contains no passwords and nothing that belongs to anyone else's node; your
 node number is the only thing that is filled in.
+
+## New in 1.7.21 (looks and small fixes only)
+
+- **Fits one screen on a PC.** On a window at least 1101 wide and 640 high the page does not
+  scroll: "Connected now" keeps the top (it grows, then scrolls in its own box), "Last 24 hours"
+  scrolls in its own box, and the panel on the right fits the window. Smaller windows and phones
+  keep their old scrolling.
+- **Classic button.** A small "Classic" button beside the round day/night icon switches the page
+  to the 1.7.19 colors (plain black, no card tint) and the 1.7.19 scrolling (the left side is one
+  long page that scrolls with the whole window; the right panel scrolls by itself). Only one look
+  is active at a time, nothing extra is loaded, and each browser remembers its choice. Day mode
+  keeps its own soft light gray-blue look.
+- Night mode: the lettering is a little softer and the backgrounds a touch darker (same blue tint).
+  Day mode backgrounds are a soft gray-blue instead of near white.
+- The day/night icon, Outline choice and network map link sit on the summary line. The line "N
+  nodes linked" sits beside the Full control pill. Restart Asterisk and Edit macros are small
+  buttons on the Quick actions heading line; all Quick actions buttons are the same small size.
+- Favorites: a connected favorite's node number is a soft blue tag like the "Direct" pill; the
+  "# Links" count has the same tag; the "#" column shows a thin side bar (red while keyed). CPU
+  Temp is small and gray and turns **red above 120 degrees F**.
+- The connection table in the panel has more room for Node info (the Mode column is hidden).
+- Clear history is **one button** that clears the whole 24-hour list (it still asks "Are you
+  sure?", and only works on Full control).
+- Fixed: the 5 second Connect / Disconnect fade now starts again every time you click the same
+  node (before, a second click later showed nothing). A connected node fades Disconnect and a
+  node that is not connected fades Connect.
+- Phone: the panel now grows to its full height so the whole Favorites list shows, and nothing
+  can scroll sideways.
 
 ## The look of the page (new in 1.7.20)
 
@@ -214,8 +242,8 @@ or a phone) where you connect, disconnect, monitor and keep favorites.
   same look and the same buttons everywhere: Connect, Disconnect, Monitor,
   Local Mon, DTMF, the Permanent checkbox, Node Stats and **Restart Asterisk**
   (the last one only on Full control), the node status table, and Favorites
-  (Add, Edit and Delete Favorite, sorted by any column). A faint "SW 1.7.20" in
-  the bottom right corner tells you it is StumpyWare's built-in panel. It uses
+  (Add, Edit and Delete Favorite, sorted by any column). A faint "SW 1.7.21" next
+  to the Reload link at the top tells you it is StumpyWare's built-in panel. It uses
   a small service of its own (`connect-lookup-panel.service`) that reads the
   node's status from Asterisk. When you click Connect, Disconnect, Monitor or
   Local Mon, the button's color fades out after about 5 seconds. Since 1.7.20, pointing

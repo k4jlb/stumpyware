@@ -1,9 +1,9 @@
-# Maintainer notes (for K4JLB) - StumpyWare 1.7.20
+# Maintainer notes (for K4JLB) - StumpyWare 1.7.21
 
 Two parts: (A) how the program is built, (B) how to publish an update.
 Friends just download the new installer and run it again; it updates in place.
 
-## A. How StumpyWare 1.7.20 is put together
+## A. How StumpyWare 1.7.21 is put together
 
 **One file does everything.** `install-connect-lookup.sh` contains the web page, the
 background scripts and the service files. Running it writes them to the node. It keeps
@@ -60,6 +60,18 @@ number shows; `#histBody.cap` hides rows after the 10th; the `#histMore` button 
 rules in `panel.css`, which apply only under `html[data-cl-ph]` (the page's `dress()` sets that attribute on
 the panel only on a phone-sized screen). `index.php` reads `panel.css` with a 60000-byte limit (was 20000: the
 file passed 20 KB in 1.7.18 and its tail was cut off). Keep `panel.css` below that.
+
+**1.7.21 (looks and small fixes).** Page CSS: a PC block `@media (min-width:1101px) and (min-height:640px)` makes `body.wp:not(.cls)` a
+100vh flex column (`#cardNow` max 55% with inner `#nscroll`, `#cardHist` fills with `#hscroll`, `#panel` static); every rule in it
+is gated `:not(.cls)`. **Classic** = `body.cls` (localStorage `cl-cls`, set by `#clsBtn`; the page's `dress()` sets `data-cl-cls` on the panel):
+night-only color overrides (`#111`, `#161616`, `#2a2a2a`...) in the page CSS and in panel.css, plus the old scrolling (the fixed-height block
+is off, `.hscroll`/`#nscroll` overflow visible, panel sticky, `#cl-favscroll` overflow visible so the whole panel scrolls). Same DOM and JS in
+both looks, so requests are identical (195 per 30 s in the sandbox). Night colors: card `#10161e`, page `#0a0f15`, line `#1b2633`, text `#d3d8df`;
+day: card `#e6eaef`, page `#d9dfe6`. The panel's Mode column cells get class `cl-mc` (hidden by CSS, still read by the tint logic). Mode tint
+mapping is swapped on purpose: `data-cl-mode="T"` (connected) tints Disconnect, `"N"` (not connected) tints Connect; `pick()` and the
+connection-table click set `nKey = null` so every click restarts the 5 s tint. CPU Temp: `#cl-temp` gets an inline `color !important` above 120 F
+(the F number is read from the app's `#cputemp` text). Phone: `dress()` sets the iframe height to the panel body height (no inner vertical
+scroll) and `overflow-x:hidden` guards page and panel. The terminal theme tried in rc2 was removed in rc3.
 
 **New look (1.7.20).** Display only; the page's data and the node's scripts are unchanged. In `index.php`: the title,
 top bar and summary pills are in `#top` (above `#wrap`); the two lists are `section.card`s (`#cardNow`, `#cardHist`;
