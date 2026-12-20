@@ -202,8 +202,8 @@ THE PANEL ON THE RIGHT
     same look everywhere: Connect, Disconnect, Monitor, Local Mon, DTMF,
     the Permanent checkbox, Node Stats, Restart Asterisk (Full control
     only), the status table, and Favorites (Add, Edit and Delete Favorite).
-    A faint "SW 1.7.24" beside the Reload link at the top of the panel
-    tells you it is the built-in panel. The color on Connect, Disconnect, Monitor or Local Mon
+    The version is shown at the top of the page and in the footer line.
+    The color on Connect, Disconnect, Monitor or Local Mon
     fades out about 5 seconds after you click it. Since 1.7.20, when you
     point the mouse at Connect, Disconnect or Monitor the whole button
     turns green, red or yellow before you click. On a PC only the Favorites
@@ -241,8 +241,9 @@ THE PANEL ON THE RIGHT
     node needs it. The stats site shows the node again a few minutes later.
   - In the Favorites list the Name column shows just the callsign, and
     callsigns open their QRZ page (EchoLink ones are white).
-    The CPU temperature is at the top right (refreshed every 10 seconds,
-    shown in your local time).
+    The CPU temperature is at the right end of the top bar of the page
+    (refreshed every 10 seconds, shown in your local time). It turns orange
+    from 135 F and bright red from 170 F. On a phone it stays in the panel.
   - DEFAULT FAVORITES: if the node has no favorites yet (the long sample list
     that comes with the app, if it was never edited, does not count), a few
     defaults are added once. Change or delete them any way you like. They are
