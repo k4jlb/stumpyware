@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.7.23"
+VERSION="1.7.24"
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
 CUSTOM=/etc/asterisk/custom
@@ -1368,6 +1368,60 @@ clear_hist() {
   elif [ "$all" = 1 ]; then reply "$id" "ERR Nothing to clear. Only stations connected right now are left."
   else reply "$id" "ERR Nothing was cleared for node $node. It is connected right now, or it has no history."; fi
 }
+# 1.7.24: Block / Unblock one node on this node's AllStarLink deny list (the Asterisk database, "denylist/@NODE@/<node>", as in the AllStarLink manual
+# page "Allow and deny lists"). The page leaves "blk-<id>" holding LIST, ADD <node> or DEL <node>. Only these three requests exist: one entry is added or
+# removed, the list is read, and nothing else is ever touched (no rpt.conf, no allow list, never the whole deny list).
+blk_do() {
+  local f=$1 id req m now a n out ln allow=0 body="" rc
+  id=${f##*/blk-}
+  [[ $id =~ ^[0-9a-f]{16}$ ]] || { rm -f -- "$f"; return; }
+  req=$(head -c 60 -- "$f" 2>/dev/null | head -n 1 | tr -d '\r')
+  m=$(stat -c %Y -- "$f" 2>/dev/null)
+  rm -f -- "$f"
+  printf -v now '%(%s)T' -1
+  [[ $m =~ ^[0-9]+$ ]] && [ $((now - m)) -le 10 ] || return
+  read -r a n <<< "$req"
+  if [ "$a" = INC ]; then
+    # 1.7.24: Stop / Allow incoming connections = the AllStarLink control operator commands 49 (stop) and 50 (allow), sent with "rpt cmd" (nothing in rpt.conf is changed).
+    # The node does not report this setting back, so the last command sent is remembered with the Asterisk start time; after Asterisk restarts the state is "unknown".
+    local up st="" sf=/run/connect-lookup/incoming.txt cur sv ss
+    up=$("$AST" -rx "core show uptime seconds" 2>&1 | grep -oE 'System uptime: *[0-9]+' | grep -oE '[0-9]+$' | head -n1)
+    [[ $up =~ ^[0-9]+$ ]] && cur=$((now - up)) || cur=0
+    case "$n" in
+      STOP|ALLOW)
+        if [ "$n" = STOP ]; then out=$("$AST" -rx "rpt cmd @NODE@ cop 49 x" 2>&1); else out=$("$AST" -rx "rpt cmd @NODE@ cop 50 x" 2>&1); fi; rc=$?
+        if [ "$rc" -ne 0 ] || grep -qiE 'unable|no such command|not found|unknown|invalid|usage|error' <<< "$out"; then reply "$id" "ERR Asterisk on this node did not take the command."; return; fi
+        printf '%s %s\n' "$n" "$cur" > "$sf.tmp" && chmod 644 "$sf.tmp" && mv -f "$sf.tmp" "$sf" ;;
+      STATE) ;;
+      *) reply "$id" "ERR Bad request."; return ;;
+    esac
+    st=unknown
+    if [ -r "$sf" ]; then read -r sv ss < "$sf"; if [[ $ss =~ ^[0-9]+$ ]] && [ "$cur" -gt 0 ] && [ $((cur - ss)) -le 5 ] && [ $((ss - cur)) -le 5 ]; then [ "$sv" = STOP ] && st=stopped; [ "$sv" = ALLOW ] && st=allowed; fi; fi
+    reply "$id" "OKINC $st"; return
+  fi
+  case "$a" in
+    LIST) ;;
+    ADD|DEL) [[ $n =~ ^[0-9]{3,7}$ ]] && [ "$n" != "@NODE@" ] || { reply "$id" "ERR Bad node number."; return; } ;;
+    *) reply "$id" "ERR Bad request."; return ;;
+  esac
+  if [ "$a" = ADD ]; then
+    out=$("$AST" -rx "database put denylist/@NODE@ $n \"Blocked by StumpyWare\"" 2>&1); rc=$?
+    { [ "$rc" -eq 0 ] && grep -qi 'success' <<< "$out"; } || { reply "$id" "ERR Asterisk on this node did not take the block."; return; }
+  elif [ "$a" = DEL ]; then
+    out=$("$AST" -rx "database del denylist/@NODE@ $n" 2>&1); rc=$?
+    { [ "$rc" -eq 0 ] && grep -qi 'removed' <<< "$out"; } || { reply "$id" "ERR That node was not on the block list, or Asterisk did not take it."; return; }
+  fi
+  out=$("$AST" -rx "database show denylist/@NODE@" 2>&1); rc=$?
+  [ "$rc" -eq 0 ] || { reply "$id" "ERR Asterisk on this node did not answer."; return; }
+  while IFS= read -r ln; do
+    if [[ $ln =~ ^/denylist/@NODE@/([0-9]{1,7})[[:space:]]*:[[:space:]]*(.*)$ ]]; then body+="${BASH_REMATCH[1]}|${BASH_REMATCH[2]//[|[:cntrl:]]/ }"$'\n'; fi
+  done <<< "$out"
+  out=$("$AST" -rx "database show allowlist/@NODE@" 2>&1)
+  allow=$(grep -c '^/allowlist/@NODE@/' <<< "$out")
+  if [ "$a" = ADD ] && ! grep -q "^$n|" <<< "$body"; then reply "$id" "ERR The block was not saved."; return; fi
+  if [ "$a" = DEL ] && grep -q "^$n|" <<< "$body"; then reply "$id" "ERR The node is still on the block list."; return; fi
+  reply "$id" "OK $allow"$'\n'"${body%$'\n'}"
+}
 rm -f "$HD1"/.clear-* "$HD2"/.clear-* 2>/dev/null   # temporary files of a clear that a restart cut short
 LASTC=0
 # 1.7.1: the 0.3-second wait between looks at the queue uses bash's read with a time limit on an empty pipe instead of starting
@@ -1379,6 +1433,7 @@ nap() { if [ -n "$SFD" ]; then read -r -t "$1" -u "$SFD" _; [ $? -gt 128 ] && re
 while true; do
   for f in "$Q"/req-*; do [ -f "$f" ] && run_one "$f"; done
   for f in "$Q"/hist-*; do [ -f "$f" ] && clear_hist "$f"; done
+  for f in "$Q"/blk-*; do [ -f "$f" ] && blk_do "$f"; done
   printf -v t '%(%s)T' -1
   # answers the page never picked up are cleared once a minute
   if [ $((t - LASTC)) -ge 60 ]; then LASTC=$t; find "$Q" -maxdepth 1 -type f \( -name 'res-*' -o -name 'w-*' -o -name '.keep-*' \) -mmin +2 -delete 2>/dev/null; fi
@@ -2045,6 +2100,51 @@ if (isset($_GET['hist'])) {
     if (@unlink($q)) $res(false, 'The node did not answer, so nothing was cleared. Try again; if it keeps happening, run the StumpyWare installer again.');
     $res(false, 'The node took the request but has not answered yet. It may still clear it; look again in a moment.');
 }
+// ---- 1.7.24: Block / Unblock (Full control only). list = the node's AllStarLink deny list; add / del = ONE node number. Done by the node's quick-actions service. ----
+if (isset($_GET['blk'])) {
+    header('Content-Type: application/json'); header('Cache-Control: no-store');
+    $res = function ($ok, $t, $x = []) { echo json_encode(['ok' => $ok, 'msg' => $t] + $x); exit; };
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST' || ($_SERVER['HTTP_X_CL_BLK'] ?? '') !== '1') $res(false, 'Bad request.');
+    if (!macro_full()) $res(false, 'Blocking works only while Full control is on.');
+    $b = json_decode((string)file_get_contents('php://input', false, null, 0, 500), true);
+    $a = is_array($b) && is_string($b['a'] ?? null) ? $b['a'] : '';
+    $n = is_array($b) && is_string($b['n'] ?? null) ? trim($b['n']) : '';
+    if ($a === 'list') $line = 'LIST';
+    elseif ($a === 'inc_stop') $line = 'INC STOP';
+    elseif ($a === 'inc_allow') $line = 'INC ALLOW';
+    elseif ($a === 'inc_state') $line = 'INC STATE';
+    elseif (($a === 'add' || $a === 'del') && preg_match('~^[0-9]{3,7}$~', $n) && $n !== '@NODE@') $line = ($a === 'add' ? 'ADD ' : 'DEL ') . $n;
+    else $res(false, 'Type a node number of 3 to 7 digits (not this node).');
+    if (!is_dir(MACROQ) || !is_writable(MACROQ)) $res(false, 'Blocking is not set up on this node yet. Run the installer again.');
+    if (count(glob(MACROQ . '/blk-*') ?: []) >= 2) $res(false, 'The node is busy. Try again in a moment.');
+    $id = bin2hex(random_bytes(8));
+    $wf = MACROQ . '/w-' . $id; $q = MACROQ . '/blk-' . $id; $r = MACROQ . '/res-' . $id;
+    if (@file_put_contents($wf, $line . "\n") === false || !@chmod($wf, 0644) || !@rename($wf, $q)) { @unlink($wf); $res(false, 'The request could not be handed to the node.'); }
+    for ($i = 0; $i < 80; $i++) {
+        usleep(100000);
+        clearstatcache();
+        if (is_file($r)) {
+            $t = (string)@file_get_contents($r, false, null, 0, 4000); @unlink($r);
+            if (preg_match('/^OKINC (stopped|allowed|unknown)\s*$/', $t, $mi)) $res(true, $a === 'inc_stop' ? 'Stop incoming was sent to the node.' : ($a === 'inc_allow' ? 'Allow incoming was sent to the node.' : ''), ['inc' => $mi[1]]);
+            if (preg_match('/^OK ([0-9]{1,4})\n?(.*)$/s', $t, $mm)) {
+                $items = [];
+                foreach (explode("\n", trim($mm[2])) as $l) {
+                    if (!preg_match('/^([0-9]{1,7})\|(.*)$/', $l, $m2)) continue;
+                    $nn = $m2[1]; $call = ''; $desc = ''; $nm = '';
+                    foreach (@file(ASTDB, FILE_IGNORE_NEW_LINES) ?: [] as $dl) { if (strpos($dl, $nn . '|') === 0) { $p = explode('|', $dl); $call = trim($p[1] ?? ''); $desc = trim($p[2] ?? ''); break; } }
+                    if ($call === '' && preg_match('/^3[0-9]{6}$/', $nn)) { $en = substr($nn, 1); foreach (@file(LOGDIR . '/elnames.txt', FILE_IGNORE_NEW_LINES) ?: [] as $dl) { if (strpos($dl, $en . '|') === 0) { $call = trim(explode('|', $dl)[1] ?? ''); break; } } }
+                    if ($call === '') foreach (@file(LOGDIR . '/aslnames.txt', FILE_IGNORE_NEW_LINES) ?: [] as $dl) { if (strpos($dl, $nn . '|') === 0) { $call = trim(explode('|', $dl)[1] ?? ''); break; } }
+                    if ($call !== '') { $base = strtoupper(preg_split('~[/-]~', $call)[0]); foreach (@file(LOGDIR . '/people.txt', FILE_IGNORE_NEW_LINES) ?: [] as $dl) { if (strpos($dl, $base . '|') === 0) { $nm = trim(explode('|', $dl)[1] ?? ''); break; } } }
+                    $items[] = ['n' => $nn, 'reason' => trim($m2[2]), 'call' => $call, 'name' => $nm, 'desc' => $desc];
+                }
+                $res(true, $a === 'add' ? 'Node ' . $n . ' is blocked.' : ($a === 'del' ? 'Node ' . $n . ' is unblocked.' : ''), ['items' => $items, 'allow' => (int)$mm[1]]);
+            }
+            $res(false, preg_match('/^ERR ([ -~]{1,200})/', $t, $mm) ? $mm[1] : 'The node could not do that.');
+        }
+    }
+    if (@unlink($q)) $res(false, 'The node did not answer, so nothing was changed. Try again.');
+    $res(false, 'The node took the request but has not answered yet. Look again in a moment.');
+}
 if (isset($_GET['echo'])) { header('Content-Type: application/json'); header('Cache-Control: no-store'); echo json_encode(echo_lookup((string)$_GET['echo']), JSON_FORCE_OBJECT); exit; }
 // 1.7.1: the finished connection list (build() and add_via()) is shared by every open page for up to one second, so several open
 // tabs do not each work it out again. A mark made from the files it is read from is kept with it: when any of them changed, the list
@@ -2405,6 +2505,39 @@ body.day .clr button:hover{background:#cfd6de}
 body.day .clr #clrYes{border-color:#8f1212;color:#8f1212}
 body.day .clrmsg{color:#6b4500}
 body.day #panel{background:#e6eaef;border-color:#c8c8c8}
+/* 1.7.24: Block / Unblock (Full control only), centered between the Full control pill and Reload */
+#panelbar.hasblk #panelReload{margin-left:0}
+#blkrow{position:relative;display:inline-flex;gap:6px;align-items:center;margin:0 auto}
+#blkrow[hidden]{display:none}
+#panelbar #blkrow>button{border:1px solid #2f7d4f;border-radius:11px;padding:1px 10px;line-height:1.35;color:#c3cad4;background:none;cursor:pointer;font-size:12px}
+#panelbar #blkrow>button:hover{text-decoration:none;background:#1c1c1c}
+#blkrow .blksep{width:1px;height:14px;background:#2f7d4f;opacity:.6;margin:0 3px}
+body.day #blkrow .blksep{background:#1f6b3a}
+#blkPop{position:absolute;top:26px;left:50%;transform:translateX(-50%);z-index:60;min-width:300px;max-width:min(92vw,480px);padding:6px;border-radius:8px;font-size:12px;line-height:1.5;background:#10161e;color:#d3d8df;border:1px solid #33445a;box-shadow:0 6px 18px rgba(0,0,0,.45);white-space:normal}
+#blkPop[hidden]{display:none}
+#blkPop .bh{display:block;font-weight:600;margin:2px 4px 4px;font-size:11px;letter-spacing:.04em;text-transform:uppercase;opacity:.75}
+#blkPop .br{display:flex;gap:8px;align-items:baseline;padding:3px 6px;border-radius:5px;cursor:pointer}
+#blkPop .br:hover,#blkPop .br:focus{background:rgba(120,160,220,.18);outline:0}
+#blkPop .br .bn{font-variant-numeric:tabular-nums}
+#blkPop .br .bc{color:#7cc4ff}
+#blkPop .br i{opacity:.65;font-style:normal;overflow-wrap:anywhere}
+#blkPop .br .bx{margin-left:auto;font-size:11px;color:#7fb2ff;opacity:0}
+#blkPop .br:hover .bx,#blkPop .br:focus .bx{opacity:.95}
+#blkPop .bt{padding:4px 6px;overflow-wrap:anywhere}
+#blkPop .bw{padding:4px 6px;color:#e0b45f}
+#blkPop .bb{display:flex;gap:8px;padding:6px 6px 2px}
+#blkPop .bb button{font:inherit;font-size:12px;background:#17212d;color:#d3d8df;border:1px solid #33445a;border-radius:8px;padding:2px 12px;cursor:pointer}
+#blkPop .bb button.go{border-color:#a33;color:#ff9c9c}
+body.day #panelbar #blkrow>button{border-color:#1f6b3a;color:#2a2f36}
+body.day #panelbar #blkrow>button:hover{background:#d9dfe6}
+body.day #blkPop{background:#fff;color:#1b1b1b;border-color:#adadad;box-shadow:0 6px 18px rgba(0,0,0,.2)}
+body.day #blkPop .br .bc{color:#08407a}
+body.day #blkPop .br .bx{color:#0b4f9c}
+body.day #blkPop .bw{color:#6b4500}
+body.day #blkPop .bb button{background:#eef1f5;color:#1b1b1b;border-color:#adadad}
+body.day #blkPop .bb button.go{border-color:#8f1212;color:#8f1212}
+body.cls:not(.day) #panelbar #blkrow>button:hover{background:#222}
+@media (max-width:700px){#blkrow{margin:0}#blkPop{left:0;transform:none}}
 body.day #panelbar{border-bottom-color:#c8c8c8;color:#3a3a3a}
 body.day #panelbar b,body.day #panelbar button{color:#08407a}
 body.day #panelbar #permBtn{border-color:#1f6b3a;color:#0a4a1e}
@@ -2552,7 +2685,7 @@ body.day #cl-linked{color:#5f6b7a}
 <section class="card hh" id="cardHist">
 <h2 class="hh">Last 24 hours <span id="histCount" class="cnt"></span></h2>
 <div class="histbar hh"><div id="clrBox" class="clr" hidden>
-<div id="clrAsk" class="clrrow"><input type="hidden" id="clrIn" value="All"><button type="button" id="clrBtn">Clear history</button></div>
+<div id="clrAsk" class="clrrow"><label for="clrIn">Clear history:</label><input type="text" id="clrIn" maxlength="30" placeholder="All or node number" title="Type All to clear the whole 24-hour list, or one node number to clear just that node. Then press Enter." autocomplete="off" autocapitalize="off" spellcheck="false"><button type="button" id="clrBtn">Clear history</button></div>
 <div id="clrSure" class="clrrow" hidden><span id="clrQ"></span><button type="button" id="clrYes">Yes, clear it</button><button type="button" id="clrNo">Cancel</button></div>
 <div id="clrMsg" class="clrmsg" role="status"></div>
 </div>
@@ -2569,7 +2702,7 @@ body.day #cl-linked{color:#5f6b7a}
 </div>
 <?php if ($PANEL !== null): $pe = htmlspecialchars($PANEL, ENT_QUOTES); ?>
 <aside id="panel">
-<div id="panelbar"><button type="button" id="permBtn" hidden></button><form id="permForm" hidden><input type="password" id="permPw" placeholder="Switch password" autocomplete="off" maxlength="200"><button type="submit">OK</button><button type="button" id="permCancel">Cancel</button></form><span id="permMsg"></span><button type="button" id="panelReload">Reload</button></div>
+<div id="panelbar"><button type="button" id="permBtn" hidden></button><form id="permForm" hidden><input type="password" id="permPw" placeholder="Switch password" autocomplete="off" maxlength="200"><button type="submit">OK</button><button type="button" id="permCancel">Cancel</button></form><span id="permMsg"></span><span id="blkrow" hidden><button type="button" id="blkAdd" title="Block the node typed in the Node# box">Block</button><button type="button" id="blkDel" title="Show the blocked nodes; click one to unblock it">Unblock &#9662;</button><span class="blksep"></span><button type="button" id="blkStop" title="Stop all incoming connections to this node (until you press Allow incoming)">Stop incoming</button><button type="button" id="blkAllow" title="Allow incoming connections to this node again">Allow incoming</button><div id="blkPop" hidden role="dialog" aria-label="Blocked nodes"></div></span><button type="button" id="panelReload">Reload</button></div>
 <iframe id="panelf" title="connect panel" src="<?php echo $pe; ?>"></iframe>
 </aside>
 <?php endif; ?>
@@ -2659,21 +2792,38 @@ function updSum(live, hn){
 }
 var lastSig = '';
 var seenLive = null, flashAt = {};
-// 1.7.15: a private node (node number below 2000) is always left off; a node of 2000 to 9999 with no callsign, name, description or place found is left off both lists (display only, nothing is deleted).
-// A connected one is kept for its first 2 minutes so a node still being looked up does not flicker away.
+// 1.7.15: a private node (node number below 2000) is always left off.
+// 1.7.24: a row is shown only when it has a REAL callsign (callsign-shaped: KS0CW, W1AW/4, KV4NI-W) or a real name; a callsign at the start of the description
+// ("NX3F/L, 446.625 ..." or "WD8KPZ/R - Scottsdale") counts and is shown in the Callsign column. Anything else is left off both lists and the counts
+// (display only, nothing is deleted): unknown numbers no source knows (89050, 451923), EchoLink conferences without a callsign, web logins whose label is not a callsign (snip-W).
+// A numbered station (AllStar or EchoLink) still waiting for its lookup is kept for 10 minutes (from its start while connected, from its END once finished): the callsign lookup runs
+// once a minute, 5 stations per round, and a lookup that failed is tried again after 5 minutes. A web login (letters in the name) needs no lookup, so it has no wait.
+// A hidden row comes back as soon as any source gives it a callsign or a name (the test runs at every redraw).
+var CS_RE = /^(?=(?:[0-9]*[A-Z]){2})[A-Z0-9]{1,4}[0-9][A-Z]{1,5}$/;   // wide on purpose: any short letters-digit-letters label (W1AW, 9A1AA, 3DA0XX, TM100X, HS9MNW); a label with no digit-then-letters ending (snip, mark, ECR9050) is not a callsign
+function csWord(t){
+  var m = String(t || '').trim().match(/^([A-Za-z0-9]+)(\/[A-Za-z0-9]+)?(-[A-Za-z0-9]+)?[,;:]?(\s|$)/);
+  if (!m || !CS_RE.test(m[1].toUpperCase())) return '';
+  return m[1] + (m[2] || '');
+}
+function realCall(s){ return !!csWord(s.call); }
+function realName(s){ var n = String(s.name || '').trim(); return n !== '' && n !== '-'; }
 function bareNode(s, nowT){
-  if (!/^[0-9]{1,4}$/.test(String(s.node))) return false;
-  if (parseInt(s.node, 10) < 2000) return true;   // private AllStar nodes (below 2000, like 1100 and 1500) are always left off, same as NetLogger 0.8.8
-  if (s.call || s.name || s.desc || s.loc) return false;
-  if (s.end === null && s.start && nowT - s.start < 120) {
-    var wt = (120 - (nowT - s.start)) * 1000 + 500;   // look again when this one's 2 minutes are over
-    if (!graceT || wt < graceAt) { if (graceT) clearTimeout(graceT); graceAt = wt; graceT = setTimeout(function(){ graceT = 0; graceAt = 0; if (data) buildTables(); }, wt); }
-    return false;
+  var ns = String(s.node);
+  if (/^[0-9]+$/.test(ns) && !/^3[0-9]{6}$/.test(ns) && parseInt(ns, 10) < 2000) return true;   // private AllStar nodes (below 2000, like 1100 and 1500) are always left off, same as NetLogger 0.8.8
+  if (realCall(s) || realName(s)) return false;
+  if (/^[0-9]+$/.test(ns)) {
+    var ref = s.end === null ? s.start : s.end, g = 600;
+    if (ref && nowT - ref < g) {
+      var wt = (g - (nowT - ref)) * 1000 + 500;   // look again when this one's wait is over
+      if (!graceT || wt < graceAt) { if (graceT) clearTimeout(graceT); graceAt = wt; graceT = setTimeout(function(){ graceT = 0; graceAt = 0; if (data) buildTables(); }, wt); }
+      return false;
+    }
   }
   return true;
 }
 var graceT = 0, graceAt = 0;
 function buildTables(){
+  data.sessions.forEach(function(s){ if (!csWord(s.call)) { var w = csWord(s.desc); if (w) { s.call = w; s.callFromDesc = 1; } } });   // 1.7.24: a callsign at the start of the description fills the empty Callsign cell
   var nowT = data.now + (Date.now() - data.fetched)/1000;
   var live = data.sessions.filter(function(s){ return s.end === null && !bareNode(s, nowT); });
   // 1.7.14: how many times each station has left and come back in the last 24 hours = its finished visits in the "Last 24 hours" list (counted only while it is connected again now)
@@ -2961,10 +3111,24 @@ function poll(){
     // 1.7.21 (PC): a # Links cell the app tints gets the same small soft blue pill as the node numbers (the tint itself is hidden by CSS; the app's own color is read from the cell's inline style)
     try { var lrs = d.querySelectorAll('table.favs tbody tr'); for (var lri = 0; lri < lrs.length; lri++) { var lcc = lrs[lri].cells[6]; if (!lcc) continue; var lbg = lcc.style.backgroundColor || '', lm = lbg.match(/rgba?\(([^)]+)\)/), lon = false; if (lm) { var lp = lm[1].split(/[ ,\/]+/).map(Number); lon = (lp.length > 3 ? lp[3] : 1) > 0.05; } if (lcc.classList.contains('cl-lkb') !== lon) lcc.classList.toggle('cl-lkb', lon); if (lon) { var lw = String((lcc.textContent || '').trim().length || 1); if (lcc.style.getPropertyValue('--clw') !== lw) lcc.style.setProperty('--clw', lw); } } } catch (e) {}
     // 1.7.21 (PC): the "N nodes linked (x direct, y adjacent)" line is shown at the top of the panel, beside the Full control pill, and hidden in the table
-    try { var lkc = null, lkt = d.querySelectorAll('table.grid td[colspan="6"]'); for (var lki = 0; lki < lkt.length; lki++) if (/^\d+ nodes linked \(/.test(lkt[lki].textContent)) lkc = lkt[lki];
-      var lks = document.getElementById('cl-linked'); if (!lks) { var lkr = document.getElementById('panelReload'); if (lkr && lkr.parentNode) { lks = document.createElement('span'); lks.id = 'cl-linked'; lkr.parentNode.insertBefore(lks, lkr); } }
-      if (lks) { var lkx = lkc ? lkc.textContent : ''; if (lks.textContent !== lkx) lks.textContent = lkx; }
-      if (lkc && lkc.parentNode.className.indexOf('cl-lk') < 0) lkc.parentNode.className = (lkc.parentNode.className + ' cl-lk').trim(); } catch (e) {}
+    try { var lkc = null, lkt = d.querySelectorAll('table.grid td[colspan="6"]'); for (var lki = 0; lki < lkt.length; lki++) if (/^\d+ nodes? linked \(/.test(lkt[lki].textContent)) lkc = lkt[lki];
+      if (lkc && lkc.parentNode.className.indexOf('cl-lk') < 0) lkc.parentNode.className = (lkc.parentNode.className + ' cl-lk').trim();
+      // 1.7.24 (PC): the text goes into the heading row of the node table, between "Node Info" and "Received", starting where the description text starts
+      try { var lkh = d.querySelector('table.grid thead tr:last-child th:nth-child(2)'), lkrh = d.querySelector('table.grid thead tr:last-child th:nth-child(3)'), lkw = d.querySelector('.twrap');
+        if (lkh && lkw && !d.documentElement.hasAttribute('data-cl-ph')) {
+          var lkt = lkw.querySelector(':scope > .cl-lkt'); if (!lkt) { lkt = d.createElement('span'); lkt.className = 'cl-lkt'; lkw.appendChild(lkt); }   // kept OUTSIDE the table, so the table's own headings and rows are never changed
+          var lkx = lkc ? lkc.textContent : ''; if (lkt.textContent !== lkx) lkt.textContent = lkx;
+          var lkl = null, lkcs = d.querySelectorAll('table.grid tbody tr:not(.cl-lk) td:nth-child(2)');
+          for (var lkn = 0; lkn < lkcs.length && lkl === null; lkn++) {
+            var lkta = lkcs[lkn].querySelector('a.cl-qrz'), lktn = null, lkix = 0;
+            if (lkta && lkta.nextSibling && lkta.nextSibling.nodeType === 3) { lktn = lkta.nextSibling; lkix = lktn.data.search(/\S/); }
+            else { var lkw2 = d.createTreeWalker(lkcs[lkn], 4, null); var lkx2 = lkw2.nextNode(); if (lkx2) { var lksp = lkx2.data.indexOf(' '); if (lksp > 0) { lktn = lkx2; lkix = lksp + 1; } } }
+            if (lktn && lkix >= 0 && lkix < lktn.data.length) { var lkrg = d.createRange(); lkrg.setStart(lktn, lkix); lkrg.setEnd(lktn, lkix + 1); var lkq = lkrg.getBoundingClientRect(); if (lkq && lkq.width > 0) lkl = lkq.left; }
+          }
+          var lhb = lkh.getBoundingClientRect(), lwb = lkw.getBoundingClientRect(); if (lkl === null) lkl = lhb.left + 90;
+          var lkoff = Math.max(Math.round(lkl - lwb.left), Math.round(lhb.left - lwb.left) + 70), lkmax = lkrh ? Math.max(Math.round(lkrh.getBoundingClientRect().left - lwb.left - lkoff - 8), 0) : 240, lktop = Math.round(lhb.top - lwb.top), lkht = Math.round(lhb.height);
+          if (lkt.style.left !== lkoff + 'px') lkt.style.left = lkoff + 'px'; if (lkt.style.maxWidth !== lkmax + 'px') lkt.style.maxWidth = lkmax + 'px'; if (lkt.style.top !== lktop + 'px') lkt.style.top = lktop + 'px'; if (lkt.style.height !== lkht + 'px') lkt.style.height = lkht + 'px';
+        } } catch (e) {} } catch (e) {}
     if (rx.length || PANELREMOVE.length || pfn) { swap(d); strip(d); extra(d); if (!d.documentElement.getAttribute('data-cl-w')) { d.documentElement.setAttribute('data-cl-w', '1'); try { new MutationObserver(function(){ swap(d); strip(d); extra(d); }).observe(d.documentElement, {childList:true, subtree:true, characterData:true}); } catch (e) {} } }
   }
   if (PANELCSS || rx.length || PANELREMOVE.length || pfn) { setInterval(dress, 100); f.addEventListener('load', dress); }
@@ -3048,36 +3212,156 @@ function poll(){
 })();
 // 1.7.4: Clear history (top of "Last 24 hours"). Shown only while the switch says Full control is on (the node checks that again). 1.7.21: one button that clears everything; "Are you sure?" comes first. Nodes connected right now are not changed.
 (function(){
-  var box = $('clrBox'), ask = $('clrAsk'), sure = $('clrSure'), inp = $('clrIn'), q = $('clrQ'), msg = $('clrMsg'), pend = '', busy = false, tm = 0;
+  var box = $('clrBox'), ask = $('clrAsk'), sure = $('clrSure'), inp = $('clrIn'), q = $('clrQ'), msg = $('clrMsg'), pend = [], busy = false, tm = 0;
   if (!box || !ask || !sure || !inp || !q || !msg) return;
   function say(t){ msg.textContent = t || ''; clearTimeout(tm); if (t) tm = setTimeout(function(){ msg.textContent = ''; }, 10000); }
-  function back(){ sure.hidden = true; ask.hidden = false; pend = ''; }
+  function back(){ sure.hidden = true; ask.hidden = false; pend = []; }
   window.clSyncClr = function(){ var on = window.clFullOn === true; box.hidden = !on; if (!on) { back(); say(''); } };
   window.clSyncClr();
+  // 1.7.24: the box takes All or one node NUMBER (Enter works too). A callsign is refused: one person can be on several nodes, so it could clear too much.
   function start(){
     if (busy) return;
     var v = inp.value.trim();
-    if (!v) { say('Type a node number, or the word All.'); return; }
-    if (!/^[0-9A-Za-z\/-]{1,30}$/.test(v)) { say('Type a node number, or the word All.'); return; }
-    pend = v.toLowerCase() === 'all' ? 'All' : v;
-    q.textContent = pend === 'All' ? 'Are you sure? This clears the whole 24-hour history (stations connected right now stay listed).' : 'Are you sure? This clears the history of node ' + pend + ' (if it is connected right now, it stays listed).';
+    if (!v) { say('Type All, or a node number.'); return; }
+    var nodes, what;
+    if (v.toLowerCase() === 'all') { nodes = ['All']; what = 'the whole 24-hour history'; }
+    else if (/^[0-9]{1,7}$/.test(v)) { nodes = [v]; what = 'the history of node ' + v; }
+    else { say('Only All or a node number works here, not a callsign or name. Nothing was cleared.'); return; }
+    pend = nodes;
+    q.textContent = 'Are you sure? This clears ' + what + (nodes[0] === 'All' ? ' (stations connected right now stay listed).' : ' (if it is connected right now, it stays listed).');
     say(''); ask.hidden = true; sure.hidden = false;
     try { $('clrNo').focus(); } catch (e) {}
   }
+  inp.addEventListener('keydown', function(e){ if (e.key === 'Enter') { e.preventDefault(); start(); } });
   $('clrBtn').addEventListener('click', start);
   $('clrNo').addEventListener('click', function(){ if (!busy) back(); });
   $('clrYes').addEventListener('click', function(){
-    if (busy || !pend) return;
-    busy = true; var w = pend; say('Working...');
-    fetch('?hist=1', { method: 'POST', cache: 'no-store', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CL-Hist': '1' }, body: JSON.stringify({ w: w }) })
-      .then(function(r){ return r.json(); })
-      .then(function(j){
-        say(j && typeof j.msg === 'string' ? j.msg : 'The node could not clear it.');
-        if (j && j.ok) { lastSig = ''; lastTxt = ''; lastV = ''; poll(); setTimeout(function(){ lastSig = ''; lastTxt = ''; lastV = ''; poll(); }, 1200); }
+    if (busy || !pend || !pend.length) return;
+    busy = true; var list = pend.slice(), msgs = [], okAny = false; say('Working...');
+    function post(w){
+      return fetch('?hist=1', { method: 'POST', cache: 'no-store', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CL-Hist': '1' }, body: JSON.stringify({ w: w }) })
+        .then(function(r){ return r.json(); })
+        .then(function(j){ msgs.push(j && typeof j.msg === 'string' ? j.msg : 'The node could not clear it.'); if (j && j.ok) okAny = true; });
+    }
+    var chain = Promise.resolve();
+    list.forEach(function(w){ chain = chain.then(function(){ return post(w); }); });
+    chain.then(function(){
+        say(list.length > 1 ? (okAny ? 'The history of ' + list.length + ' nodes was cleared.' : msgs[0]) : msgs[0]);
+        if (okAny) { inp.value = ''; lastSig = ''; lastTxt = ''; lastV = ''; poll(); setTimeout(function(){ lastSig = ''; lastTxt = ''; lastV = ''; poll(); }, 1200); }
       })
       .catch(function(){ say('Could not reach the node. Try again.'); })
       .then(function(){ busy = false; back(); });
   });
+})();
+// 1.7.24: Block / Unblock one node (Full control only). Block takes the number typed in the Node# box; Unblock shows the blocked nodes (with callsign, name and the reason)
+// and a click on one unblocks it, or type its number in the Node# box and press Unblock. Both ask "Are you sure?" first. Only one entry changes; the whole list is never cleared.
+(function(){
+  var row = $('blkrow'), bar = $('panelbar'), pop = $('blkPop'), addB = $('blkAdd'), delB = $('blkDel');
+  if (!row || !bar || !pop || !addB || !delB) return;
+  var busy = false, items = [], allow = 0, mode = '';
+  var incAsked = false;
+  window.clSyncBlk = function(){ var on = window.clFullOn === true; row.hidden = !on; bar.classList.toggle('hasblk', on); if (!on) { shut(); incAsked = false; } else if (!incAsked && window.clIncState) { incAsked = true; window.clIncState(); } };
+  window.clSyncBlk();
+  function shut(){ pop.hidden = true; pop.replaceChildren(); mode = ''; }
+  function nodeBox(){ try { var f = $('panelf'), d = f && f.contentDocument; var b = d && d.getElementById('node'); return b ? String(b.value || '').trim() : ''; } catch (e) { return ''; } }
+  function el(t, c, x){ var e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; }
+  function who(n){
+    var c = '', nm = '';
+    items.forEach(function(i){ if (i.n === n) { c = i.call; nm = i.name; } });
+    if (!c) ((data && data.sessions) || []).forEach(function(s){ if (String(s.node) === n && !c) { c = s.call || ''; nm = s.name || ''; } });
+    return (c ? ' (' + c + (nm && nm !== '-' ? ', ' + nm : '') + ')' : '');
+  }
+  function call(a, n){
+    return fetch('?blk=1', { method: 'POST', cache: 'no-store', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CL-Blk': '1' }, body: JSON.stringify({ a: a, n: n || '' }) })
+      .then(function(r){ return r.json(); });
+  }
+  function note(t, warn){ pop.hidden = false; pop.appendChild(el('div', warn ? 'bw' : 'bt', t)); }
+  function confirmBox(kind, n){
+    pop.replaceChildren(); pop.hidden = false; mode = 'confirm';
+    pop.appendChild(el('div', 'bt', kind === 'add'
+      ? 'Block node ' + n + who(n) + '? It cannot connect to this node until you unblock it. A station that is connected now stays connected (use Disconnect for that).'
+      : 'Unblock node ' + n + who(n) + '? It will be able to connect to this node again.'));
+    var bb = el('div', 'bb'), go = el('button', 'go', kind === 'add' ? 'Yes, block it' : 'Yes, unblock it'), no = el('button', '', 'Cancel');
+    go.type = 'button'; no.type = 'button'; bb.appendChild(go); bb.appendChild(no); pop.appendChild(bb);
+    no.addEventListener('click', function(){ shut(); });
+    go.addEventListener('click', function(){
+      if (busy) return; busy = true; go.disabled = true;
+      call(kind, n).then(function(j){
+        busy = false;
+        if (j && j.ok) { items = j.items || []; allow = j.allow || 0; showList(j.msg); }
+        else { pop.replaceChildren(); note(j && j.msg ? j.msg : 'The node could not do that.', true); }
+      }).catch(function(){ busy = false; pop.replaceChildren(); note('Could not reach the node. Try again.', true); });
+    });
+    try { no.focus(); } catch (e) {}
+  }
+  function showList(msg){
+    pop.replaceChildren(); pop.hidden = false; mode = 'list';
+    if (msg) pop.appendChild(el('div', 'bt', msg));
+    pop.appendChild(el('span', 'bh', 'Blocked nodes (' + items.length + ')' + (items.length ? ' - click one to unblock' : '')));
+    if (allow > 0) pop.appendChild(el('div', 'bw', 'This node also has an allow list, so the block list is ignored by Asterisk.'));
+    if (!items.length) pop.appendChild(el('div', 'bt', 'No node is blocked.'));
+    items.forEach(function(i){
+      var r = el('div', 'br'); r.tabIndex = 0;
+      r.appendChild(el('span', 'bn', i.n)); if (i.call) r.appendChild(el('span', 'bc', i.call));
+      var t = [i.name && i.name !== '-' ? i.name : '', i.reason].filter(function(x){ return x; }).join(' - ');
+      if (t) r.appendChild(el('i', '', t));
+      r.appendChild(el('span', 'bx', 'Unblock'));
+      function pick(){ confirmBox('del', i.n); }
+      r.addEventListener('click', pick);
+      r.addEventListener('keydown', function(e){ if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
+      pop.appendChild(r);
+    });
+    pop.appendChild(el('div', 'bt', 'Or type the number in the Node# box and press Unblock.'));
+  }
+  addB.addEventListener('click', function(){
+    if (busy) return; if (!pop.hidden && mode === 'confirm') { shut(); return; }
+    var v = nodeBox();
+    pop.replaceChildren();
+    if (!/^[0-9]{3,7}$/.test(v)) { note('Type the node number to block in the Node# box, then press Block.', true); return; }
+    if (v === '@NODE@') { note('That is this node.', true); return; }
+    confirmBox('add', v);
+  });
+  delB.addEventListener('click', function(){
+    if (busy) return; if (!pop.hidden && mode === 'list') { shut(); return; }
+    var v = nodeBox(); busy = true; pop.replaceChildren(); note('Looking...');
+    call('list').then(function(j){
+      busy = false;
+      if (!j || !j.ok) { pop.replaceChildren(); note(j && j.msg ? j.msg : 'The node could not do that.', true); return; }
+      items = j.items || []; allow = j.allow || 0;
+      if (/^[0-9]{3,7}$/.test(v)) {
+        if (items.some(function(i){ return i.n === v; })) { confirmBox('del', v); return; }
+        showList('Node ' + v + ' is not on the block list.'); return;
+      }
+      showList('');
+    }).catch(function(){ busy = false; pop.replaceChildren(); note('Could not reach the node. Try again.', true); });
+  });
+  // Stop / Allow incoming (control operator commands 49 / 50). A check mark shows only what this node last sent since Asterisk started; after a restart no mark is shown (state unknown).
+  var stopB = $('blkStop'), allowB = $('blkAllow');
+  function incMark(st){ stopB.textContent = st === 'stopped' ? '\u2713 Incoming stopped' : 'Stop incoming'; allowB.textContent = st === 'allowed' ? '\u2713 Allow incoming' : 'Allow incoming'; }
+  window.clIncState = function(){ if (window.clFullOn !== true) return; call('inc_state').then(function(j){ if (j && j.ok && j.inc) incMark(j.inc); }).catch(function(){}); };
+  function incConfirm(kind){
+    if (busy) return; if (!pop.hidden && mode === 'inc') { shut(); return; }
+    pop.replaceChildren(); pop.hidden = false; mode = 'inc';
+    pop.appendChild(el('div', 'bt', kind === 'stop'
+      ? 'Stop incoming? No station can connect to this node until you press Allow incoming. Stations connected now stay connected. The node does not report this setting back, and it may reset when Asterisk restarts.'
+      : 'Allow incoming? Stations can connect to this node again.'));
+    var bb = el('div', 'bb'), go = el('button', 'go', kind === 'stop' ? 'Yes, stop incoming' : 'Yes, allow incoming'), no = el('button', '', 'Cancel');
+    go.type = 'button'; no.type = 'button'; bb.appendChild(go); bb.appendChild(no); pop.appendChild(bb);
+    no.addEventListener('click', function(){ shut(); });
+    go.addEventListener('click', function(){
+      if (busy) return; busy = true; go.disabled = true;
+      call(kind === 'stop' ? 'inc_stop' : 'inc_allow').then(function(j){
+        busy = false; pop.replaceChildren();
+        if (j && j.ok) { incMark(j.inc || 'unknown'); note(j.msg + (j.inc === 'unknown' ? ' (The node does not report back, so no check mark is shown.)' : '')); setTimeout(function(){ if (mode === 'inc') shut(); }, 4000); }
+        else note(j && j.msg ? j.msg : 'The node could not do that.', true);
+      }).catch(function(){ busy = false; pop.replaceChildren(); note('Could not reach the node. Try again.', true); });
+    });
+    try { no.focus(); } catch (e) {}
+  }
+  stopB.addEventListener('click', function(){ incConfirm('stop'); });
+  allowB.addEventListener('click', function(){ incConfirm('allow'); });
+  document.addEventListener('click', function(e){ if (!pop.hidden && !row.contains(e.target)) shut(); }, true);   // capture phase: the clicked row is still in the page when this runs
+  document.addEventListener('keydown', function(e){ if (e.key === 'Escape' && !pop.hidden) shut(); });
 })();
 // Full control / Read-only switch (top of the panel). Hidden unless the installer set it up on this node.
 (function(){
@@ -3089,6 +3373,7 @@ function poll(){
     st = s;
     window.clFullOn = !!(s && s.enabled && s.full);
     if (window.clSyncClr) window.clSyncClr();
+    if (window.clSyncBlk) window.clSyncBlk();
     if (!s || !s.enabled) { btn.hidden = true; form.hidden = true; return; }
     if (form.hidden) btn.hidden = false;
     btn.className = (s.full ? '' : 'ro') + (s.canChange ? '' : ' dim');
@@ -3377,6 +3662,13 @@ html:not([data-cl-ph]) #cl-mac button.cl-mb{box-sizing:border-box !important;min
 html:not([data-cl-ph]) #cl-mac button.cl-mb:hover:not([disabled]){background:var(--cl-hov) !important}
 html:not([data-cl-ph]) #cl-mac button.cl-mb[disabled]{opacity:.55;cursor:not-allowed}
 html:not([data-cl-ph]) body table.grid tr.cl-lk{display:none !important}
+html[data-cl-ph] body table.grid tr.cl-one{display:none !important}
+/* 1.7.24 (PC): the "N nodes linked (x direct, y adjacent)" text sits in the heading row of the node table, between "Node Info" and "Received", starting where the descriptions start (no extra row, no extra height; same gray as before) */
+html:not([data-cl-ph]) body .twrap{position:relative}
+html:not([data-cl-ph]) body .twrap>.cl-lkt{position:absolute;display:flex;align-items:center;font-size:11px;font-weight:400;letter-spacing:0;text-transform:none;color:#8a97a8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+html[data-cl-day]:not([data-cl-ph]) body .twrap>.cl-lkt{color:#5f6b7a}
+html[data-cl-cls]:not([data-cl-day]):not([data-cl-ph]) body .twrap>.cl-lkt{color:#888}
+
 /* 1.7.21-rc2: the # column is a thin colored bar on the row's left edge (red while keyed, fading as before) instead of a filled cell; CPU Temp small gray right; more room above the Favorites header; soft shadow under the header of a scrolled list */
 html:not([data-cl-ph]) body table.favs td:first-child.cl-fk,html:not([data-cl-ph]) body table.favs td:first-child.cl-fl,html:not([data-cl-ph]) body table.favs td:first-child.cl-fn,html:not([data-cl-ph]) body table.favs td:first-child.cl-fo{background-image:none !important;background-color:transparent !important;color:var(--cl-txt) !important}
 html:not([data-cl-ph]) body table.favs td:first-child.cl-fk{box-shadow:inset 3px 0 0 var(--clbar,rgba(224,70,70,.5)) !important}
@@ -4802,7 +5094,7 @@ else {
         else h += '<td>' + esc(x.ip) + '</td>';
         h += '<td id="lkey' + i + '">' + ago(x.lk) + '</td><td>' + esc(x.dir) + '</td><td id="elap' + i + '">' + esc(x.el) + '</td><td>' + esc(modeText(x.m)) + '</td></tr>';
       });
-      if (L.length > 1) h += '<tr><td colspan="6">' + L.length + ' nodes linked (' + esc(d.na) + ' direct, ' + esc(d.nl) + ' adjacent)</td></tr>';
+      if (L.length > 0) h += '<tr' + (L.length == 1 ? ' class="cl-one"' : '') + '><td colspan="6">' + L.length + (L.length == 1 ? ' node' : ' nodes') + ' linked (' + esc(d.na) + ' direct, ' + esc(d.nl) + ' adjacent)</td></tr>';
       tb.innerHTML = h;
     } else {
       L.forEach(function(x, i){
@@ -6376,8 +6668,10 @@ do_install() {
   say "  - Quick actions: a box of saved buttons below the panel's Favorites list. Each node has its own"
   say "    list ($MACROS$NODE.txt). They ask \"Run this?\" first and work only on Full control."
   say "    Change them with the Edit macros button in that box (asks for the switch password once)."
-  say "  - Clear history: at the top of \"Last 24 hours\" (Full control only). One button; it asks \"Are you sure?\" first and"
-  say "    then clears the whole 24-hour list. A small round icon on the left of the page, beside the outline choice, switches"
+  say "  - Block / Unblock: in the bar above the panel (Full control only). Block takes the number in the Node# box; Unblock lists the blocked nodes, a click unblocks one."
+  say "    It uses the AllStarLink deny list of this node (nothing in rpt.conf is changed) and asks \"Are you sure?\" first."
+  say "  - Clear history: at the top of \"Last 24 hours\" (Full control only). Type All or a node number, press Enter"
+  say "    (or the button); it asks \"Are you sure?\" first. All clears the whole list, a number just that node. A small round icon on the left of the page, beside the outline choice, switches"
   say "    between a night and a day look. The Classic button beside it brings back the old 1.7.19 colors and scrolling."
   say "    Each browser remembers its choices."
   if [ -f "$FBWEB/index.php" ]; then

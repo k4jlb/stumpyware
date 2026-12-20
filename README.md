@@ -154,7 +154,7 @@ curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connec
 ```
 
 Check the download is intact. It should print exactly this:
-`343357d9ec6f5aea536b3475225cc0d631460687c70f05c3db20ca9b87ed341f`
+`e34c9f2a39ad45e650c604da772f4facddf52d1f3528e170f5a3c2e22957e496`
 
 ```
 sha256sum install-connect-lookup.sh
@@ -179,6 +179,25 @@ stations connect.
 You can read the whole script in any text editor before running it. It
 contains no passwords and nothing that belongs to anyone else's node; your
 node number is the only thing that is filled in.
+
+## New in 1.7.24
+
+- **Rows without a real callsign or name are hidden** in Connected now and Last 24 hours (lists and counts).
+  A row stays if it has a callsign-shaped name (also with -W / -L / -R or /L, /R endings) or a real name; a
+  callsign at the start of the description counts. Unknown node numbers, EchoLink conferences without a
+  callsign and web logins that are not callsigns are hidden. A numbered station gets a 10-minute wait
+  (the lookups run about once a minute) before it is hidden; a hidden row comes back as soon as any source
+  learns a callsign or name. Nodes below 2000 are always hidden.
+- **Clear history** is a box again: type `all` or a node number and press Enter (or the button). A callsign
+  or name is refused, because one person can be on several nodes. It asks "Are you sure?" first.
+- **Block / Unblock and Stop incoming / Allow incoming** (Full control only), centered in the top bar of the
+  panel. Block puts the node number from the Node# box on the AllStarLink 3 deny list (the standard
+  `database put denylist/<node>` list); EchoLink numbers go on the same list. Unblock shows the blocked
+  nodes (callsign, name, reason) and a click on one unblocks it. Stop / Allow incoming send the standard
+  `rpt cmd <node> cop 49` / `cop 50` commands. No config file is edited. Not proven on a real node: see
+  CHANGELOG.md.
+- The "N nodes linked (x direct, y adjacent)" text sits on the Node info heading line of the panel's
+  connection table (PC), and now also shows when only one node is linked.
 
 ## New in 1.7.23
 
@@ -258,7 +277,7 @@ or a phone) where you connect, disconnect, monitor and keep favorites.
   same look and the same buttons everywhere: Connect, Disconnect, Monitor,
   Local Mon, DTMF, the Permanent checkbox, Node Stats and **Restart Asterisk**
   (the last one only on Full control), the node status table, and Favorites
-  (Add, Edit and Delete Favorite, sorted by any column). A faint "SW 1.7.23" next
+  (Add, Edit and Delete Favorite, sorted by any column). A faint "SW 1.7.24" next
   to the Reload link at the top tells you it is StumpyWare's built-in panel. It uses
   a small service of its own (`connect-lookup-panel.service`) that reads the
   node's status from Asterisk. When you click Connect, Disconnect, Monitor or
