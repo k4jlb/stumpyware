@@ -202,14 +202,16 @@ THE PANEL ON THE RIGHT
     same look everywhere: Connect, Disconnect, Monitor, Local Mon, DTMF,
     the Permanent checkbox, Node Stats, Restart Asterisk (Full control
     only), the status table, and Favorites (Add, Edit and Delete Favorite).
-    A faint "SW 1.7.20" in its bottom right corner tells you it is the
-    built-in panel. The color on Connect, Disconnect, Monitor or Local Mon
+    A faint "SW 1.7.21" beside the Reload link at the top of the panel
+    tells you it is the built-in panel. The color on Connect, Disconnect, Monitor or Local Mon
     fades out about 5 seconds after you click it. Since 1.7.20, when you
     point the mouse at Connect, Disconnect or Monitor the whole button
     turns green, red or yellow before you click. On a PC only the Favorites
     list scrolls (in its own box); the buttons above it stay in place. To
-    clear history, type a node number or All in the small "Clear history"
-    box above the list and press Enter (it asks "Are you sure?" first).
+    clear history, press the "Clear history" button above the list (it asks
+    "Are you sure?" first, then clears the whole 24-hour list). A small
+    "Classic" button beside the round day/night icon switches to the old
+    1.7.19 colors and scrolling and back; each browser remembers it.
   - IF YOUR NODE ALSO HAS THE CONNECT APP (the web app where you connect,
     disconnect, monitor and keep favorites), it stays installed and
     untouched, and its own page still works. The two share ONE favorites
