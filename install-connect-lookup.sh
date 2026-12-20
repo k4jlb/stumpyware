@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.7.22"
+VERSION="1.7.23"
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
 CUSTOM=/etc/asterisk/custom
@@ -2507,6 +2507,8 @@ body.cls:not(.day) .histbar .clr button{background:#222;border-color:#333}
 body.cls:not(.day) #sw-foot,body.cls:not(.day) #sw-foot a,body.cls:not(.day) #cl-linked,body.cls:not(.day) #top .optrow label{color:#888}
 body.cls .hscroll{max-height:none;overflow:visible}
 body.cls #nscroll{overflow:visible;margin-right:0}
+/* 1.7.23 (night look only; day and Classic keep theirs): scroll bars in a dim blue-gray that matches the dark cards instead of the bright system white */
+body:not(.day):not(.cls) .hscroll,body:not(.day):not(.cls) #nscroll,html:has(body.wp:not(.day):not(.cls)){scrollbar-color:#2e3b4d #10161e}
 .daybtn.clsbtn{width:auto;font:inherit;font-size:12px;padding:2px 9px;border-radius:999px}
 .daybtn.clsbtn[aria-pressed="true"]{color:#7cc4ff;border-color:#7cc4ff}
 #cl-linked{display:none}
@@ -2942,6 +2944,7 @@ function poll(){
     if (!d || !d.head || !d.documentElement) return;
     if (!d.getElementById('cl-panel-css') && PANELCSS) { var st = d.createElement('style'); st.id = 'cl-panel-css'; st.textContent = PANELCSS; d.head.appendChild(st); }
     // 1.7.18: on a phone-sized screen the panel gets data-cl-ph, which switches on its smaller phone layout (panel.css); a PC never sets it
+    if (!d.__clRd) { d.__clRd = 1; d.addEventListener('cl-redraw', function () { try { dress(); } catch (e) {} }); }
     var ph = false; try { ph = !!(window.matchMedia && window.matchMedia('(max-width:700px)').matches); } catch (e) {}
     if (d.documentElement.hasAttribute('data-cl-ph') !== ph) { if (ph) d.documentElement.setAttribute('data-cl-ph', '1'); else d.documentElement.removeAttribute('data-cl-ph'); }
     // 1.7.4: the white background of the page (the small icon) also lights up the panel (its CSS has matching html[data-cl-day] rules)
@@ -3473,6 +3476,7 @@ html[data-cl-day] .cl-ov .cl-it button.cl-del{color:#8f1212 !important}
 html[data-cl-day] table.favs tbody td:nth-child(7)[style*="rgb"]{color:#fff !important}
 html[data-cl-day] td.nodeNum[data-cl-fm]{color:#fff !important}
 html[data-cl-day] table.grid tr.lColor td,html[data-cl-day] table.grid tr.bColor td,html[data-cl-day] table.grid tr.cColor td.nodeNum{color:#fff !important}
+html:not([data-cl-day]):not([data-cl-cls]) body>#cl-favscroll,html:not([data-cl-day]):not([data-cl-cls]),html:not([data-cl-day]):not([data-cl-cls]) body{scrollbar-color:#2e3b4d #10161e !important}
 html[data-cl-cls]:not([data-cl-ph]) body>#cl-favscroll{flex:none;min-height:0;overflow:visible}
 html[data-cl-cls]:not([data-cl-day]){--cl-card:#111;--cl-line:#2a2a2a;--cl-bg:#111;--cl-hov:#1c1c1c;--cl-btnbg:#222;--cl-btnbd:#333;--cl-txt:#e6e6e6;--cl-inp:#1c1c1c}
 html[data-cl-cls]:not([data-cl-day]),html[data-cl-cls]:not([data-cl-day]) body{background:#111 !important;color:#e6e6e6 !important;scrollbar-color:#555 #111 !important}
@@ -4815,7 +4819,8 @@ else {
     fetch('?st=1', {cache: 'no-store'}).then(function(r){ return r.json(); }).then(function(d){
       if (d && d.err) state('Error: ' + d.err);
       else if (d && d.wait) state('Waiting for the panel service on the node...');
-      else if (d && d.node) { state('Live'); draw(d); favLinked(Array.isArray(d.lnodes) ? d.lnodes.map(String) : [], Array.isArray(d.links) ? d.links : []); favTxLive(Array.isArray(d.links) ? d.links : []); }
+      else if (d && d.node) { state('Live'); draw(d); favLinked(Array.isArray(d.lnodes) ? d.lnodes.map(String) : [], Array.isArray(d.links) ? d.links : []); favTxLive(Array.isArray(d.links) ? d.links : []); // 1.7.23: the page's finishing touches (hidden Mode column, callsign links, "nodes linked" line, tags) are applied in this same moment, so the rebuilt table never shows for a split second without them (that made the right side jump on every key / un-key)
+        try { document.dispatchEvent(new Event('cl-redraw')); } catch (e) {} }
       nowLinks = (d && d.node && !d.err && !d.wait) ? (Array.isArray(d.links) ? d.links : []) : null; showMode();
     }).catch(function(){ state('Could not reach the node.'); nowLinks = null; showMode(); }).then(function(){ busy = false; });
   }

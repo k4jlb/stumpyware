@@ -154,7 +154,7 @@ curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connec
 ```
 
 Check the download is intact. It should print exactly this:
-`7c1022abd54d6f8977300f3e965b594d74f9b680c7d22bb36a3f1427d6e3b220`
+`343357d9ec6f5aea536b3475225cc0d631460687c70f05c3db20ca9b87ed341f`
 
 ```
 sha256sum install-connect-lookup.sh
@@ -179,6 +179,16 @@ stations connect.
 You can read the whole script in any text editor before running it. It
 contains no passwords and nothing that belongs to anyone else's node; your
 node number is the only thing that is filled in.
+
+## New in 1.7.23
+
+- The right side of the page (connection table and Favorites) no longer jumps up and down when a station keys
+  up or un-keys. Cause: each time the status changed, the panel redrew its connection table, and for about
+  0.08 seconds the new table was taller than the finished one (the Mode column, the "nodes linked" line and
+  the callsign links were added a moment later). The page now adds them in the same moment as the redraw.
+  Measured in a test setup only; not yet seen on a busy real node.
+- In the night look the scroll bars are a dim blue-gray that matches the dark cards (day and Classic keep
+  theirs).
 
 ## New in 1.7.22
 
@@ -248,7 +258,7 @@ or a phone) where you connect, disconnect, monitor and keep favorites.
   same look and the same buttons everywhere: Connect, Disconnect, Monitor,
   Local Mon, DTMF, the Permanent checkbox, Node Stats and **Restart Asterisk**
   (the last one only on Full control), the node status table, and Favorites
-  (Add, Edit and Delete Favorite, sorted by any column). A faint "SW 1.7.22" next
+  (Add, Edit and Delete Favorite, sorted by any column). A faint "SW 1.7.23" next
   to the Reload link at the top tells you it is StumpyWare's built-in panel. It uses
   a small service of its own (`connect-lookup-panel.service`) that reads the
   node's status from Asterisk. When you click Connect, Disconnect, Monitor or

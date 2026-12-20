@@ -3,6 +3,12 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-20 (version 1.7.23)
+- Display only: the right side (connection table and Favorites) no longer bounces on every key / un-key (the
+  redrawn table is finished in the same moment instead of 0.08 s later). Proven in a test setup, not yet on a
+  busy real node.
+- Night look: scroll bars in a dim blue-gray that matches the dark cards. Day and Classic unchanged.
+
 ## 2026-12-20 (version 1.7.22)
 - Display only (PC panel): in the connection table the description in Node info starts on one straight line
   (fixed-width callsign slot, wrapped descriptions line up under themselves, wider Node info, Received / Dir /
