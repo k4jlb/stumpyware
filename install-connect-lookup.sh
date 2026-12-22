@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.7.31"
+VERSION="1.7.32"
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
 CUSTOM=/etc/asterisk/custom
@@ -3320,7 +3320,7 @@ function poll(){
     p.appendChild(wy2);
     ft.textContent = 'Packet counts only: the node does not report kilobits per second. Updated about every 15 seconds.'; p.appendChild(ft);
   }
-  var lqTm = 0, LQ_STAY = 10000;   // 1.7.27-rc3: the box opens when the mouse is on the dot, stays while the mouse is on the dot or in the box, and closes by itself 10 seconds after the mouse leaves both
+  var lqTm = 0, LQ_STAY = 15000;   // 1.7.27-rc3: the box opens when the mouse is on the dot, stays while the mouse is on the dot or in the box, and closes by itself 15 seconds after the mouse leaves both (1.7.32: 15, was 10)
   function lqHover(){ try { return !!(window.matchMedia && window.matchMedia('(hover: hover)').matches); } catch (e) { return false; } }
   function lqStop(){ if (lqTm) { clearTimeout(lqTm); lqTm = 0; } }
   function lqLater(){ lqStop(); if (lqOpen) lqTm = setTimeout(function(){ lqTm = 0; lqClose(); }, LQ_STAY); }
@@ -3357,6 +3357,8 @@ function poll(){
       var to = e.relatedTarget; if (to && to.closest && (to.closest('.lqd') || to.closest('#cl-lq-pop'))) return;
       lqLater();
     }, true);
+    // 1.7.32: on a phone a touch, a drag or a scroll inside the box restarts its 15 seconds, so there is time to read all of it
+    ['touchstart', 'touchmove', 'scroll', 'click'].forEach(function (nm) { x.addEventListener(nm, function (e) { if (lqOpen && lqOpen.doc === x && !lqHover() && e.target && e.target.closest && e.target.closest('#cl-lq-pop')) lqLater(); }, { capture: true, passive: true }); });
     x.addEventListener('dblclick', function (e) { if (e.target && e.target.closest && e.target.closest('.lqd')) { e.preventDefault(); e.stopPropagation(); } }, true);
     x.addEventListener('keydown', function (e) { if (e.key === 'Escape') lqClose(); else if (e.key === 'Enter' && e.target && e.target.classList && e.target.classList.contains('lqd')) { e.preventDefault(); lqShow(x, d, e.target); } });
   }
@@ -6185,7 +6187,7 @@ function net_traffic(): void {
 function net_ping_start(): void {
     global $NET;
     $t = NET_TARGETS[$NET['ti'] % count(NET_TARGETS)];
-    $p = @proc_open('export LC_ALL=C; o=$(ping -n -q -c 4 -i 0.3 -W 2 -w 8 ' . escapeshellarg($t) . ' 2>&1); echo "$o"; case "$o" in *" 0 received"*|*nreachable*|*"is down"*) timeout 3 bash -c "exec 3<>/dev/tcp/' . $t . '/443" >/dev/null 2>&1 && echo tcp-ok || echo tcp-fail;; esac', [1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+    $p = @proc_open('export LC_ALL=C; o=$(timeout -k 1 11 ping -n -q -c 4 -i 0.3 -W 2 -w 8 ' . escapeshellarg($t) . ' 2>&1); echo "$o"; case "$o" in *" 0 received"*|*nreachable*|*"is down"*) timeout 3 bash -c "exec 3<>/dev/tcp/' . $t . '/443" >/dev/null 2>&1 && echo tcp-ok || echo tcp-fail;; esac', [1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
     if (!is_resource($p)) { $NET['res'] = null; $NET['why'] = 'the ping program could not be started'; return; }
     stream_set_blocking($pipes[1], false);
     $NET['p'] = $p; $NET['pipe'] = $pipes[1]; $NET['start'] = time(); $NET['buf'] = ''; $NET['tgt'] = $t;
