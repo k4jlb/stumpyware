@@ -154,7 +154,7 @@ curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connec
 ```
 
 Check the download is intact. It should print exactly this:
-`1aad392ea87601b42d89d4540d3c915d51663c5be5f8e3ecfb24b9e6f23b7450`
+`cc4144a74b12216044a035a4ba37914d54ea1a4408ed2f33f003418e47f70350`
 
 ```
 sha256sum install-connect-lookup.sh
@@ -179,6 +179,33 @@ stations connect.
 You can read the whole script in any text editor before running it. It
 contains no passwords and nothing that belongs to anyone else's node; your
 node number is the only thing that is filled in.
+
+## New in 1.7.27
+
+**Added**
+- **Link quality dots** (green / orange / red / gray) in front of each node number in the right-side table, and one beside your own node number at the top. Hover over a dot (or tap it on a phone) for the numbers: round trip, jitter, lost packets, reconnects. A new color shows after three equal readings (about 45 seconds). The limits are a first proposal, not proven against real audio.
+- **Your own node's internet check** behind the own-node dot: four quick pings every 15 seconds, only while a page is open, with the round trip (average and worst), the spread, the lost pings over the last 20, and the whole node's network traffic (all programs, not only AllStar). The own dot is orange or red when those numbers are where audio would break up, or when a link is. No ping program or no internet: it says "Not measured".
+  **Known limitation:** the pings go to 1.1.1.1 (8.8.8.8 after a round with no answer) over the node's normal route. On a node whose AllStar traffic takes a different path (for example a 44Net split-route setup), that can differ from the AllStar path. A follow-up release is planned to ping the AllStar server over the same route, to name the interface in use (Wi-Fi, LAN, VPN) and to show a Wi-Fi-to-LAN switch.
+- **Stations behind each link** are taken from the node's own link list (Asterisk's RPT_LINKS), so "Connected through" is filled for stations the stats site does not know. It is used only for stations connected now; where the node's list is behind, the stats-site answer stays.
+- The node refreshes its AllStarLink node list (astdb.txt) when it is missing or older than 12 hours (at most once an hour).
+- After a "slow down" (429) from the stats site, nothing on the node asks it again for 60 seconds and the last good answer is kept.
+- Connects and disconnects wake the node's 3-second loop at once.
+- The dot boxes open when the mouse is on the dot, stay while the mouse is on the dot or in the box, and close by themselves 10 seconds after the mouse leaves. On a phone a tap opens it and a tap elsewhere, or 10 seconds, closes it.
+
+**Changed**
+- **The red outline on the left (Connected now) and the right link row come on and go off together.**
+- The right-panel tidy-up runs only when something changed and not in a hidden tab; the panel status answer is compressed; the keyed check runs at half rate while the panel feed is fresh (a one-line switch, KEYED_HALF, turns that off).
+- The name of a blank EchoLink row is asked from Asterisk (`echolink dbget nodename N`) instead of the whole list every run; echolink.org stays the fallback (and the only source on a node without the EchoLink module).
+- No false "cannot read astdb.txt" warning on a brand-new node.
+
+**Taken away**
+- The rule that kept the last talking link lit on the left while the node's own transmitter was still keyed (hang time and courtesy tone), and the extra 2.2 second hold for links named with letters (an app client such as K4JLB).
+- A mouse click on a dot no longer closes its box (it used to toggle); moving away for 10 seconds, Esc or a click elsewhere closes it.
+- The old text "Your node cannot measure its own internet alone".
+- The whole-list EchoLink dump (`dbdump`) on each run.
+Nothing else was removed. The left-side display is unchanged.
+
+**What is proven and what is not.** Tested in a fake node with a real headless browser (installs and updates from 1.7.26, 1.7.25, 1.7.19 and 1.7.11, with and without AllScan; red on/off timing for a numbered and a letter-named link; popups on PC and phone; the own-node check with a stand-in ping; EchoLink with a fake Asterisk), and live on node 684973 (the red comes on and goes off at the same instant on both sides, 8 key-ups and 8 un-keys). Not proven: real pings from every kind of node, a Wi-Fi/LAN switch, real EchoLink on a node with the module, a real phone.
 
 ## New in 1.7.26
 

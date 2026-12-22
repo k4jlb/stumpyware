@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.7.26"
+VERSION="1.7.27"
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
 CUSTOM=/etc/asterisk/custom
@@ -124,6 +124,10 @@ emit_conlog() { cat <<'CL_EOF_CONLOG'
 HIST=/var/lib/connect-lookup/history
 H=/var/log/asterisk/node-history; [ -d $HIST ] && [ -w $HIST ] && H=$HIST
 echo "$(date +%s) $(date +%F_%T) $1 $2 $3" >> $H/$(date +%F).log
+# 1.7.27: wake the live loop (live.sh) so the page sees this connect / disconnect at once: one empty line into its small pipe. The pipe is opened read-write,
+# which never waits for a reader, so this cannot hold Asterisk up; if the pipe is missing or cannot be written, nothing happens.
+if [ -p /run/connect-lookup/live.wake ]; then ( exec 7<>/run/connect-lookup/live.wake && echo >&7 ) 2>/dev/null; fi
+exit 0
 CL_EOF_CONLOG
 }
 
@@ -159,7 +163,7 @@ for f in elnames.txt aslnames.txt people.txt peopleloc.txt; do [ -s $PC/$f ] && 
 # 1.7.1: the answer is read with bash's own string tools (no grep, tr, tail or sed started five times a second), "exec" saves a second
 # process for asterisk and stat, and the pause uses bash's read with a time limit on an empty pipe instead of starting the sleep program
 # (if that pipe cannot be made, sleep is used as before)
-( CK=0; SLOW=0; SFD=
+( CK=0; SLOW=0; SFD=; LKP=
   { exec {SFD}<> <(:); } 2>/dev/null || SFD=
   nap() { if [ -n "$SFD" ]; then read -r -t "$1" -u "$SFD" _; [ $? -gt 128 ] && return; SFD=; fi; sleep "$1"; }
   while true; do
@@ -177,6 +181,18 @@ for f in elnames.txt aslnames.txt people.txt peopleloc.txt; do [ -s $PC/$f ] && 
       [[ $v == *RPT_RXKEYED=1* ]] && o+=RX$'\n'
       printf '%s' "$o" > $R/keyed.tmp
       mv -f $R/keyed.tmp $R/keyed.txt
+      # 1.7.27-rc3: the node's own list of its links WITH the stations behind each link (RPT_LINKS, one line such as 3,T684972,T684971,TKV4NI: every direct link is followed
+      # by the list its neighbour sent), and the names of the direct links in the same order (from RPT_ALINKS, to know where each group starts). Kept in links.txt (two lines)
+      # only when it changed (no extra program started). The page reads it to show "via <link>" for stations behind a link.
+      lk=
+      case $v in *RPT_LINKS=*) b=${v#*RPT_LINKS=}; lk=${b%%$'\n'*}; lk=${lk%$'\r'};; esac
+      hd=; a=${k#*=}
+      if [[ $a == *,* ]]; then
+        a=${a#*,},
+        while [[ $a == *,* ]]; do b=${a%%,*}; a=${a#*,}; [[ $b == 000000?? ]] || hd+=${hd:+,}${b%??}; done
+      fi
+      [[ $lk =~ ^[0-9]+(,[A-Za-z][A-Za-z0-9-]*)*$ && $hd =~ ^[A-Za-z0-9,-]*$ ]] || { lk=; hd=; }
+      if [ "$lk|$hd" != "$LKP" ]; then LKP="$lk|$hd"; printf '%s\n%s\n' "$lk" "$hd" > $R/links.tmp && mv -f $R/links.tmp $R/links.txt; fi
     fi
     printf -v t '%(%s)T' -1
     if [ "$t" -ge "$CK" ]; then
@@ -269,7 +285,26 @@ cl_lm() {
 # if that pipe cannot be made, or the read ever ends early, sleep is used for good
 CL_SFD=
 { exec {CL_SFD}<> <(:); } 2>/dev/null || CL_SFD=
-cl_nap() { if [ -n "$CL_SFD" ]; then read -r -t "$1" -u "$CL_SFD" _; [ $? -gt 128 ] && return; CL_SFD=; fi; sleep "$1"; }
+# 1.7.27: the pause between rounds waits on a small named pipe (live.wake in the RAM folder) instead of an empty pipe. conlog.sh (the connect / disconnect
+# hook of Asterisk) writes one empty line into it the moment a link is made or dropped, the pause then ends at once and the list is read again, so a new
+# or dropped link shows without waiting out the 3 seconds. Without that line the pause is exactly as before (3 seconds). If the pipe cannot be made, the old
+# empty pipe is used, and if that cannot be made either, sleep.
+CL_SFD=
+if [ -d $RUN ] && [ -w $RUN ]; then
+  [ -p $RUN/live.wake ] || { rm -f $RUN/live.wake; mkfifo -m 660 $RUN/live.wake; } 2>/dev/null
+  { exec {CL_SFD}<> $RUN/live.wake; } 2>/dev/null || CL_SFD=
+fi
+if [ -z "$CL_SFD" ]; then { exec {CL_SFD}<> <(:); } 2>/dev/null || CL_SFD=; fi
+cl_nap() {
+  local s
+  if [ -n "$CL_SFD" ]; then
+    read -r -t "$1" -u "$CL_SFD" _; s=$?
+    if [ $s -eq 0 ]; then while read -r -t 0 -u "$CL_SFD" _; do read -r -t 1 -u "$CL_SFD" _ || break; done; return; fi   # woken: read the list now (extra wake-ups that piled up are dropped)
+    [ $s -gt 128 ] && return
+    CL_SFD=
+  fi
+  sleep "$1"
+}
 while true; do
   R=$D; [ -d $RUN ] && [ -w $RUN ] && R=$RUN
   H=$D; [ -d $HIST ] && [ -w $HIST ] && H=$HIST
@@ -331,7 +366,7 @@ while true; do
     # Connected ones come first. At most 8 web lookups per minute, 1 s apart. A lookup that could not reach the site (no internet, error
     # answer) is tried again in 5 minutes and is never counted as "not found"; a real "not found" is tried again after 1 hour, then 6 hours,
     # then every 24 hours (elmiss.txt: station, time, number of misses).
-    EDB=; EDBOK=0; NW=0
+    EDB=; ELMOD=1; NW=0
     for n in $( { grep -E "^3[0-9]{6}$" $R/live.txt | cut -c2-; cat ${H:-$D}/$(date +%F).log ${H:-$D}/$(date -d yesterday +%F).log 2>/dev/null | awk '{print $5}' | grep -E "^3[0-9]{6}$" | cut -c2-; } | awk '!s[$0]++' ); do
       q=$((10#$n))
       grep -q "^$n|" $D/elnames.txt 2>/dev/null && continue
@@ -341,8 +376,14 @@ while true; do
       [[ $k =~ ^[0-9]+$ ]] || k=0
       wt=3600; [ $k -ge 2 ] && wt=21600; [ $k -ge 3 ] && wt=86400
       if [[ $m =~ ^[0-9]+$ ]] && [ $((now - m)) -lt $wt ]; then continue; fi
-      if [ $EDBOK = 0 ]; then EDB=$(/usr/sbin/asterisk -rx "echolink dbdump" 2>/dev/null); EDBOK=1; fi
-      c=$(printf '%s\n' "$EDB" | grep -E "^$q\|" | head -n1 | cut -d"|" -f2)
+      # 1.7.27-rc3: this one station is asked from Asterisk's own EchoLink list ("echolink dbget nodename N", N without the leading 3), not the whole list ("dbdump") every run.
+      # A node without the EchoLink module answers "No such command": it is not asked again in this run, and echolink.org (below) stays the fallback, as it is when dbget has nothing
+      c=
+      if [ $ELMOD = 1 ]; then
+        EDB=$(/usr/sbin/asterisk -rx "echolink dbget nodename $q" 2>/dev/null)
+        case $EDB in *"No such command"*|*"nknown command"*) ELMOD=0;; esac
+        c=$(printf '%s\n' "$EDB" | grep -E "^$q\|" | head -n1 | cut -d"|" -f2)
+      fi
       net=1
       if [ -z "$c" ]; then
         [ $NW -ge 8 ] && break
@@ -384,10 +425,12 @@ while true; do
       [[ $k =~ ^[0-9]+$ ]] || k=0
       wt=3600; [ $k -ge 2 ] && wt=21600; [ $k -ge 3 ] && wt=86400
       if [[ $m =~ ^[0-9]+$ ]] && [ $((now - m)) -lt $wt ]; then continue; fi
+      m429=$(stat -c %Y $R/stats-429 2>/dev/null) || m429=0; [ $((now - m429)) -lt 60 ] && break   # 1.7.27: the stats site said "slow down" a moment ago
       [ $NA -ge 5 ] && break
       NA=$((NA + 1)); sleep 1
       r=$(curl -s -m 8 -A ConnectLookup/1 -H "Accept: application/json" -w '\n%{http_code}' "https://stats.allstarlink.org/api/stats/$n")
       hc=${r##*$'\n'}; res=NONE; c=
+      [ "$hc" = 429 ] && { : > $R/stats-429 2>/dev/null; break; }   # 1.7.27: one pause of 60 s for everything that asks the stats site; this node is asked again later
       if [ "$hc" = 200 ]; then res=$(printf '%s' "${r%$'\n'*}" | /usr/bin/php -r "$ASJ" "$n" 2>/dev/null)
       elif [ "$hc" = 404 ]; then res=NONE; else res=BAD; fi
       case "$res" in
@@ -611,6 +654,37 @@ cq() { local s=${1//\\/\\\\}; printf '%s' "${s//\"/\\\"}"; }
 # without it these two lookups are skipped and everything works as before. Towns go to peopleloc.txt (CALL|Town, State, Country).
 UA="StumpyWare-names/1.7 (AllStarLink node tool; https://github.com/k4jlb/stumpyware)"
 NMAX=6; NL=0; HOFF=0; ROFF=0; [ -x /usr/bin/php ] || { HOFF=2; ROFF=2; }
+# 1.7.27: keep the AllStarLink node list (/var/lib/asterisk/astdb.txt: node|callsign|description|location) fresh when nothing else does.
+# AllStarLink's own updater (asl3-update-astdb) renews it every 6 hours, but it is switched off in the standard package. Only if the file is
+# missing or older than 12 hours (so a working updater is never doubled), and only if the folder can be written, it is downloaded here from
+# AllStarLink's node directory (allmondb.allstarlink.org, compressed, about 0.5 MB; they ask for no more than one download per 15 minutes).
+# One try per hour at most (the time of the last try is kept in astdb-try.txt, also after a failure). The same checks and clean-up as their updater:
+# a download of fewer than 25 lines, or a web page, is thrown away; the file is replaced only whole (written aside, then moved); the private-node list
+# /etc/asterisk/privatenodes.txt is put in front as they do. Nothing is changed when the file is fresh. Every lookup below (and the pages) then
+# finds the names, descriptions and towns of all AllStarLink nodes in this one local file instead of asking a web site for each blank.
+astdb_refresh() {
+  local f=/var/lib/asterisk/astdb.txt s=$D/astdb-try.txt m t tmp tmp2 n
+  m=$(stat -c %Y $f 2>/dev/null) || m=0; [[ $m =~ ^[0-9]+$ ]] || m=0
+  [ $((now - m)) -lt 43200 ] && return 0
+  [ -d /var/lib/asterisk ] && [ -w /var/lib/asterisk ] || return 0
+  [ -e $f ] && [ ! -w $f ] && return 0
+  t=$(cat $s 2>/dev/null); [[ $t =~ ^[0-9]+$ ]] || t=0
+  [ $((now - t)) -lt 3600 ] && return 0
+  echo "$now" > $s 2>/dev/null
+  command -v curl >/dev/null 2>&1 || return 0
+  tmp=$(mktemp /var/lib/asterisk/.astdb-dl.XXXXXX 2>/dev/null) || return 0
+  tmp2=$(mktemp /var/lib/asterisk/.astdb-new.XXXXXX 2>/dev/null) || { rm -f $tmp; return 0; }
+  if curl -sS --fail --compressed --location --retry 2 -m 60 -A "$UA" -o $tmp "${CL_ASTDB_URL:-https://allmondb.allstarlink.org/allmondb.php}" 2>/dev/null; then
+    n=$(grep -c '^[0-9][0-9]*|' $tmp 2>/dev/null); [[ $n =~ ^[0-9]+$ ]] || n=0
+    if [ "$n" -ge 25 ] && ! grep -qi '<html' $tmp; then
+      { [ -r /etc/asterisk/privatenodes.txt ] && cat /etc/asterisk/privatenodes.txt; cat $tmp; } | LC_ALL=C tr -d '\000-\010\013\014\016-\037\177-\377' > $tmp2
+      if [ -s $tmp2 ]; then chmod 644 $tmp2; mv -f $tmp2 $f; tmp2=; fi
+    fi
+  fi
+  rm -f $tmp $tmp2
+  return 0
+}
+astdb_refresh
 # fetch URL: waits 1 s, then j = the answer, hc = its HTTP code (000 if there was no answer)
 fetch() { sleep 1; j=$(curl -s -L --max-redirs 3 -m 10 -A "$UA" -w '\n%{http_code}' "$1" 2>/dev/null); hc=${j##*$'\n'}; j=${j%$'\n'*}; [[ $hc =~ ^[0-9]{3}$ ]] || hc=000; }
 # reads one answer (stdin) of HamDB (hamdb) or RadioID (radioid) for callsign $2; prints HIT|Name|Place, MISS or BAD.
@@ -955,6 +1029,10 @@ function get_stats1(string $node): ?array {
         if (!empty($c['ok']) && $age < $OK_TTL) return $c;
         if (empty($c['ok']) && $age < $FAIL_TTL) return null;
     }
+    // 1.7.27: when the stats site has said "slow down" (429), nothing on this node asks it for 60 seconds (one pause, instead of trying again every 45 seconds); the older good answer is used meanwhile
+    $p429 = dirname($CACHE) . '/stats-429';
+    clearstatcache(true, $p429);
+    if (time() - (int)@filemtime($p429) < 60) return is_array($c) && !empty($c['ok']) ? $c : null;
     if ($fetches >= $MAX_FETCH) return is_array($c) && !empty($c['ok']) ? $c : null;  // out of budget: use older answer if any
     if ($fetches > 0) usleep($PAUSE_US);
     $fetches++;
@@ -982,6 +1060,7 @@ function get_stats1(string $node): ?array {
         $t12 = !$t12;   // once more the other way (TLS 1.2 first time round, TLS 1.3 if the mark was old)
     }
     if ($code === 200 && $t12 && !is_file($mark)) @touch($mark);
+    if ($code === 429) { @touch($p429); return is_array($c) && !empty($c['ok']) ? $c : null; }   // 1.7.27: a good older answer is kept (it used to be overwritten by "failed")
     $j = $code === 200 ? json_decode($body, true) : null;
     $data = is_array($j) ? ($j['stats']['data'] ?? null) : null;
     if (!is_array($data)) {
@@ -1678,7 +1757,47 @@ function via_map() {
     };
     $walk($j['display_nodes'] ?? []);
     $walk($j);
+    // 1.7.27-rc3: the stations behind each link as the node itself knows them (own_groups), in place of the stats site's answer where that is missing or names another link
+    foreach (own_groups($cur) as $n => $d) {
+        $n = (string)$n;
+        if (!isset($out[$n]) || $out[$n] === '' || strncmp($out[$n], 'via ' . $d, strlen($d) + 4) !== 0 || (strlen($out[$n]) > strlen($d) + 4 && $out[$n][strlen($d) + 4] !== ' ')) $out[$n] = 'via ' . $d;
+    }
     return $out;
+}
+// 1.7.27-rc3: who is behind which direct link, from the node's own RPT_LINKS (links.txt, written by the keyed loop; line 1 = RPT_LINKS, line 2 = the direct links in the same order).
+// Asterisk writes every direct link followed by the list its neighbour sent (a flat list: no hop-by-hop route, only the link it comes through). A token is a mode letter
+// (T, R, L or C) and the name. Used only while keyed.txt is fresh (the keyed loop is running and Asterisk answers) and only for stations on a direct link that is
+// connected now. A station listed under two links, a link name that appears twice (a loop) or a list that does not parse is left out: the stats site's answer stays.
+// RPT_LINKS is refreshed by Asterisk when a link connects, drops or keys, and not when a neighbour's list changes alone, so it can be a little behind: the station
+// must also be in the live list (live.txt) to be shown, and nothing here can add a station that is not connected.
+function own_groups($cur) {
+    $f = sfile('links.txt'); $k = sfile('keyed.txt');
+    if (!$cur || !is_readable($f)) return [];
+    $mk = @filemtime($k);
+    if ($mk === false || time() - $mk > 10) return [];
+    $ln = file($f, FILE_IGNORE_NEW_LINES);
+    if (!is_array($ln) || count($ln) < 2 || !preg_match('/^[0-9]+(,[A-Za-z][A-Za-z0-9-]*)+$/', $ln[0]) || !preg_match('/^[A-Za-z0-9-]+(,[A-Za-z0-9-]+)*$/', $ln[1])) return [];
+    $exp = explode(',', $ln[1]);
+    $tok = array_slice(explode(',', $ln[0]), 1);
+    $cnt = [];
+    foreach ($tok as $t) { $n = substr($t, 1); if ($n === '' || preg_match('/^0+$/', $n)) continue; $cnt[$n] = ($cnt[$n] ?? 0) + 1; }
+    foreach ($exp as $h) { if (!isset($cur[$h]) || ($cnt[$h] ?? 0) !== 1) return []; }
+    $p = 0; $g = null; $res = []; $dup = [];
+    foreach ($tok as $t) {
+        $n = substr($t, 1);
+        if ($n === '' || preg_match('/^0+$/', $n)) continue;
+        $i = array_search($n, $exp, true);
+        if ($i !== false) { if ($i < $p) return []; $p = $i + 1; $g = $n; continue; }
+        if ($g === null) continue;
+        if (isset($res[$n]) && $res[$n] !== $g) $dup[$n] = true;
+        else $res[$n] = $g;
+    }
+    foreach ($dup as $n => $_) unset($res[$n]);
+    $live = [];
+    $lf = sfile('live.txt');
+    if (is_readable($lf)) foreach (file($lf, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $x) $live[trim($x)] = true;
+    foreach ($res as $n => $d) { if (!isset($live[(string)$n])) unset($res[$n]); }
+    return $res;
 }
 function add_via($r) {
     $vm = via_map();
@@ -2171,7 +2290,7 @@ function view_mark() {
     sort($fs);
     $m = [$hd];
     foreach (array_slice($fs, -3) as $f) $m[] = $f . '=' . fmark($f);
-    foreach (['live.txt', 'monitor.txt', 'direct.txt'] as $n) { $m[] = fmark(RUNDIR . '/' . $n); $m[] = fmark(LOGDIR . '/' . $n); }
+    foreach (['live.txt', 'monitor.txt', 'direct.txt', 'links.txt'] as $n) { $m[] = fmark(RUNDIR . '/' . $n); $m[] = fmark(LOGDIR . '/' . $n); }
     foreach ([LOGDIR . '/topology.json', ASTDB, LOGDIR . '/direct-starts.txt', LOGDIR . '/elnames.txt', LOGDIR . '/aslnames.txt', LOGDIR . '/people.txt', LOGDIR . '/peopleloc.txt',
               '/var/www/html/connect-lookup/names.txt', '/var/www/html/connect-lookup/people.txt'] as $f) $m[] = fmark($f);
     return md5(implode('|', $m));
@@ -3030,13 +3149,18 @@ function tick(){
 }
 var kt = {}, kfeed = 0;
 // 1.7.19: while the panel feeds the list, names that are not plain numbers (an app client such as K4JLB) still come from the node's own keyed list: the panel's list only knows numbered links
-function noteKeyed(a){ var fresh = Date.now() - kfeed < 1500, t = Date.now(); for (var j = 0; j < a.length; j++) if (!fresh || !/^[0-9]+$/.test(a[j])) kt[a[j]] = t; }
+// 1.7.27-rc3: a link whose row is in the panel's table (clAll, filled by the panel's hook below, letter names too) is switched on and off by that row alone, so the red follows the right side at the same moment
+function inPanel(k){ return !!(window.clAll && window.clAll.indexOf(k) >= 0); }
+function noteKeyed(a){ var fresh = Date.now() - kfeed < 1500, t = Date.now(); for (var j = 0; j < a.length; j++) if (!fresh || (!/^[0-9]+$/.test(a[j]) && !inPanel(a[j]))) kt[a[j]] = t; }
 // while the node-connect panel is loaded it reports who is keyed, live; the page then follows that exactly (on and off together) instead of its own slower check
-function panelKeyed(a){ var t = Date.now(), old = kt; kfeed = t; kt = {}; for (var k in old) if (!/^[0-9]+$/.test(k) && t - old[k] < 2200) kt[k] = old[k]; for (var j = 0; j < a.length; j++) kt[a[j]] = t; applyKeyed(); }
+function panelKeyed(a){ var t = Date.now(), old = kt; kfeed = t; kt = {}; for (var k in old) if (!/^[0-9]+$/.test(k) && t - old[k] < 2200 && !inPanel(k)) kt[k] = old[k]; for (var j = 0; j < a.length; j++) kt[a[j]] = t; applyKeyed(); }
 function applyKeyed(){ var t = Date.now(); var rows = document.querySelectorAll('#nowBody tr[data-node]'); for (var i = 0; i < rows.length; i++) { var s = kt[rows[i].getAttribute('data-node')]; var on = s !== undefined && t - s < 2200; rows[i].classList.toggle('keyed', on); var m = (rows[i].getAttribute('data-via') || '').match(/^via (\S+)/); var d = m ? kt[m[1]] : undefined; rows[i].classList.toggle('behind', BEHIND && !on && d !== undefined && t - d < 2200); } }
 function pollKeyed(){ fetch('?keyed=1', {cache:'no-store'}).then(function(r){ return r.json(); }).then(function(j){ if (data) { data.keyed = j.keyed; data.kat = Date.now(); } noteKeyed(j.keyed || []); applyKeyed(); }).catch(function(){}); }
 // the extra keyed check is needed unless the panel is reporting who is keyed; while the panel shows this node's own transmitter keyed it is still needed (the panel then reads RX from it)
-function keyedNeeded(){ return true; }
+// 1.7.27-rc2: while the panel feed is fresh (it names the stations by number live) the extra check of ?keyed=1 only matters for links named with letters (app clients),
+// so it runs every other round (every 500 ms instead of 250 ms). TO SWITCH THIS OFF: change KEYED_HALF to 0 (see STEPS: one sed command), the page then asks every 250 ms as before.
+var KEYED_HALF = 1, kHalfN = 0;
+function keyedNeeded(){ if (!KEYED_HALF || Date.now() - kfeed >= 1500) { kHalfN = 0; return true; } kHalfN ^= 1; return kHalfN === 1; }
 // "Node isn't answering": the page could not reach the node for at least 4 seconds (two or more failed tries, or no answer within 10 seconds),
 // or the node's web page answered but its status service (the live list) has not been updated for more than 30 seconds
 var fails = 0, firstFail = 0, lastOk = 0;
@@ -3113,12 +3237,145 @@ function poll(){
       for (i = 0; i < el.attributes.length; i++) { at = el.attributes[i]; if (at.value === 'true') el.setAttribute(at.name, 'false'); }
     }
   }
+  // 1.7.27: link quality dots (green / orange / red / gray). The dots sit in front of the node numbers of the connection table in the panel and
+  // beside the node number in the title. A click on a dot opens a small box with the details; a click anywhere else closes it. Left-hand tables are not touched.
+  var LQCOL = {g: '#2fbf71', o: '#ff9f1c', r: '#ff4d4d', n: '#6b7280'}, LQCOLD = {g: '#15894a', o: '#c96d00', r: '#d12525', n: '#8a93a3'};
+  var LQWORD = {g: 'good', o: 'shaky', r: 'bad', n: 'no data'};
+  var lqOpen = null;   // {doc, key}
+  function lqCss(x){
+    if (x.getElementById('cl-lq-css')) return;
+    var s = x.createElement('style'); s.id = 'cl-lq-css';
+    s.textContent = 'td:has(>.lqd){white-space:nowrap}#cl-lq-title{width:12px;height:12px;margin:0 8px 2px 0}.lqd{display:inline-block;width:9px;height:9px;border-radius:50%;margin:0 6px 1px 0;vertical-align:middle;cursor:pointer;background:' + LQCOL.n + ';flex:none}' +
+      '.lqd.g{background:' + LQCOL.g + '}.lqd.o{background:' + LQCOL.o + '}.lqd.r{background:' + LQCOL.r + '}.lqd.n{background:' + LQCOL.n + '}' +
+      'html[data-cl-day] .lqd.g,body.day .lqd.g{background:' + LQCOLD.g + '}html[data-cl-day] .lqd.o,body.day .lqd.o{background:' + LQCOLD.o + '}html[data-cl-day] .lqd.r,body.day .lqd.r{background:' + LQCOLD.r + '}html[data-cl-day] .lqd.n,body.day .lqd.n{background:' + LQCOLD.n + '}' +
+      '#cl-lq-pop{position:absolute;z-index:99999;width:300px;max-width:calc(100vw - 8px);box-sizing:border-box;padding:10px 12px;border-radius:8px;border:1px solid #3a4560;background:#1a2233;color:#e8ecf4;font:13px/1.35 "Segoe UI",Arial,sans-serif;text-align:left;text-indent:0;white-space:normal;box-shadow:0 6px 20px rgba(0,0,0,.55)}' +
+      '#cl-lq-pop.day{background:#fff;color:#1b1b1b;border-color:#b8c0cc;box-shadow:0 6px 20px rgba(0,0,0,.25)}' +
+      '#cl-lq-pop b.t{display:block;font-size:14px;margin-bottom:5px}#cl-lq-pop .rw{display:flex;justify-content:space-between;gap:10px;padding:1px 0}#cl-lq-pop .rw span:last-child{text-align:right}' +
+      '#cl-lq-pop .wy{margin-top:6px;padding-top:5px;border-top:1px solid rgba(128,140,160,.4)}#cl-lq-pop .ft{margin-top:6px;font-size:11.5px;opacity:.7}';
+    (x.head || x.documentElement).appendChild(s);
+  }
+  function lqRec(d, k){
+    var q = null; try { q = d.defaultView.clLQ || null; } catch (e) {}
+    if (!q) return null;
+    if (k === 'own') return {g: q.own || 'n', own: 1, q: q};
+    var r = q.links && q.links[k]; return r ? r : null;
+  }
+  function lqPaint(x, d){
+    var dots = x.querySelectorAll('.lqd');
+    for (var i = 0; i < dots.length; i++) {
+      var r = lqRec(d, dots[i].getAttribute('data-lq')), g = r ? r.g : 'n', want = 'lqd ' + g;
+      if (dots[i].className !== want) dots[i].className = want;
+      var al = 'Link quality: ' + LQWORD[g]; if (dots[i].getAttribute('aria-label') !== al) dots[i].setAttribute('aria-label', al);
+    }
+  }
+  function lqRow(p, a, b, col){ var r = p.ownerDocument.createElement('div'); r.className = 'rw'; var s1 = p.ownerDocument.createElement('span'), s2 = p.ownerDocument.createElement('span'); s1.textContent = a; s2.textContent = b; if (col) s2.style.color = col; r.appendChild(s1); r.appendChild(s2); p.appendChild(r); }
+  function lqNum(v, u){ return (typeof v === 'number' && v >= 0) ? v + u : '?'; }
+  function lqFill(p, d, k){
+    var x = p.ownerDocument, r = lqRec(d, k), day = p.className.indexOf('day') >= 0, C = day ? LQCOLD : LQCOL;
+    p.textContent = '';
+    var t = x.createElement('b'); t.className = 't'; p.appendChild(t);
+    if (!r) { t.textContent = 'Link quality: no data yet'; var w0 = x.createElement('div'); w0.textContent = 'Waiting for the first reading (about 15 seconds).'; p.appendChild(w0); return; }
+    var q = r.q || null, ft = x.createElement('div'); ft.className = 'ft';
+    if (r.own) {
+      t.textContent = 'Your node ' + (window.CL_NODE || '') + ': ' + LQWORD[r.g]; t.style.color = C[r.g];
+      var ln = q && q.links ? Object.keys(q.links) : [], bad = 0, nn = 0;
+      if (!ln.length) { var w1 = x.createElement('div'); w1.textContent = 'Nothing is linked, so there is nothing to measure.'; p.appendChild(w1); }
+      ln.forEach(function (n) { var o = q.links[n]; nn++; if (o.g === 'o' || o.g === 'r') bad++; lqRow(p, n, LQWORD[o.g] + (typeof o.rtt === 'number' && o.rtt >= 0 ? ' (' + o.rtt + ' ms)' : ''), C[o.g]); });
+      // 1.7.27-rc3: the node's own internet result (pings from the node to a public server) and the whole node's network traffic
+      var nt = q && q.net ? q.net : null, nb = 0;
+      var nh = x.createElement('div'); nh.className = 'wy'; var nb0 = x.createElement('b'); nb0.textContent = 'Your own internet'; nh.appendChild(nb0); p.appendChild(nh);
+      if (nt && nt.ok) {
+        var NC = C[nt.g]; nb = (nt.g === 'o' || nt.g === 'r') ? 1 : 0;
+        lqRow(p, 'Pings to ' + nt.tgt, LQWORD[nt.g], NC);
+        lqRow(p, 'Round trip (average / worst)', lqNum(nt.avg, ' ms') + ' / ' + lqNum(nt.max, ' ms'));
+        lqRow(p, 'Spread of the round trip', lqNum(nt.jit, ' ms'));
+        lqRow(p, 'Lost pings (last ' + nt.wn + ')', (typeof nt.loss === 'number' ? nt.loss + ' %' : '?'));
+        if (nb) { var nw = x.createElement('div'); nw.style.color = NC; nw.textContent = 'Audio may break up because: ' + (nt.why || []).join(', ') + '.'; p.appendChild(nw); }
+      } else { var nn0 = x.createElement('div'); nn0.textContent = 'Not measured' + (nt && nt.why ? ': ' + nt.why : '') + '.'; p.appendChild(nn0); }
+      if (nt && nt.tr) lqRow(p, 'Whole node traffic (' + nt.tr['if'] + ')', 'in ' + Math.round(nt.tr['in'] / 102.4) / 10 + ' KB/s, out ' + Math.round(nt.tr.out / 102.4) / 10 + ' KB/s');
+      var wy = x.createElement('div'); wy.className = 'wy';
+      wy.textContent = nb && r.g !== 'g' && ln.length && bad === 0 ? 'Your links read fine, but your own internet connection looks weak.' : r.g === 'g' ? 'All your links read good.' : r.g === 'n' ? 'No link has numbers yet.' : (nn > 1 && bad === nn ? 'Every link is shaky or bad: your own internet connection is the likely cause.' : 'This is the worst of your links. One weak link usually means the far end or the path to it, not your own internet.');
+      p.appendChild(wy); ft.textContent = 'The color is the worst of your links and your own internet result. Pings go from this node to a public server (not AllStar); the traffic is the whole node, not only AllStar. The limits are a first proposal. Updated about every 15 seconds.'; p.appendChild(ft); return;
+    }
+    t.textContent = k + ': ' + LQWORD[r.g]; t.style.color = C[r.g];
+    if (typeof r.rtt === 'number') {
+      lqRow(p, 'Round trip', lqNum(r.rtt, ' ms'));
+      lqRow(p, 'Jitter (we / they receive)', lqNum(r.jl, ' ms') + ' / ' + lqNum(r.jr, ' ms'));
+      lqRow(p, 'Lost packets (we / they receive)', lqNum(r.ll, ' %') + ' / ' + lqNum(r.lr, ' %'));
+      lqRow(p, 'Packets received (we / they)', lqNum(r.kl, 'k') + ' / ' + lqNum(r.kr, 'k'));
+    }
+    if (typeof r.rc === 'number') lqRow(p, 'Reconnected', r.rc + ' since linked, ' + (r.rcr || 0) + ' in 30 min');
+    if (r.dir || r.el) lqRow(p, 'Direction / connected for', (r.dir || '?') + ' / ' + (r.el || '?'));
+    var wy2 = x.createElement('div'); wy2.className = 'wy';
+    wy2.textContent = r.g === 'g' ? 'Good: no number is over its limit.' : (r.g === 'n' ? ((r.why || [])[0] || 'no data') : LQWORD[r.g].charAt(0).toUpperCase() + LQWORD[r.g].slice(1) + ' because: ' + (r.why || []).join(', '));
+    wy2.style.color = r.g === 'g' || r.g === 'n' ? '' : C[r.g];
+    p.appendChild(wy2);
+    ft.textContent = 'Packet counts only: the node does not report kilobits per second. Updated about every 15 seconds.'; p.appendChild(ft);
+  }
+  var lqTm = 0, LQ_STAY = 10000;   // 1.7.27-rc3: the box opens when the mouse is on the dot, stays while the mouse is on the dot or in the box, and closes by itself 10 seconds after the mouse leaves both
+  function lqHover(){ try { return !!(window.matchMedia && window.matchMedia('(hover: hover)').matches); } catch (e) { return false; } }
+  function lqStop(){ if (lqTm) { clearTimeout(lqTm); lqTm = 0; } }
+  function lqLater(){ lqStop(); if (lqOpen) lqTm = setTimeout(function(){ lqTm = 0; lqClose(); }, LQ_STAY); }
+  function lqClose(){ lqStop(); if (lqOpen) { var o = lqOpen.doc.getElementById('cl-lq-pop'); if (o && o.parentNode) o.parentNode.removeChild(o); lqOpen = null; } }
+  function lqShow(x, d, dot, hov){
+    var k = dot.getAttribute('data-lq'), same = lqOpen && lqOpen.doc === x && lqOpen.key === k;
+    if (same && hov) { lqStop(); return; }
+    lqClose(); if (same) return;
+    var p = x.createElement('div'); p.id = 'cl-lq-pop';
+    var dy = (x === document) ? document.body.classList.contains('day') : x.documentElement.hasAttribute('data-cl-day');
+    p.className = dy ? 'day' : ''; x.body.appendChild(p);
+    lqOpen = {doc: x, key: k, dot: dot, d: d}; lqFill(p, d, k);
+    if (!lqHover()) lqLater();   // no mouse (a phone): a tap opens it, a tap elsewhere or 10 seconds closes it
+    var vw = x.documentElement.clientWidth || 600, vh = x.documentElement.clientHeight || 400, rc = dot.getBoundingClientRect(), sx = x.defaultView.pageXOffset || 0, sy = x.defaultView.pageYOffset || 0;
+    var w = p.offsetWidth, h = p.offsetHeight, l = Math.max(4, Math.min(rc.left, vw - w - 4)), tp = rc.bottom + 6;
+    if (tp + h > vh - 4 && rc.top - h - 6 > 4) tp = rc.top - h - 6;
+    p.style.left = (l + sx) + 'px'; p.style.top = Math.max(4, tp + sy) + 'px';
+  }
+  function lqWire(x, d){
+    if (x.__clLq) return; x.__clLq = 1;
+    x.addEventListener('click', function (e) {
+      var t = e.target && e.target.closest ? e.target.closest('.lqd') : null;
+      if (t) { e.preventDefault(); e.stopPropagation(); lqShow(x, d, t, lqHover()); return; }
+      if (lqOpen && !(e.target.closest && e.target.closest('#cl-lq-pop'))) lqClose();   // 1.7.27-rc3: a click or tap anywhere else closes it, also in the other frame (the panel and the page are two documents)
+    }, true);
+    x.addEventListener('mouseover', function (e) {
+      if (!lqHover() || !e.target || !e.target.closest) return;
+      var t = e.target.closest('.lqd'), inb = e.target.closest('#cl-lq-pop');
+      if (t) lqShow(x, d, t, true); else if (inb && lqOpen && lqOpen.doc === x) lqStop(); else if (lqOpen && !lqTm) lqLater();   // (the last part: the dot under the mouse was redrawn, so no mouse-out came)
+    }, true);
+    x.addEventListener('mouseout', function (e) {
+      if (!lqHover() || !lqOpen || lqOpen.doc !== x || !e.target || !e.target.closest) return;
+      if (!(e.target.closest('.lqd') || e.target.closest('#cl-lq-pop'))) return;
+      var to = e.relatedTarget; if (to && to.closest && (to.closest('.lqd') || to.closest('#cl-lq-pop'))) return;
+      lqLater();
+    }, true);
+    x.addEventListener('dblclick', function (e) { if (e.target && e.target.closest && e.target.closest('.lqd')) { e.preventDefault(); e.stopPropagation(); } }, true);
+    x.addEventListener('keydown', function (e) { if (e.key === 'Escape') lqClose(); else if (e.key === 'Enter' && e.target && e.target.classList && e.target.classList.contains('lqd')) { e.preventDefault(); lqShow(x, d, e.target); } });
+  }
+  function lqDress(d){
+    lqCss(d); lqCss(document); lqWire(d, d); lqWire(document, d);
+    window.CL_NODE = window.CL_NODE || '@NODE@';
+    var h1 = document.querySelector('.hdr h1');
+    if (h1 && !document.getElementById('cl-lq-title')) { var s = document.createElement('span'); s.id = 'cl-lq-title'; s.className = 'lqd n'; s.setAttribute('data-lq', 'own'); s.setAttribute('role', 'button'); s.setAttribute('tabindex', '0'); h1.insertBefore(s, h1.firstChild); }
+    lqPaint(d, d); lqPaint(document, d);
+    if (lqOpen) { var po = lqOpen.doc.getElementById('cl-lq-pop'); if (po) lqFill(po, d, lqOpen.key); }
+  }
+  // 1.7.27-rc2: the tidy-up (dress) used to run 10 times a second, also in a hidden tab. Now it runs only (a) when something changed (the panel's page, the
+  // page's day / night / theme classes, the window size, the tab coming back to the front) and (b) once a second as a safety net, and never while the tab is hidden.
+  // A pass that itself changes something marks the page changed again, so the next pass (100 ms later) finishes the job exactly as before.
+  var dDirty = 1, dLast = 0;
+  function dMark(){ dDirty = 1; }
+  function dTick(){ if (document.hidden) return; var t = Date.now(); if (!dDirty && t - dLast < 1000) return; dDirty = 0; dLast = t; window.__clDressN = (window.__clDressN || 0) + 1; dress(); }
+  try { new MutationObserver(dMark).observe(document.body, {attributes: true}); new MutationObserver(dMark).observe(document.documentElement, {attributes: true}); } catch (e) {}
+  window.addEventListener('resize', dMark); document.addEventListener('visibilitychange', dMark);
   function dress(){
     var d; try { d = f.contentDocument; } catch (e) { return; }
     if (!d || !d.head || !d.documentElement) return;
     if (!d.getElementById('cl-panel-css') && PANELCSS) { var st = d.createElement('style'); st.id = 'cl-panel-css'; st.textContent = PANELCSS; d.head.appendChild(st); }
     // 1.7.18: on a phone-sized screen the panel gets data-cl-ph, which switches on its smaller phone layout (panel.css); a PC never sets it
     if (!d.__clRd) { d.__clRd = 1; d.addEventListener('cl-redraw', function () { try { dress(); } catch (e) {} }); }
+    try { lqDress(d); } catch (e) {}
+    if (!d.__clDo) { d.__clDo = 1; try { new MutationObserver(dMark).observe(d.documentElement, {childList: true, subtree: true, characterData: true, attributes: true}); } catch (e) {} d.defaultView.addEventListener('resize', dMark); }
     var ph = false; try { ph = !!(window.matchMedia && window.matchMedia('(max-width:700px)').matches); } catch (e) {}
     if (d.documentElement.hasAttribute('data-cl-ph') !== ph) { if (ph) d.documentElement.setAttribute('data-cl-ph', '1'); else d.documentElement.removeAttribute('data-cl-ph'); }
     // 1.7.4: the white background of the page (the small icon) also lights up the panel (its CSS has matching html[data-cl-day] rules)
@@ -3164,7 +3421,7 @@ function poll(){
         } } catch (e) {} } catch (e) {}
     if (rx.length || PANELREMOVE.length || pfn) { swap(d); strip(d); extra(d); if (!d.documentElement.getAttribute('data-cl-w')) { d.documentElement.setAttribute('data-cl-w', '1'); try { new MutationObserver(function(){ swap(d); strip(d); extra(d); }).observe(d.documentElement, {childList:true, subtree:true, characterData:true}); } catch (e) {} } }
   }
-  if (PANELCSS || rx.length || PANELREMOVE.length || pfn) { setInterval(dress, 100); f.addEventListener('load', dress); }
+  if (PANELCSS || rx.length || PANELREMOVE.length || pfn) { setInterval(dTick, 100); f.addEventListener('load', function(){ dMark(); dress(); }); }
 })();
 // 1.7.4: the small icon beside the outline choice switches the page (and the panel) between a black and a white background; each browser remembers its choice
 (function(){
@@ -4044,7 +4301,7 @@ try {
   if (typeof window.panelKeyed === 'function' && doc.querySelector('table.grid')) {
     var gr = doc.querySelectorAll('table.grid tbody tr'), ka = [], all = [], own = !!doc.querySelector('table.grid tbody tr.tColor');
     for (var x = 0; x < gr.length; x++) {
-      var kc = gr[x].cells[0], km = kc ? (kc.textContent || '').match(/^\s*([0-9]{3,7})\s*$/) : null;
+      var kc = gr[x].cells[0], km = kc ? (kc.textContent || '').match(/^\s*([0-9]{3,7}|[A-Za-z][A-Za-z0-9-]{2,19})\s*$/) : null;
       if (!km || gr[x].classList.contains('tColor')) continue;
       all.push(km[1]);
       if (gr[x].classList.contains('rColor')) ka.push(km[1]);
@@ -4053,7 +4310,9 @@ try {
     window.clOwn = own;
     if (!own) { window.clSrc = null; }
     else if (ka.length) { window.clSrc = ka.slice(); }
-    else { ka = (window.clSrc && window.clSrc.length) ? window.clSrc.slice() : ((data && data.keyed && data.keyed.indexOf('RX') >= 0 && Date.now() - (data.kat || 0) < 1000) ? all : []); }
+    // 1.7.27-rc3: the node's own transmitter stays keyed through its hang time and courtesy tone; that no longer keeps the red lit after the link row has dropped (it used to hold the last lit links)
+    else { ka = (data && data.keyed && data.keyed.indexOf('RX') >= 0 && Date.now() - (data.kat || 0) < 1000) ? all : []; }
+    window.clAll = all;
     window.panelKeyed(ka);
   }
 } catch (e) {}
@@ -4507,6 +4766,13 @@ if (isset($_GET['st'])) {
     $j = is_readable($f) ? (string)@file_get_contents($f, false, null, 0, 200000) : '';
     $age = ($j !== '') ? time() - (int)@filemtime($f) : null;
     if ($j === '' || $age > 8) { echo json_encode(['wait' => 1, 'age' => $age]); exit; }
+    // 1.7.27-rc2: the status answer (a few KB, asked twice a second) goes gzip-compressed when the browser accepts it, exactly as the main page's answers do
+    if (strlen($j) >= 1024 && function_exists('gzencode') && !headers_sent()
+        && in_array(strtolower(trim((string)ini_get('zlib.output_compression'))), ['', '0', 'off', 'no', 'false'], true)
+        && preg_match('/(^|,)\s*gzip\s*(;\s*q=(?!0(\.0*)?\s*(,|$))[0-9.]+)?\s*(,|$)/i', (string)($_SERVER['HTTP_ACCEPT_ENCODING'] ?? ''))) {
+        $z = gzencode($j, 3);
+        if ($z !== false) { header('Vary: Accept-Encoding'); header('Content-Encoding: gzip'); header('Content-Length: ' . strlen($z)); echo $z; exit; }
+    }
     echo $j; exit;
 }
 // true only while the switch is on Full control. The switch settings (panel-access.php, next to the StumpyWare page) must point at
@@ -5110,6 +5376,8 @@ else {
     logBox.scrollTop = 1e9;
   }
   function state(t){ if (t !== lastState) { lastState = t; say(t); } }
+  // 1.7.27: the link quality dot (colored by the page's own script, from window.clLQ); it holds no text, so the node number cell still reads as the number
+  function LQD(k){ return '<span class="lqd n" data-lq="' + esc(k) + '"></span>'; }
   function modeText(m){ return m === 'R' ? 'Receive only' : m === 'T' ? 'Transceive' : m === 'C' ? 'Connecting' : String(m); }
   function draw(d){
     var L = Array.isArray(d.links) ? d.links : [];
@@ -5118,15 +5386,15 @@ else {
     if (s !== sig) {
       sig = s;
       var h = '', cos = d.rx == 1, ptt = d.tx == 1;
-      if (cos && ptt) h += '<tr class="bColor"><td>' + esc(NODE) + '</td><td colspan="2">Receiving and transmitting</td><td colspan="3"></td></tr>';
-      else if (cos) h += '<tr class="lColor"><td>' + esc(NODE) + '</td><td>Receiving</td><td colspan="4"></td></tr>';
-      else if (ptt) h += '<tr class="tColor"><td>' + esc(NODE) + '</td><td>Transmitting</td><td colspan="4"></td></tr>';
-      else h += '<tr class="gColor"><td>' + esc(NODE) + '</td><td>Idle</td>' + '<td colspan="4"></td></tr>';
+      if (cos && ptt) h += '<tr class="bColor"><td>' + LQD('own') + esc(NODE) + '</td><td colspan="2">Receiving and transmitting</td><td colspan="3"></td></tr>';
+      else if (cos) h += '<tr class="lColor"><td>' + LQD('own') + esc(NODE) + '</td><td>Receiving</td><td colspan="4"></td></tr>';
+      else if (ptt) h += '<tr class="tColor"><td>' + LQD('own') + esc(NODE) + '</td><td>Transmitting</td><td colspan="4"></td></tr>';
+      else h += '<tr class="gColor"><td>' + LQD('own') + esc(NODE) + '</td><td>Idle</td>' + '<td colspan="4"></td></tr>';
       if (!L.length) h += '<tr><td colspan="6">Not linked to any node</td></tr>';
       L.forEach(function(x, i){
         var n = String(x.n);
         h += '<tr' + (x.k == 1 ? ' class="rColor"' : (x.m === 'C' ? ' class="cColor"' : '')) + '>';
-        h += '<td id="t' + esc(NODE) + 'c0r' + i + '" class="nodeNum">' + esc(n) + '</td>';
+        h += '<td id="t' + esc(NODE) + 'c0r' + i + '" class="nodeNum">' + LQD(n) + esc(n) + '</td>';
         if (x.info) h += '<td>' + (x.st == 1 ? '<a href="https://stats.allstarlink.org/stats/' + encodeURIComponent(n) + '" target="stats">' + esc(x.info) + '</a>' : esc(x.info)) + '</td>';
         else h += '<td>' + esc(x.ip) + '</td>';
         h += '<td id="lkey' + i + '">' + ago(x.lk) + '</td><td>' + esc(x.dir) + '</td><td id="elap' + i + '">' + esc(x.el) + '</td><td>' + esc(modeText(x.m)) + '</td></tr>';
@@ -5148,7 +5416,7 @@ else {
     fetch('?st=1', {cache: 'no-store'}).then(function(r){ return r.json(); }).then(function(d){
       if (d && d.err) state('Error: ' + d.err);
       else if (d && d.wait) state('Waiting for the panel service on the node...');
-      else if (d && d.node) { state('Live'); draw(d); favLinked(Array.isArray(d.lnodes) ? d.lnodes.map(String) : [], Array.isArray(d.links) ? d.links : []); favTxLive(Array.isArray(d.links) ? d.links : []); // 1.7.23: the page's finishing touches (hidden Mode column, callsign links, "nodes linked" line, tags) are applied in this same moment, so the rebuilt table never shows for a split second without them (that made the right side jump on every key / un-key)
+      else if (d && d.node) { state('Live'); window.clLQ = d.lq || null; draw(d); favLinked(Array.isArray(d.lnodes) ? d.lnodes.map(String) : [], Array.isArray(d.links) ? d.links : []); favTxLive(Array.isArray(d.links) ? d.links : []); // 1.7.23: the page's finishing touches (hidden Mode column, callsign links, "nodes linked" line, tags) are applied in this same moment, so the rebuilt table never shows for a split second without them (that made the right side jump on every key / un-key)
         try { document.dispatchEvent(new Event('cl-redraw')); } catch (e) {} }
       nowLinks = (d && d.node && !d.err && !d.wait) ? (Array.isArray(d.links) ? d.links : []) : null; showMode();
     }).catch(function(){ state('Could not reach the node.'); nowLinks = null; showMode(); }).then(function(){ busy = false; });
@@ -5604,7 +5872,8 @@ function status($fp, array $x, array $s, array $db): array {
         [$it, $sl] = info($fp, $n, $db);
         $k = $keys[$n] ?? [0, -1];
         $links[$n] = ['n' => $n, 'info' => $it, 'st' => $sl, 'ip' => (string)($a[1] ?? ''), 'dir' => (string)$dir, 'el' => (string)$el,
-            'lk' => $k[1], 'k' => $k[0], 'm' => $modes[$n] ?? 'Local Monitor', 'c' => $st === 'CONNECTING' ? 1 : 0];
+            'lk' => $k[1], 'k' => $k[0], 'm' => $modes[$n] ?? 'Local Monitor', 'c' => $st === 'CONNECTING' ? 1 : 0,
+            'rc' => (count($a) >= 6 && ctype_digit((string)$a[2])) ? (int)$a[2] : null];
         if ($k[1] < 0) $never[$n] = $n; else $heard[$n] = $k[1];
     }
     // most recently heard first, then the ones never heard (by node number)
@@ -5675,6 +5944,212 @@ function put_status(string $run, array $o): void {
     if (@file_put_contents($t, json_encode($o, JSON_INVALID_UTF8_SUBSTITUTE)) !== false) { @chmod($t, 0640); @rename($t, $f); }
 }
 
+// ---------- 1.7.27: link quality (green / orange / red dot) ----------
+// Every 15 seconds, only while a panel is open and a link exists: one read-only Asterisk command, "iax2 show netstats", gives for every IAX
+// call the round trip (ms) and, with the jitter buffer on (the AllStarLink standard), jitter, lost packets and loss percent, as seen by this
+// node and as reported by the other end. Each line is matched to a link by the link's IP address (XStat); a line that cannot be matched
+// with certainty is not used (the dot stays gray), never guessed. The reconnect counter comes from XStat (Conn: ... reconnects ...).
+// Starting numbers (not proven on a real node; change them here only): see LQ_* below.
+const LQ_EVERY = 15;          // seconds between two netstats reads
+const LQ_LOSS_O = 1; const LQ_LOSS_R = 5;       // percent lost: over 1 = shaky, over 5 = bad
+const LQ_JIT_O = 30; const LQ_JIT_R = 80;       // jitter ms
+const LQ_RTT_O = 150; const LQ_RTT_R = 300;     // round trip ms
+const LQ_RC_WIN = 1800;       // reconnects counted in the last 30 minutes: 1 or 2 = shaky, 3 or more = bad
+const LQ_HOLD = 3;            // a dot changes color only after the same new reading three reads in a row (about 45 seconds)
+
+function lq_netstats($fp) {
+    $r = ami_req($fp, ['Action: Command', 'Command: iax2 show netstats']);
+    if ($r === false) return null;
+    if (in_array('Response: Error', $r, true)) return null;
+    $rows = [];
+    foreach ($r as $l) {
+        if (strpos($l, 'Output: ') === 0) $l = substr($l, 8);
+        $t = preg_split('/\s+/', trim($l));
+        if (count($t) < 16 || strncmp($t[0], 'IAX2/', 5) !== 0) continue;
+        $v = [];
+        for ($i = 1; $i <= 15; $i++) { if (!preg_match('/^-?[0-9]{1,9}$/', $t[$i])) continue 2; $v[] = (int)$t[$i]; }
+        // the order Asterisk prints: round trip; this node: jitter, delay, lost, loss %, dropped, out of order, thousand packets; the other end: the same seven
+        $rows[] = ['ch' => $t[0], 'rtt' => $v[0], 'jl' => $v[1], 'll' => $v[4], 'kl' => $v[7], 'jr' => $v[8], 'lr' => $v[11], 'kr' => $v[14]];
+    }
+    return $rows;
+}
+
+// which netstats line belongs to which link: by IP address only when exactly as many lines carry that address as links use it
+function lq_match(array $links, array $rows): array {
+    $byip = [];
+    foreach ($links as $n => $L) { $ip = (string)($L['ip'] ?? ''); if (filter_var($ip, FILTER_VALIDATE_IP) || preg_match('/^[0-9.]+$/', $ip)) $byip[$ip][] = (string)$n; }
+    $out = [];
+    foreach ($byip as $ip => $ns) {
+        $hit = [];
+        foreach ($rows as $row) if (preg_match('/(?<![0-9.])' . preg_quote($ip, '/') . '(?![0-9.])/', $row['ch'])) $hit[] = $row;
+        if (count($hit) === 1 && count($ns) === 1) $out[$ns[0]] = $hit[0];
+    }
+    foreach ($links as $n => $L) {
+        $n = (string)$n; if (isset($out[$n]) || !ctype_digit($n)) continue;
+        $hit = [];
+        foreach ($rows as $row) if (preg_match('#^IAX2/(?:[^/]*/)?' . $n . '-#', $row['ch'])) $hit[] = $row;
+        if (count($hit) === 1) $out[$n] = $hit[0];
+    }
+    return $out;
+}
+
+function lq_rank($g) { return $g === 'r' ? 3 : ($g === 'o' ? 2 : ($g === 'g' ? 1 : 0)); }
+
+// the raw reading of one link: [grade g/o/r/n, reasons]
+function lq_grade(?array $m, bool $connecting, int $rcRecent): array {
+    $g = 'g'; $why = [];
+    $up = function (string $to, string $t) use (&$g, &$why) { $why[] = $t; if (lq_rank($to) > lq_rank($g)) $g = $to; };
+    if ($connecting) $up('r', 'the link is still connecting');
+    if ($m === null) { if ($g === 'g') return ['n', ['no network numbers for this link (not matched, or the jitter buffer is off)']]; return [$g, $why]; }
+    $known = false;
+    if ($m['rtt'] >= 0) { $known = true; if ($m['rtt'] > LQ_RTT_R) $up('r', 'round trip over ' . LQ_RTT_R . ' ms'); elseif ($m['rtt'] > LQ_RTT_O) $up('o', 'round trip over ' . LQ_RTT_O . ' ms'); }
+    $loss = max($m['ll'], $m['lr']);
+    if ($loss >= 0) { $known = true; if ($loss > LQ_LOSS_R) $up('r', 'lost packets over ' . LQ_LOSS_R . ' %'); elseif ($loss > LQ_LOSS_O) $up('o', 'lost packets over ' . LQ_LOSS_O . ' %'); }
+    $jit = max($m['jl'], $m['jr']);
+    if ($jit >= 0) { $known = true; if ($jit > LQ_JIT_R) $up('r', 'jitter over ' . LQ_JIT_R . ' ms'); elseif ($jit > LQ_JIT_O) $up('o', 'jitter over ' . LQ_JIT_O . ' ms'); }
+    if ($rcRecent >= 3) $up('r', 'reconnected ' . $rcRecent . ' times in the last 30 minutes'); elseif ($rcRecent >= 1) $up('o', 'reconnected ' . $rcRecent . ($rcRecent === 1 ? ' time' : ' times') . ' in the last 30 minutes');
+    if (!$known && $g === 'g') return ['n', ['no network numbers for this link (the jitter buffer is off)']];
+    return [$g, $why];
+}
+
+$LQ = ['at' => 0, 'out' => ['t' => 0, 'ok' => false, 'own' => 'n', 'links' => (object)[]], 'st' => [], 'rc' => []];
+function lq_update($fp, array $links): array {
+    global $LQ;
+    $now = time();
+    $ls = [];
+    foreach ($links as $L) $ls[(string)$L['n']] = $L;
+    if (!$ls) { $LQ['st'] = []; $LQ['rc'] = []; $LQ['out'] = ['t' => $now, 'ok' => true, 'own' => 'n', 'links' => (object)[]]; return $LQ['out']; }
+    if ($now - $LQ['at'] < LQ_EVERY) return $LQ['out'];
+    $LQ['at'] = $now;
+    $rows = lq_netstats($fp);
+    $ok = $rows !== null;
+    $match = $ok ? lq_match($ls, $rows) : [];
+    $out = [];
+    foreach ($ls as $n => $L) {
+        // reconnects seen going up in the last 30 minutes (the counter itself counts since the link was made)
+        $rc = isset($L['rc']) ? (int)$L['rc'] : null;
+        $h = $LQ['rc'][$n] ?? ['last' => $rc, 'ts' => []];
+        if ($rc !== null && $h['last'] !== null && $rc > $h['last']) for ($i = $h['last']; $i < $rc && $i < $h['last'] + 20; $i++) $h['ts'][] = $now;
+        if ($rc !== null && $h['last'] !== null && $rc < $h['last']) $h['ts'] = [];
+        $h['last'] = $rc;
+        $h['ts'] = array_values(array_filter($h['ts'], function ($t) use ($now) { return $now - $t < LQ_RC_WIN; }));
+        $LQ['rc'][$n] = $h;
+        $m = $match[$n] ?? null;
+        [$raw, $why] = $ok ? lq_grade($m, !empty($L['c']), count($h['ts'])) : ['n', ['the node did not answer the network-numbers command']];
+        // hold: a new color must be read three times in a row before it is shown (the first reading is shown at once)
+        $s = $LQ['st'][$n] ?? null;
+        if ($s === null) $s = ['shown' => $raw, 'cand' => $raw, 'cnt' => 0];
+        elseif ($raw === $s['shown']) { $s['cand'] = $raw; $s['cnt'] = 0; }
+        else { if ($raw === $s['cand']) $s['cnt']++; else { $s['cand'] = $raw; $s['cnt'] = 1; } if ($s['cnt'] >= LQ_HOLD) { $s['shown'] = $raw; $s['cnt'] = 0; } }
+        $LQ['st'][$n] = $s;
+        $o = ['g' => $s['shown'], 'why' => $why, 'rc' => $rc, 'rcr' => count($h['ts']), 'dir' => (string)($L['dir'] ?? ''), 'el' => (string)($L['el'] ?? '')];
+        if ($m !== null) $o += ['rtt' => $m['rtt'], 'jl' => $m['jl'], 'jr' => $m['jr'], 'll' => $m['ll'], 'lr' => $m['lr'], 'kl' => $m['kl'], 'kr' => $m['kr']];
+        $out[$n] = $o;
+    }
+    foreach (array_keys($LQ['st']) as $n) if (!isset($ls[$n])) { unset($LQ['st'][$n]); unset($LQ['rc'][$n]); }
+    $own = 'n';
+    foreach ($out as $o) if (lq_rank($o['g']) > lq_rank($own)) $own = $o['g'];
+    $LQ['out'] = ['t' => $now, 'ok' => $ok, 'own' => $own, 'links' => $out];
+    return $LQ['out'];
+}
+
+
+// ---------- 1.7.27-rc3: the node's own internet check (the dot beside the node's own number) ----------
+// Every 15 seconds, only while a panel is open: 4 pings (0.3 s apart, about 1 second) to a public resolver (1.1.1.1, or 8.8.8.8 after a round with no answer at all),
+// started in the background and read on later rounds, so the panel is never held up. Round trip (average / worst), spread (the ping program's own "mdev") and lost pings
+// (counted over the last 5 rounds = 20 pings) are graded with the same limits as the links (LQ_* above); like the links, a new color is shown after 3 equal readings.
+// The numbers are a PROPOSAL: not proven against real audio. Also the whole node's network traffic from /proc/net/dev (main interface, the route to the internet): all
+// programs on the node, not only AllStar. No ping program, no permission or no internet: "not measured", never an error.
+const NET_EVERY = 15;
+const NET_TARGETS = ['1.1.1.1', '8.8.8.8'];
+const NET_WIN = 5;
+$NET = ['p' => null, 'pipe' => null, 'start' => 0, 'at' => 0, 'ti' => 0, 'buf' => '', 'win' => [], 'res' => null, 'why' => 'waiting for the first reading', 'st' => null, 'smp' => [], 'tat' => 0, 'tr' => null, 'ifc' => ''];
+function net_iface(): string {
+    $best = ''; $bm = PHP_INT_MAX;
+    foreach (@file('/proc/net/route', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $i => $l) {
+        if ($i === 0) continue;
+        $f = preg_split('/\s+/', trim($l));
+        if (count($f) >= 7 && $f[1] === '00000000' && ctype_digit($f[6]) && (int)$f[6] < $bm && preg_match('/^[A-Za-z0-9_.@-]{1,20}$/', $f[0])) { $best = $f[0]; $bm = (int)$f[6]; }
+    }
+    return $best;
+}
+function net_bytes(string $ifc): ?array {
+    foreach (@file('/proc/net/dev', FILE_IGNORE_NEW_LINES) ?: [] as $l) {
+        $l = trim($l);
+        if (strpos($l, $ifc . ':') !== 0) continue;
+        $f = preg_split('/\s+/', trim(substr($l, strlen($ifc) + 1)));
+        if (count($f) >= 9 && ctype_digit($f[0]) && ctype_digit($f[8])) return [(float)$f[0], (float)$f[8]];
+    }
+    return null;
+}
+function net_traffic(): void {
+    global $NET;
+    $now = microtime(true);
+    if ($now - $NET['tat'] < 3) return;
+    $NET['tat'] = $now;
+    $ifc = net_iface(); $b = $ifc !== '' ? net_bytes($ifc) : null;
+    if ($b === null) { $NET['tr'] = null; $NET['smp'] = []; return; }
+    if ($ifc !== $NET['ifc']) { $NET['smp'] = []; $NET['ifc'] = $ifc; }
+    $NET['smp'][] = [$now, $b[0], $b[1]];
+    while (count($NET['smp']) > 6) array_shift($NET['smp']);
+    $o = $NET['smp'][0]; $dt = $now - $o[0];
+    if ($dt >= 3 && $b[0] >= $o[1] && $b[1] >= $o[2]) $NET['tr'] = ['if' => $ifc, 'in' => ($b[0] - $o[1]) / $dt, 'out' => ($b[1] - $o[2]) / $dt];
+    elseif ($dt >= 3) { $NET['smp'] = [[$now, $b[0], $b[1]]]; $NET['tr'] = null; }   // a counter went back (interface reset): start again
+}
+function net_ping_start(): void {
+    global $NET;
+    $t = NET_TARGETS[$NET['ti'] % count(NET_TARGETS)];
+    $p = @proc_open('LC_ALL=C exec ping -n -q -c 4 -i 0.3 -W 2 -w 8 ' . escapeshellarg($t), [1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+    if (!is_resource($p)) { $NET['res'] = null; $NET['why'] = 'the ping program could not be started'; return; }
+    stream_set_blocking($pipes[1], false);
+    $NET['p'] = $p; $NET['pipe'] = $pipes[1]; $NET['start'] = time(); $NET['buf'] = ''; $NET['tgt'] = $t;
+}
+function net_ping_poll(): void {
+    global $NET;
+    if (!$NET['p']) return;
+    $r = @stream_get_contents($NET['pipe']); if (is_string($r)) $NET['buf'] .= substr($r, 0, 4000);
+    $st = @proc_get_status($NET['p']);
+    $over = time() - $NET['start'] > 10;
+    if (is_array($st) && !empty($st['running']) && !$over) return;
+    if ($over && is_array($st) && !empty($st['running'])) @proc_terminate($NET['p']);
+    $r = @stream_get_contents($NET['pipe']); if (is_string($r)) $NET['buf'] .= substr($r, 0, 4000);
+    @fclose($NET['pipe']); @proc_close($NET['p']); $NET['p'] = null; $NET['pipe'] = null;
+    $b = $NET['buf'];
+    if (!preg_match('/(\d+) packets transmitted, (\d+) (?:packets )?received/', $b, $m)) { $NET['res'] = null; $NET['why'] = 'no answer from the ping program (not installed, not allowed, or no internet)'; $NET['ti']++; return; }
+    $sent = (int)$m[1]; $recv = (int)$m[2];
+    $res = ['sent' => $sent, 'recv' => $recv, 'tgt' => $NET['tgt']];
+    if (preg_match('/= ([\d.]+)\/([\d.]+)\/([\d.]+)\/([\d.]+)/', $b, $q)) $res += ['min' => (float)$q[1], 'avg' => (float)$q[2], 'max' => (float)$q[3], 'jit' => (float)$q[4]];
+    if ($recv === 0) $NET['ti']++;   // nothing came back: the other public resolver is tried next time
+    $NET['win'][] = [$sent, $recv]; while (count($NET['win']) > NET_WIN) array_shift($NET['win']);
+    $ts = 0; $tr = 0; foreach ($NET['win'] as $w) { $ts += $w[0]; $tr += $w[1]; }
+    $res['loss'] = $ts > 0 ? round(100 * ($ts - $tr) / $ts, 1) : 0.0; $res['wn'] = $ts;
+    $why = []; $raw = 'g';
+    $up = function ($c, $t) use (&$raw, &$why) { $why[] = $t; if (lq_rank($c) > lq_rank($raw)) $raw = $c; };
+    if ($recv === 0) $up('r', 'no ping came back in this round');
+    if ($res['loss'] > LQ_LOSS_R) $up('r', 'lost pings over ' . LQ_LOSS_R . ' %'); elseif ($res['loss'] > LQ_LOSS_O) $up('o', 'lost pings over ' . LQ_LOSS_O . ' %');
+    if (isset($res['avg'])) {
+        if ($res['avg'] > LQ_RTT_R) $up('r', 'round trip over ' . LQ_RTT_R . ' ms'); elseif ($res['avg'] > LQ_RTT_O) $up('o', 'round trip over ' . LQ_RTT_O . ' ms');
+        if ($res['jit'] > LQ_JIT_R) $up('r', 'spread over ' . LQ_JIT_R . ' ms'); elseif ($res['jit'] > LQ_JIT_O) $up('o', 'spread over ' . LQ_JIT_O . ' ms');
+    }
+    $s = $NET['st'];
+    if ($s === null) $s = ['shown' => $raw, 'cand' => $raw, 'cnt' => 0];
+    elseif ($raw === $s['shown']) { $s['cand'] = $raw; $s['cnt'] = 0; }
+    else { if ($raw === $s['cand']) $s['cnt']++; else { $s['cand'] = $raw; $s['cnt'] = 1; } if ($s['cnt'] >= LQ_HOLD) { $s['shown'] = $raw; $s['cnt'] = 0; } }
+    $NET['st'] = $s; $res['g'] = $s['shown']; $res['why'] = $why; $res['t'] = time();
+    $NET['res'] = $res;
+}
+function net_update(): array {
+    global $NET;
+    net_traffic();
+    net_ping_poll();
+    if (!$NET['p'] && time() - $NET['at'] >= NET_EVERY) { $NET['at'] = time(); net_ping_start(); }
+    $o = ['ok' => false, 'g' => 'n', 'why' => $NET['why']];
+    if (is_array($NET['res']) && time() - $NET['res']['t'] < 60) $o = ['ok' => true] + $NET['res'];
+    elseif (is_array($NET['res'])) $o['why'] = 'the last ping reading is more than a minute old';
+    if ($NET['tr']) $o['tr'] = $NET['tr'];
+    return $o;
+}
+
 $fp = null; $last = 0; $used = 0; $errAt = 0; $elAt = 0; $elM = 0;
 while (true) {
     $t0 = microtime(true);
@@ -5725,7 +6200,14 @@ while (true) {
         foreach ($x as $l) if (strpos($l, 'Message: ') === 0) $msg .= ': ' . substr($l, 9);
         put_status($RUN, ['t' => time(), 'node' => NODE, 'err' => $msg]);
     } else {
-        put_status($RUN, status($fp, $x, $s, astdb($DBS)));
+        $so = status($fp, $x, $s, astdb($DBS));
+        try { $so['lq'] = lq_update($fp, $so['links']); } catch (Throwable $e) { $so['lq'] = null; }   // 1.7.27: the dots can never stop the panel service
+        // 1.7.27-rc3: the node's own internet result joins the own dot: the worse of its links and its own ping result
+        try {
+            $nt = net_update();
+            if (is_array($so['lq'])) { $so['lq']['net'] = $nt; if (!empty($nt['ok']) && lq_rank($nt['g']) > lq_rank((string)($so['lq']['own'] ?? 'n'))) $so['lq']['own'] = $nt['g']; }
+        } catch (Throwable $e) {}
+        put_status($RUN, $so);
         // EchoLink favorites: looked up again every minute, or at once when the list changed
         $fm = (int)@filemtime($FAVS);
         if ($fp && (time() - $elAt >= 60 || $fm !== $elM)) { $elAt = time(); $elM = $fm; put_el_favs($fp, $RUN, $FAVS); }
@@ -6685,7 +7167,7 @@ do_install() {
   if [ -n "$(find "$RUNDIR/live.txt" -mmin -1 2>/dev/null)" ]; then
     note "live list: being written (in RAM)"
     # the copies earlier versions kept in the log folder are not used any more
-    rm -f "$LOGDIR"/keyed.txt "$LOGDIR"/keyed.tmp "$LOGDIR"/live.txt "$LOGDIR"/live.tmp "$LOGDIR"/monitor.txt "$LOGDIR"/monitor.tmp "$LOGDIR"/direct.txt "$LOGDIR"/direct.tmp
+    rm -f "$LOGDIR"/links.txt "$LOGDIR"/links.tmp "$LOGDIR"/keyed.txt "$LOGDIR"/keyed.tmp "$LOGDIR"/live.txt "$LOGDIR"/live.tmp "$LOGDIR"/monitor.txt "$LOGDIR"/monitor.tmp "$LOGDIR"/direct.txt "$LOGDIR"/direct.tmp
     rm -rf "$LOGDIR/stats-cache"
   elif [ -e "$LOGDIR/live.txt" ]; then note "live list: being written"
   else warn "live list was not created yet"; fi
@@ -6696,7 +7178,7 @@ do_install() {
   else
     warn "the page did not answer at http://localhost/connect-lookup/ - check that Apache and PHP are working"
   fi
-  if id www-data >/dev/null 2>&1 && ! runuser -u www-data -- test -r /var/lib/asterisk/astdb.txt 2>/dev/null; then
+  if [ -e /var/lib/asterisk/astdb.txt ] && id www-data >/dev/null 2>&1 && ! runuser -u www-data -- test -r /var/lib/asterisk/astdb.txt 2>/dev/null; then
     warn "the web server cannot read /var/lib/asterisk/astdb.txt, so node callsigns will show blank"
   fi
 
@@ -6818,7 +7300,7 @@ do_uninstall() {
   grep -q "$MARK" "$TMPF" 2>/dev/null && rm -f "$TMPF"
   rm -rf "$RUNDIR"
   rm -rf "$FBRUN"
-  rm -rf "$LOGDIR/stats-cache" "$LOGDIR/topology.json" "$LOGDIR/topology.lock" "$LOGDIR/keyed.txt" "$LOGDIR/keyed.tmp" "$LOGDIR/monitor.txt" "$LOGDIR/monitor.tmp" "$LOGDIR/latest-version.txt" "$LOGDIR/latest-version.txt.tmp" 2>/dev/null
+  rm -rf "$LOGDIR/stats-cache" "$LOGDIR/topology.json" "$LOGDIR/topology.lock" "$LOGDIR/keyed.txt" "$LOGDIR/keyed.tmp" "$LOGDIR/links.txt" "$LOGDIR/links.tmp" "$LOGDIR/monitor.txt" "$LOGDIR/monitor.tmp" "$LOGDIR/latest-version.txt" "$LOGDIR/latest-version.txt.tmp" 2>/dev/null
 
   rm -rf "$CARDDIR/names"
   # 4. history is only deleted when asked (the daily logs are in $HIST; older versions, or a node that could not write there, kept them in $LOGDIR)

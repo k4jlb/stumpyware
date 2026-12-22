@@ -3,6 +3,13 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-22 (version 1.7.27)
+- Added: link quality dots on the right (and beside the own node number), hover or tap for the numbers; the node's own internet check (4 pings every 15 s while a page is open, round trip, spread, lost pings, whole-node traffic) behind the own-node dot, which turns orange or red when audio would break up; stations behind each link from the node's own link list (RPT_LINKS); node-list (astdb.txt) refresh when missing or older than 12 h; 60 s pause after a 429 from the stats site; connect/disconnect wakes the 3-second loop at once; dot boxes open on hover and close 10 s after the mouse leaves (tap on a phone).
+- Changed: the red outline on the left and the right link row come on and go off together (proven in a fake node with a real browser, both edges, numbered and letter-named link, and live on node 684973); right-panel tidy-up only when something changed and not in a hidden tab; panel status answer compressed; keyed check at half rate while the panel feed is fresh (KEYED_HALF switch); a blank EchoLink name is asked with `echolink dbget nodename N`, echolink.org stays the fallback; no false astdb.txt warning on a brand-new node.
+- Taken away: the keep-lit-while-the-node-transmits rule and the 2.2 s hold for links named with letters; a mouse click no longer toggles a dot box closed; the old "cannot measure its own internet alone" text; the whole-list EchoLink dump on each run.
+- Known limitation: the own-node check pings 1.1.1.1 over the node's normal route, which can differ from the AllStar path on a 44Net split-route node. Follow-up planned: ping the AllStar server over the same route, name the interface in use, show a Wi-Fi/LAN switch.
+- Not proven: real pings on every kind of node, a Wi-Fi to LAN switch, real EchoLink with the module, a real phone. The thresholds for the dots and the own-node check are proposals, not tested against real audio.
+
 ## 2026-12-20 (version 1.7.26)
 - Allow incoming always shows its check mark unless Stop incoming was pressed (never "?"). The node's state is read
   with `rpt stats <node>` ("Incoming connections: ENABLED / DISABLED"); the last command sent is only the fallback;
