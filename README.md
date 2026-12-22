@@ -154,7 +154,7 @@ curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connec
 ```
 
 Check the download is intact. It should print exactly this:
-`4506ded4b1443c2a4f5e5a7a49073d89c1f6a65a65b15537724611aa43bc2c3f`
+`0deb59eb822dbc5d42b91774a7fa1eaadb5b3775d11c72a4b24fdfb34bc2f608`
 
 ```
 sha256sum install-connect-lookup.sh
@@ -179,6 +179,15 @@ stations connect.
 You can read the whole script in any text editor before running it. It
 contains no passwords and nothing that belongs to anyone else's node; your
 node number is the only thing that is filled in.
+
+## New in 1.7.31
+
+**Changed (link dots)**
+- A brand-new link is no longer red for a moment: the round trip of a brand-new link is not graded: Asterisk shows a placeholder of 1000 ms (no jitter, no packets yet) until the first answer comes back, and that is not a measurement. Such a link is gray with the reason 'just connected: the round trip is not measured yet' and the popup says so; a real 1000 ms after traffic still grades red.
+
+**Added / Taken away:** nothing.
+
+**Includes everything listed under 1.7.30 below (1.7.30 itself was never released).**
 
 ## New in 1.7.30
 

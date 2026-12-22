@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.7.30"
+VERSION="1.7.31"
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
 CUSTOM=/etc/asterisk/custom
@@ -3302,7 +3302,7 @@ function poll(){
     }
     t.textContent = k + ': ' + LQWORD[r.g]; t.style.color = C[r.g];
     if (typeof r.rtt === 'number') {
-      lqRow(p, 'Round trip', lqNum(r.rtt, ' ms'));
+      lqRow(p, 'Round trip', r.fresh ? 'not measured yet (just connected)' : lqNum(r.rtt, ' ms'));
       lqRow(p, 'Jitter (we / they receive)', lqNum(r.jl, ' ms') + ' / ' + lqNum(r.jr, ' ms'));
       lqRow(p, 'Lost packets (we / they receive)', lqNum(r.ll, ' %') + ' / ' + lqNum(r.lr, ' %'));
       lqRow(p, 'Packets received (we / they)', lqNum(r.kl, 'k') + ' / ' + lqNum(r.kr, 'k'));
@@ -6026,6 +6026,8 @@ function lq_cause(?string $ownG): string {
     if ($ownG === 'o' || $ownG === 'r') return ' This node\'s own internet also reads weak, so the cause may be here.';
     return ' This node\'s own internet has no reading yet, so the cause cannot be placed.';
 }
+// 1.7.31-rc1: a brand-new call has not had its first PONG yet: Asterisk shows its placeholder DEFAULT_RETRY_TIME of 1000 ms with no jitter and no packets (chan_iax2.c new_iax / iax2_start_transfer, pingtime set at call creation, replaced at the first PONG). That is not a measurement.
+function lq_fresh(?array $m): bool { return $m !== null && (int)$m['rtt'] === 1000 && $m['jl'] <= 0 && $m['jr'] <= 0 && $m['kl'] <= 0 && $m['kr'] <= 0; }
 function lq_grade(?array $m, bool $connecting, int $rcRecent, string $nomatch = '', ?string $ownG = null): array {
     $g = 'g'; $why = [];
     $up = function (string $to, string $t) use (&$g, &$why) { $why[] = $t; if (lq_rank($to) > lq_rank($g)) $g = $to; };
@@ -6034,8 +6036,8 @@ function lq_grade(?array $m, bool $connecting, int $rcRecent, string $nomatch = 
     $rt = function ($n) { return 'reconnected ' . $n . ($n === 1 ? ' time' : ' times') . ' in the last 30 minutes: the link dropped and came back, and audio was cut off each time. The node cannot say which side caused it.'; };
     if ($rcRecent >= 3) $up('r', $rt($rcRecent)); elseif ($rcRecent >= 1) $up('o', $rt($rcRecent));
     if ($m === null) { if ($g === 'g') return ['n', [$nomatch !== '' ? 'no network numbers: ' . $nomatch : 'no network numbers for this link (not matched, or the jitter buffer is off)']]; return [$g, $why]; }
-    $known = false;
-    if ($m['rtt'] >= 0) { $known = true;
+    $known = false; $fresh = lq_fresh($m);
+    if ($m['rtt'] >= 0 && !$fresh) { $known = true;
         $t = function ($v, $l) use ($c) { return 'round trip ' . $v . ' ms is over ' . $l . ' ms (measured here): a packet takes that long to reach them and come back, so audio is delayed and people talk over each other. This number alone cannot say which side is slow.' . $c; };
         if ($m['rtt'] > LQ_RTT_R) $up('r', $t($m['rtt'], LQ_RTT_R)); elseif ($m['rtt'] > LQ_RTT_O) $up('o', $t($m['rtt'], LQ_RTT_O)); }
     foreach ([['ll', 'lost packets', 'we receive', 'packets from them are lost on the way here, so their audio has gaps or drop-outs.'], ['lr', 'lost packets', 'they report', 'packets we send are lost on the way to them, so our audio has gaps or drop-outs at their end.']] as $q) {
@@ -6046,6 +6048,7 @@ function lq_grade(?array $m, bool $connecting, int $rcRecent, string $nomatch = 
         $v = $m[$q[0]]; if ($v < 0) continue; $known = true;
         $t = function ($lim) use ($v, $q, $c) { return 'jitter ' . $v . ' ms is over ' . $lim . ' ms (' . $q[1] . '): ' . $q[2] . $c; };
         if ($v > LQ_JIT_R) $up('r', $t(LQ_JIT_R)); elseif ($v > LQ_JIT_O) $up('o', $t(LQ_JIT_O)); }
+    if ($fresh && $g === 'g') return ['n', ['just connected: the round trip is not measured yet (the 1000 ms Asterisk shows at the start is a placeholder, not a measurement); the dot is graded from the next reading']];
     if (!$known && $g === 'g') return ['n', ['no network numbers for this link (the jitter buffer is off)']];
     return [$g, $why];
 }
@@ -6124,7 +6127,7 @@ function lq_update($fp, array $links, ?string $ownG = null): array {
         $s = lq_hold($LQ['st'][$n] ?? null, $raw, $why);
         $LQ['st'][$n] = $s;
         $o = ['g' => $s['shown'], 'why' => lq_shown_why($s, $raw, $why), 'now' => $raw, 'nw' => ($raw === $s['shown'] ? [] : $why), 'rc' => $rc, 'rcr' => count($h['ts']), 'dir' => (string)($L['dir'] ?? ''), 'el' => (string)($L['el'] ?? '')];
-        if ($m !== null) $o += ['rtt' => $m['rtt'], 'jl' => $m['jl'], 'jr' => $m['jr'], 'll' => $m['ll'], 'lr' => $m['lr'], 'kl' => $m['kl'], 'kr' => $m['kr']];
+        if ($m !== null) $o += ['fresh' => lq_fresh($m), 'rtt' => lq_fresh($m) ? -1 : $m['rtt'], 'jl' => $m['jl'], 'jr' => $m['jr'], 'll' => $m['ll'], 'lr' => $m['lr'], 'kl' => $m['kl'], 'kr' => $m['kr']];
         $out[$n] = $o;
     }
     foreach (array_keys($LQ['st']) as $n) if (!isset($ls[$n])) { unset($LQ['st'][$n]); unset($LQ['rc'][$n]); }

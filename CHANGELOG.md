@@ -3,6 +3,10 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-22 (version 1.7.31)
+- Changed: the round trip of a brand-new link is not graded: Asterisk shows a placeholder of 1000 ms (no jitter, no packets yet) until the first answer comes back, and that is not a measurement. Such a link is gray with the reason 'just connected: the round trip is not measured yet' and the popup says so; a real 1000 ms after traffic still grades red.
+- Includes all of 1.7.30 below (1.7.30 itself was never released). Added / Taken away: nothing.
+
 ## 2026-12-22 (version 1.7.30)
 - Changed (link dots): a color changes when 3 of the last 5 real readings are worse (the mildest is shown) or the last 3 in a row are all better (the worst is shown); gray readings are neutral, so red/no-data or green/orange alternating no longer stays green; a new link leaves gray after 3 real readings; a link red only because it was connecting clears at once (also with no numbers); the reconnect history is kept across a closed page (only the counter jump is not counted); after about 45 s without a page the dots and the own check start fresh; the link box is redrawn only when its content changed.
 - Changed (own internet): a round with nothing back is red alone and not kept in the loss window (a 1-second drop is not remembered; a real outage clears at the first good round); an on/off outage (nothing back in 3 or more of the last 10 rounds, in 2 or more separate stretches) stays red with its own reason; loss is counted over at least 20 pings; one lost ping in 20 is ignored (shaky from 2 lost, bad from 4 lost); if nothing comes back but a TCP connection to port 443 works, pings are blocked and the own dot is gray with that reason, otherwise red.
