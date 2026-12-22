@@ -154,7 +154,7 @@ curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connec
 ```
 
 Check the download is intact. It should print exactly this:
-`e04eb4e34f9abe5e57999068c6f2672f92369898e5fa9c3bfb6cc6efa841f584`
+`11cdd5ce26d172a634a452bd72982e31b7d1d15369fc49ce4709dfe334c09a9f`
 
 ```
 sha256sum install-connect-lookup.sh
@@ -179,6 +179,16 @@ stations connect.
 You can read the whole script in any text editor before running it. It
 contains no passwords and nothing that belongs to anyone else's node; your
 node number is the only thing that is filled in.
+
+## New in 1.7.32
+
+**Changed:** the own-internet ping now runs under `timeout -k 1 11`, so a ping that hangs can never outlive 11 seconds (before, the node stopped the wrapper at 14 s but the ping itself could keep running).
+
+**Changed:** the health-dot pop-up now stays 15 seconds (it was 10): on a computer 15 seconds after the mouse leaves it, on a phone 15 seconds after the tap. On a phone, a tap, drag or scroll inside the box restarts the 15 seconds, so a long text can be read. The dot colors and their 3-reading rule are not changed.
+
+**Added / Taken away:** nothing.
+
+**Known limits (not changed):** the list of stations behind a link comes from the node's `RPT_LINKS`, which AllStar refreshes only when a direct link keys, unkeys, connects or disconnects, so a station that arrived or moved behind a link in a quiet period can lack its link until the next such event. The node gets no talker name behind a hub in any frame (proven on a real node).
 
 ## New in 1.7.31
 

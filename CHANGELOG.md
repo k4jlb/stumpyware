@@ -3,6 +3,11 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-22 (version 1.7.32)
+- Changed: the own-internet ping now runs under `timeout -k 1 11`, so a ping that hangs can never outlive 11 seconds (before, the node stopped the wrapper at 14 s but the ping itself could keep running).
+- Changed: the health-dot pop-up now stays 15 seconds (it was 10): on a computer 15 seconds after the mouse leaves it, on a phone 15 seconds after the tap. On a phone, a tap, drag or scroll inside the box restarts the 15 seconds, so a long text can be read. The dot colors and their 3-reading rule are not changed.
+- Added / Taken away: nothing.
+
 ## 2026-12-22 (version 1.7.31)
 - Changed: the round trip of a brand-new link is not graded: Asterisk shows a placeholder of 1000 ms (no jitter, no packets yet) until the first answer comes back, and that is not a measurement. Such a link is gray with the reason 'just connected: the round trip is not measured yet' and the popup says so; a real 1000 ms after traffic still grades red.
 - Includes all of 1.7.30 below (1.7.30 itself was never released). Added / Taken away: nothing.
