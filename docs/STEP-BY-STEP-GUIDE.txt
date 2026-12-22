@@ -406,6 +406,22 @@ GOOD TO KNOW
     sites.
   - One node per computer.
 
+LINK QUALITY DOTS AND YOUR OWN INTERNET CHECK (1.7.27)
+  In the right-hand table each node number has a small colored dot: green is good,
+  orange is shaky, red is bad, gray means no numbers yet. Put the mouse on a dot (or
+  tap it on a phone) to see the round trip, jitter and lost packets; it closes by
+  itself 10 seconds after you move away. The dot beside your own node number at the
+  top also checks your own internet: four quick pings every 15 seconds (only while
+  the page is open) and the whole node's network traffic. Its color is the worst of
+  your links and that check. The color limits are a first proposal, not proven
+  against real audio.
+  Known limitation: the check pings 1.1.1.1 over the node's normal route. On a node
+  whose AllStar traffic takes a different path (for example a 44Net split-route
+  setup) that can differ from the AllStar path. A later version is planned to follow
+  the AllStar route and to name the connection in use (Wi-Fi, LAN, VPN).
+  "Connected through" now also uses the node's own list of the stations behind each
+  link, so stations the stats site does not know are placed too.
+
 USE AT YOUR OWN RISK
   StumpyWare is provided "as is", with no warranty of any kind, as the GPL-3.0 license
   says (see the LICENSE file). The authors are not liable for any damage, loss or
@@ -415,5 +431,5 @@ VERIFY YOUR COPY (optional)
   On the node:
     sha256sum install-connect-lookup.sh
   should print:
-    5cdf6fd697248bd74711615c1344244677dd00dc5cd0b78470467a0904b231bb
+    cc4144a74b12216044a035a4ba37914d54ea1a4408ed2f33f003418e47f70350
   You can also read the whole script in any text editor before running it.
