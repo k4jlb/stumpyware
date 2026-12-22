@@ -154,7 +154,7 @@ curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connec
 ```
 
 Check the download is intact. It should print exactly this:
-`e5e8b5fbe481c4766bd8566dfb477d4468a5666af96abb9715c25c7f76ace6cc`
+`4506ded4b1443c2a4f5e5a7a49073d89c1f6a65a65b15537724611aa43bc2c3f`
 
 ```
 sha256sum install-connect-lookup.sh
@@ -179,6 +179,26 @@ stations connect.
 You can read the whole script in any text editor before running it. It
 contains no passwords and nothing that belongs to anyone else's node; your
 node number is the only thing that is filled in.
+
+## New in 1.7.30
+
+**Changed (link dots)**
+- A dot's shown color changes when 3 of the last 5 real readings are worse (it shows the mildest of those), or the last 3 readings in a row are all better (it shows the worst of those). A gray reading (no data) is neutral for the colors, so a link that alternates red and no-data, or green and orange, no longer stays green. A new link leaves gray after 3 real readings in a row. A single blip or two never change a color.
+- A link that was red only because it was still connecting clears at once when it is up, also when it has no network numbers.
+- The reconnect history is kept when the page is closed; only the counter jump during the gap is not counted as new. After the page has been closed for about 45 seconds the dots and the own-internet check start from fresh readings (no old color).
+- The link box is redrawn only when its content changed (it was redrawn about 10 times a second).
+
+**Changed (your own internet check)**
+- A round where no ping came back is red on its own and is not kept in the loss window, so a one-second drop is no longer remembered for about 75 seconds; a real outage stays red and clears at the first good round.
+- Lost pings are counted over at least 20 pings, so one lost ping right after a reopen is no longer 25 %. **One lost ping in 20 is ignored**: shaky from 2 lost, bad from 4 lost (the popup says so). The links keep their own limits (1 % and 5 %).
+- An on/off outage is not hidden: when nothing came back in at least 3 of the last 10 rounds, in at least 2 separate stretches, the own dot is red with that reason, even on a round where pings came back.
+- When nothing comes back, the node also tries a plain TCP connection to the same server on port 443. If that works, pings are blocked on this network: the own dot is gray with that reason, not red. If it fails too, the dot is red ("the internet looks down").
+
+**Added / Taken away:** nothing.
+
+**Not changed:** the left side, favorites, the dot limits for links, the 15-second reading, the own-internet target (1.1.1.1 over the normal route; the known limitation stays).
+
+**Proven:** a replay of 17 link scenarios and 7 own-internet scenarios against 1.7.29 and 1.7.30 (the behavior table is in the project's test folder), on/off outage replays, a 12,000-reading reason test (no orange, red or gray dot without a reason), the hold tests, and live on 684973. **Not proven:** an outage pattern with dead rounds more than 10 rounds (2.5 minutes) apart is read as separate drops; the limits against real audio, a Wi-Fi to LAN switch, real EchoLink with the module, the TCP check on a network that really blocks pings.
 
 ## New in 1.7.29
 
