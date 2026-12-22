@@ -3,6 +3,14 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-22 (version 1.7.29)
+- Changed: the shown color of a link dot or the own dot changes after three readings in a row that are all worse (shows the mildest of the three) or all better (shows the worst of the three) than the shown color, instead of three identical readings; a reading equal to the shown color resets the count; gray keeps the three-identical rule. The reasons shown always belong to a reading with the shown color.
+- Changed: when the internet is fully down (ping prints "Network is unreachable" and no statistics) the own dot is red with the reason "the internet looks down", not gray. A missing or blocked ping stays gray with its reason.
+- Changed: a link red only because it is still connecting shows its real color at once when up; after the page was closed more than 2 minutes the hold state, the ping window and the reconnect counts start fresh; a link with no numbers that keeps reconnecting is orange/red, not gray; popup wording fixes (own box sentences, held-color reasons labeled "from when the color was set", shared-address missing-line text).
+- Known, not changed: one lost ping in 20 turns the own dot orange about 75 s; a ping-blocking network shows the own dot red; the link box is redrawn 10 times a second.
+- Added / Taken away: nothing.
+- Proven in a fake node (hold simulation, reason test, real browser, own-internet test with an internet-down case, installs and updates from 1.7.28 down to 1.7.11) and live on 684973. Not proven: limits against real audio, Wi-Fi to LAN switch, real EchoLink with the module.
+
 ## 2026-12-22 (version 1.7.28)
 - Added: every orange, red or gray link dot says why in plain words (number and limit, which side measured it, what it does to the audio, where the cause likely is from the own-internet check); a held color keeps the reasons of the reading that set it and says what the latest reading is; a gray box says exactly why it is gray.
 - Changed: the dot beside the node's own number shows only the node's own internet check (a weak far link no longer turns it red; gray when not measured); two links on one address are told apart by IN / OUT against the netstats Tx:NEW / Rx:NEW, so both get a dot; no answer from the IAX statistics command counts as "no answer" and is asked again after 5 seconds.

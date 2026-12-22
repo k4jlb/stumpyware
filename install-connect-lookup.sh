@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.7.28"
+VERSION="1.7.29"
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
 CUSTOM=/etc/asterisk/custom
@@ -3290,8 +3290,8 @@ function poll(){
         lqRow(p, 'Round trip (average / worst)', lqNum(nt.avg, ' ms') + ' / ' + lqNum(nt.max, ' ms'));
         lqRow(p, 'Spread of the round trip', lqNum(nt.jit, ' ms'));
         lqRow(p, 'Lost pings (last ' + nt.wn + ')', (typeof nt.loss === 'number' ? nt.loss + ' %' : '?'));
-        if (nb) { var nw = x.createElement('div'); nw.style.color = NC; nw.textContent = (nt.g === 'r' ? 'Bad' : 'Shaky') + ' because:'; p.appendChild(nw); ((nt.why || []).length ? nt.why : ['an earlier reading was worse']).forEach(function (t) { var d1 = x.createElement('div'); d1.style.color = NC; d1.textContent = '- ' + t; p.appendChild(d1); }); }
-        if (nt.now && nt.now !== nt.g && LQWORD[nt.now]) { var nl = x.createElement('div'); nl.textContent = 'The latest reading is ' + LQWORD[nt.now] + ((nt.nw || []).length && nt.now !== 'g' ? ' (' + nt.nw.join(', ') + ')' : '') + '; the color changes after 3 readings in a row agree.'; p.appendChild(nl); }
+        if (nb) { var nw = x.createElement('div'); nw.style.color = NC; nw.textContent = (nt.g === 'r' ? 'Bad' : 'Shaky') + (nt.now && nt.now !== nt.g ? ' because (reasons from when the color was set; the numbers above are the latest reading):' : ' because:'); p.appendChild(nw); ((nt.why || []).length ? nt.why : ['an earlier reading was worse']).forEach(function (t) { var d1 = x.createElement('div'); d1.style.color = NC; d1.textContent = '- ' + t; p.appendChild(d1); }); }
+        if (nt.now && nt.now !== nt.g && LQWORD[nt.now]) { var nl = x.createElement('div'); nl.textContent = 'The latest reading is ' + LQWORD[nt.now] + ((nt.nw || []).length && nt.now !== 'g' ? ': ' + nt.nw.join(' ') : '.') + ' The color changes after 3 readings in a row are all worse, or all better, than the shown color.'; p.appendChild(nl); }
       } else { var nn0 = x.createElement('div'); nn0.textContent = 'Not measured' + (nt && nt.why ? ': ' + nt.why : '') + '.'; p.appendChild(nn0); }
       if (nt && nt.tr) lqRow(p, 'Whole node traffic (' + nt.tr['if'] + ')', 'in ' + Math.round(nt.tr['in'] / 102.4) / 10 + ' KB/s, out ' + Math.round(nt.tr.out / 102.4) / 10 + ' KB/s');
       var wy = x.createElement('div'); wy.className = 'wy';
@@ -3313,8 +3313,8 @@ function poll(){
     var cap = LQWORD[r.g].charAt(0).toUpperCase() + LQWORD[r.g].slice(1);
     if (r.g === 'g') wy2.textContent = r.now && r.now !== 'g' ? 'Good.' : 'Good: no number is over its limit.';
     else if (r.g === 'n') wy2.textContent = ((r.why || [])[0] || 'no data');
-    else { wy2.textContent = cap + ' because:'; ((r.why || []).length ? r.why : ['an earlier reading was worse']).forEach(function (t) { var d2 = x.createElement('div'); d2.textContent = '- ' + t; wy2.appendChild(d2); }); }
-    if (r.now && r.now !== r.g && LQWORD[r.now]) { var d3 = x.createElement('div'); d3.textContent = 'The latest reading is ' + LQWORD[r.now] + ((r.nw || []).length && r.now !== 'g' && r.now !== 'n' ? ': ' + r.nw.join(' ') : '.') + ' The color changes after 3 readings in a row agree.'; wy2.appendChild(d3); }
+    else { wy2.textContent = cap + (r.now && r.now !== r.g ? ' because (reasons from when the color was set; the numbers above are the latest reading):' : ' because:'); ((r.why || []).length ? r.why : ['an earlier reading was worse']).forEach(function (t) { var d2 = x.createElement('div'); d2.textContent = '- ' + t; wy2.appendChild(d2); }); }
+    if (r.now && r.now !== r.g && LQWORD[r.now]) { var d3 = x.createElement('div'); d3.textContent = 'The latest reading is ' + LQWORD[r.now] + ((r.nw || []).length && r.now !== 'g' && r.now !== 'n' ? ': ' + r.nw.join(' ') : '.') + ' The color changes after 3 readings in a row are all worse, or all better, than the shown color.'; wy2.appendChild(d3); }
     wy2.style.color = r.g === 'g' || r.g === 'n' ? '' : C[r.g];
     p.appendChild(wy2);
     ft.textContent = 'Packet counts only: the node does not report kilobits per second. Updated about every 15 seconds.'; p.appendChild(ft);
@@ -6005,7 +6005,7 @@ function lq_match(array $links, array $rows, ?array &$why = null): array {
             $same = 0; foreach ($ns as $m2) if (strtoupper((string)($links[$m2]['dir'] ?? '')) === $d) $same++;
             $rs = []; foreach ($hit as $row) if ($row['fm'] === $d && $d !== '') $rs[] = $row;
             if ($same === 1 && count($rs) === 1) $out[$n] = $rs[0];
-            else $why[$n] = count($ns) > 1 ? 'links ' . implode(' and ', $ns) . ' share the address ' . $ip . ' and the node cannot tell their lines apart' : 'the node lists ' . count($hit) . ' IAX lines for ' . $ip . ' and this link cannot be told from them';
+            else $why[$n] = count($ns) > 1 ? (count($hit) < count($ns) ? 'the node lists no IAX line for this link yet (it shares the address ' . $ip . ' with link ' . implode(' and ', array_diff($ns, [$n])) . ')' : 'links ' . implode(' and ', $ns) . ' share the address ' . $ip . ' and the node cannot tell their lines apart') : 'the node lists ' . count($hit) . ' IAX lines for ' . $ip . ' and this link cannot be told from them';
         }
     }
     foreach ($links as $n => $L) {
@@ -6030,6 +6030,8 @@ function lq_grade(?array $m, bool $connecting, int $rcRecent, string $nomatch = 
     $up = function (string $to, string $t) use (&$g, &$why) { $why[] = $t; if (lq_rank($to) > lq_rank($g)) $g = $to; };
     $c = lq_cause($ownG);
     if ($connecting) $up('r', 'the link is still connecting: there is no audio path yet.');
+    $rt = function ($n) { return 'reconnected ' . $n . ($n === 1 ? ' time' : ' times') . ' in the last 30 minutes: the link dropped and came back, and audio was cut off each time. The node cannot say which side caused it.'; };
+    if ($rcRecent >= 3) $up('r', $rt($rcRecent)); elseif ($rcRecent >= 1) $up('o', $rt($rcRecent));
     if ($m === null) { if ($g === 'g') return ['n', [$nomatch !== '' ? 'no network numbers: ' . $nomatch : 'no network numbers for this link (not matched, or the jitter buffer is off)']]; return [$g, $why]; }
     $known = false;
     if ($m['rtt'] >= 0) { $known = true;
@@ -6043,8 +6045,6 @@ function lq_grade(?array $m, bool $connecting, int $rcRecent, string $nomatch = 
         $v = $m[$q[0]]; if ($v < 0) continue; $known = true;
         $t = function ($lim) use ($v, $q, $c) { return 'jitter ' . $v . ' ms is over ' . $lim . ' ms (' . $q[1] . '): ' . $q[2] . $c; };
         if ($v > LQ_JIT_R) $up('r', $t(LQ_JIT_R)); elseif ($v > LQ_JIT_O) $up('o', $t(LQ_JIT_O)); }
-    $rt = function ($n) { return 'reconnected ' . $n . ($n === 1 ? ' time' : ' times') . ' in the last 30 minutes: the link dropped and came back, and audio was cut off each time. The node cannot say which side caused it.'; };
-    if ($rcRecent >= 3) $up('r', $rt($rcRecent)); elseif ($rcRecent >= 1) $up('o', $rt($rcRecent));
     if (!$known && $g === 'g') return ['n', ['no network numbers for this link (the jitter buffer is off)']];
     return [$g, $why];
 }
@@ -6053,10 +6053,27 @@ $LQ = ['at' => 0, 'out' => ['t' => 0, 'ok' => false, 'own' => 'n', 'links' => (o
 // 1.7.28-rc1: the hold rule in one place (links and the own internet check): a new color must be read three times in a row before it is shown (the first reading is shown at once).
 // 'sw' keeps the reasons of the reading that set the shown color, so a held color never shows an empty reason list.
 function lq_hold(?array $s, string $raw, array $why): array {
-    if ($s === null) return ['shown' => $raw, 'cand' => $raw, 'cnt' => 0, 'sw' => $why];
-    if ($raw === $s['shown']) { $s['cand'] = $raw; $s['cnt'] = 0; $s['sw'] = $why; return $s; }
-    if ($raw === $s['cand']) $s['cnt']++; else { $s['cand'] = $raw; $s['cnt'] = 1; }
-    if ($s['cnt'] >= LQ_HOLD) { $s['shown'] = $raw; $s['cnt'] = 0; $s['sw'] = $why; }
+    if ($s === null) return ['shown' => $raw, 'cand' => $raw, 'cnt' => 0, 'sw' => $why, 'run' => [], 'dir' => ''];
+    $s += ['run' => [], 'dir' => ''];
+    if ($raw === $s['shown']) { $s['cand'] = $raw; $s['cnt'] = 0; $s['sw'] = $why; $s['run'] = []; $s['dir'] = ''; return $s; }
+    // 1.7.29-rc1: gray (no data) keeps the old rule: the same new reading three times in a row
+    if ($raw === 'n' || $s['shown'] === 'n') {
+        $s['run'] = []; $s['dir'] = '';
+        if ($raw === $s['cand']) $s['cnt']++; else { $s['cand'] = $raw; $s['cnt'] = 1; }
+        if ($s['cnt'] >= LQ_HOLD) { $s['shown'] = $raw; $s['cnt'] = 0; $s['sw'] = $why; }
+        return $s;
+    }
+    // green / orange / red: three readings in a row that are all worse (or all better) than the shown color change it; worse shows the mildest of the three, better the worst of the three
+    $d = lq_rank($raw) > lq_rank($s['shown']) ? 'w' : 'b';
+    // 1.7.29-rc2: a link that was red only because it was still connecting shows its real color at once when it is up (no 45-second wait)
+    if ($d === 'b' && $s['shown'] === 'r' && $s['sw'] && count(array_filter($s['sw'], function ($t) { return strpos($t, 'the link is still connecting') !== 0; })) === 0) { $s['shown'] = $raw; $s['sw'] = $why; $s['run'] = []; $s['dir'] = ''; $s['cnt'] = 0; return $s; }
+    if ($s['dir'] !== $d) { $s['run'] = []; $s['dir'] = $d; }
+    $s['run'][] = [$raw, $why]; $s['cand'] = $raw; $s['cnt'] = count($s['run']);
+    if (count($s['run']) >= LQ_HOLD) {
+        $pick = $s['run'][0];
+        foreach ($s['run'] as $r) if ($d === 'w' ? lq_rank($r[0]) < lq_rank($pick[0]) : lq_rank($r[0]) > lq_rank($pick[0])) $pick = $r;
+        $s['shown'] = $pick[0]; $s['sw'] = $pick[1]; $s['run'] = []; $s['dir'] = ''; $s['cnt'] = 0;
+    }
     return $s;
 }
 // the reasons to show with the shown color: the current reading's when it agrees, else those of the reading that set the color
@@ -6068,6 +6085,7 @@ function lq_update($fp, array $links, ?string $ownG = null): array {
     foreach ($links as $L) $ls[(string)$L['n']] = $L;
     if (!$ls) { $LQ['st'] = []; $LQ['rc'] = []; $LQ['out'] = ['t' => $now, 'ok' => true, 'own' => 'n', 'links' => (object)[]]; return $LQ['out']; }
     if ($now - $LQ['at'] < LQ_EVERY) return $LQ['out'];
+    if ($LQ['at'] > 0 && $now - $LQ['at'] > 120) { $LQ['st'] = []; $LQ['rc'] = []; }   // 1.7.29-rc2: the page was closed for a while: start from fresh readings (no old color, no old reconnects counted as new)
     $LQ['at'] = $now;
     $rows = lq_netstats($fp);
     $ok = $rows !== null;
@@ -6144,7 +6162,7 @@ function net_traffic(): void {
 function net_ping_start(): void {
     global $NET;
     $t = NET_TARGETS[$NET['ti'] % count(NET_TARGETS)];
-    $p = @proc_open('LC_ALL=C exec ping -n -q -c 4 -i 0.3 -W 2 -w 8 ' . escapeshellarg($t), [1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+    $p = @proc_open('LC_ALL=C exec ping -n -q -c 4 -i 0.3 -W 2 -w 8 ' . escapeshellarg($t) . ' 2>&1', [1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
     if (!is_resource($p)) { $NET['res'] = null; $NET['why'] = 'the ping program could not be started'; return; }
     stream_set_blocking($pipes[1], false);
     $NET['p'] = $p; $NET['pipe'] = $pipes[1]; $NET['start'] = time(); $NET['buf'] = ''; $NET['tgt'] = $t;
@@ -6160,8 +6178,9 @@ function net_ping_poll(): void {
     $r = @stream_get_contents($NET['pipe']); if (is_string($r)) $NET['buf'] .= substr($r, 0, 4000);
     @fclose($NET['pipe']); @proc_close($NET['p']); $NET['p'] = null; $NET['pipe'] = null;
     $b = $NET['buf'];
-    if (!preg_match('/(\d+) packets transmitted, (\d+) (?:packets )?received/', $b, $m)) { $NET['res'] = null; $NET['why'] = 'no answer from the ping program (not installed, not allowed, or no internet)'; $NET['ti']++; return; }
-    $sent = (int)$m[1]; $recv = (int)$m[2];
+    if (preg_match('/(\d+) packets transmitted, (\d+) (?:packets )?received/', $b, $m)) { $sent = (int)$m[1]; $recv = (int)$m[2]; }
+    elseif (preg_match('/unreachable|network is down|no route to host|temporary failure|name or service not known/i', $b)) { $sent = 4; $recv = 0; }   // 1.7.29-rc1: the internet is down: ping prints an error and no statistics; that is a RED reading, not "not measured"
+    else { $NET['res'] = null; $NET['why'] = 'no answer from the ping program (not installed, or not allowed to run)'; $NET['ti']++; return; }
     $res = ['sent' => $sent, 'recv' => $recv, 'tgt' => $NET['tgt']];
     if (preg_match('/= ([\d.]+)\/([\d.]+)\/([\d.]+)\/([\d.]+)/', $b, $q)) $res += ['min' => (float)$q[1], 'avg' => (float)$q[2], 'max' => (float)$q[3], 'jit' => (float)$q[4]];
     if ($recv === 0) $NET['ti']++;   // nothing came back: the other public resolver is tried next time
@@ -6170,7 +6189,7 @@ function net_ping_poll(): void {
     $res['loss'] = $ts > 0 ? round(100 * ($ts - $tr) / $ts, 1) : 0.0; $res['wn'] = $ts;
     $why = []; $raw = 'g';
     $up = function ($c, $t) use (&$raw, &$why) { $why[] = $t; if (lq_rank($c) > lq_rank($raw)) $raw = $c; };
-    if ($recv === 0) $up('r', 'no ping came back in this round: this node could not reach the internet test server, so audio to every link may fail. Likely this node\'s connection, its router or its provider.');
+    if ($recv === 0) $up('r', 'no ping came back in this round: this node could not reach the internet test server (the internet looks down), so audio to every link may fail. Likely this node\'s connection, its router or its provider.');
     $nl = function ($lim) use ($res) { return 'lost pings ' . $res['loss'] . ' % is over ' . $lim . ' % (pings from this node to the internet): packets are lost between this node and the internet, so audio on every link may have gaps. Likely this node\'s connection, its router or its provider.'; }; 
     if ($res['loss'] > LQ_LOSS_R) $up('r', $nl(LQ_LOSS_R)); elseif ($res['loss'] > LQ_LOSS_O) $up('o', $nl(LQ_LOSS_O));
     if (isset($res['avg'])) {
@@ -6187,6 +6206,7 @@ function net_ping_poll(): void {
 function net_update(): array {
     global $NET;
     net_traffic();
+    if ($NET['at'] > 0 && time() - $NET['at'] > 120 && !$NET['p']) { $NET['win'] = []; $NET['st'] = null; $NET['res'] = null; }   // 1.7.29-rc2: no page for a while: forget the old ping window and color
     net_ping_poll();
     if (!$NET['p'] && time() - $NET['at'] >= NET_EVERY) { $NET['at'] = time(); net_ping_start(); }
     $o = ['ok' => false, 'g' => 'n', 'why' => $NET['why']];

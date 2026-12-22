@@ -421,8 +421,9 @@ LINK QUALITY DOTS AND YOUR OWN INTERNET CHECK (1.7.27, reasons added in 1.7.28)
   the AllStar route and to name the connection in use (Wi-Fi, LAN, VPN).
   From 1.7.28 every orange, red or gray box says why: the number and its limit, which
   side measured it, what it does to the audio and where the cause likely is. A color
-  changes only after three readings in a row agree; until then the box also says what
-  the latest reading is. A gray box says exactly why it is gray.
+  changes only after three readings in a row are all worse (or all better) than the
+  shown color (1.7.29); until then the box also says what the latest reading is. When
+  your own internet is fully down the own dot is red. A gray box says exactly why it is gray.
   "Connected through" now also uses the node's own list of the stations behind each
   link, so stations the stats site does not know are placed too.
 
@@ -435,5 +436,5 @@ VERIFY YOUR COPY (optional)
   On the node:
     sha256sum install-connect-lookup.sh
   should print:
-    6a9c54c2a75fac2757210979631f1af79fab06bb37e60fabe52f1331a9ac3045
+    e5e8b5fbe481c4766bd8566dfb477d4468a5666af96abb9715c25c7f76ace6cc
   You can also read the whole script in any text editor before running it.
