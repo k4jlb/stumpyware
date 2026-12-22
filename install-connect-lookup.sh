@@ -6048,7 +6048,7 @@ function lq_grade(?array $m, bool $connecting, int $rcRecent, string $nomatch = 
         $v = $m[$q[0]]; if ($v < 0) continue; $known = true;
         $t = function ($lim) use ($v, $q, $c) { return 'jitter ' . $v . ' ms is over ' . $lim . ' ms (' . $q[1] . '): ' . $q[2] . $c; };
         if ($v > LQ_JIT_R) $up('r', $t(LQ_JIT_R)); elseif ($v > LQ_JIT_O) $up('o', $t(LQ_JIT_O)); }
-    if ($fresh && $g === 'g') return ['n', ['just connected: the round trip is not measured yet (the 1000 ms Asterisk shows at the start is a placeholder, not a measurement); the dot is graded from the next reading']];
+    if ($fresh && $g === 'g') return ['n', ['just connected: the round trip is not measured yet (the 1000 ms Asterisk shows at the start is a placeholder, not a measurement); the dot is graded after a few readings, about 45 seconds']];
     if (!$known && $g === 'g') return ['n', ['no network numbers for this link (the jitter buffer is off)']];
     return [$g, $why];
 }
