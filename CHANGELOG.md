@@ -3,6 +3,13 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-22 (version 1.7.28)
+- Added: every orange, red or gray link dot says why in plain words (number and limit, which side measured it, what it does to the audio, where the cause likely is from the own-internet check); a held color keeps the reasons of the reading that set it and says what the latest reading is; a gray box says exactly why it is gray.
+- Changed: the dot beside the node's own number shows only the node's own internet check (a weak far link no longer turns it red; gray when not measured); two links on one address are told apart by IN / OUT against the netstats Tx:NEW / Rx:NEW, so both get a dot; no answer from the IAX statistics command counts as "no answer" and is asked again after 5 seconds.
+- Taken away: nothing.
+- Not changed: the left side, the dot limits, the three-reading hold, the 15-second reading, the own-internet ping target.
+- Proven in a fake node (real browser, 12,000-reading reason test, real 684972 data, installs and updates from 1.7.27, 1.7.26, 1.7.25, 1.7.19, 1.7.11) and live on 684973. Not proven: limits against real audio, a Wi-Fi to LAN switch, real EchoLink with the module.
+
 ## 2026-12-22 (version 1.7.27)
 - Added: link quality dots on the right (and beside the own node number), hover or tap for the numbers; the node's own internet check (4 pings every 15 s while a page is open, round trip, spread, lost pings, whole-node traffic) behind the own-node dot, which turns orange or red when audio would break up; stations behind each link from the node's own link list (RPT_LINKS); node-list (astdb.txt) refresh when missing or older than 12 h; 60 s pause after a 429 from the stats site; connect/disconnect wakes the 3-second loop at once; dot boxes open on hover and close 10 s after the mouse leaves (tap on a phone).
 - Changed: the red outline on the left and the right link row come on and go off together (proven in a fake node with a real browser, both edges, numbered and letter-named link, and live on node 684973); right-panel tidy-up only when something changed and not in a hidden tab; panel status answer compressed; keyed check at half rate while the panel feed is fresh (KEYED_HALF switch); a blank EchoLink name is asked with `echolink dbget nodename N`, echolink.org stays the fallback; no false astdb.txt warning on a brand-new node.

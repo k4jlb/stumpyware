@@ -406,19 +406,23 @@ GOOD TO KNOW
     sites.
   - One node per computer.
 
-LINK QUALITY DOTS AND YOUR OWN INTERNET CHECK (1.7.27)
+LINK QUALITY DOTS AND YOUR OWN INTERNET CHECK (1.7.27, reasons added in 1.7.28)
   In the right-hand table each node number has a small colored dot: green is good,
   orange is shaky, red is bad, gray means no numbers yet. Put the mouse on a dot (or
   tap it on a phone) to see the round trip, jitter and lost packets; it closes by
   itself 10 seconds after you move away. The dot beside your own node number at the
   top also checks your own internet: four quick pings every 15 seconds (only while
-  the page is open) and the whole node's network traffic. Its color is the worst of
-  your links and that check. The color limits are a first proposal, not proven
+  the page is open) and the whole node's network traffic. From 1.7.28 its color is
+  that check only (a weak far-away link does not change it); each link has its own dot. The color limits are a first proposal, not proven
   against real audio.
   Known limitation: the check pings 1.1.1.1 over the node's normal route. On a node
   whose AllStar traffic takes a different path (for example a 44Net split-route
   setup) that can differ from the AllStar path. A later version is planned to follow
   the AllStar route and to name the connection in use (Wi-Fi, LAN, VPN).
+  From 1.7.28 every orange, red or gray box says why: the number and its limit, which
+  side measured it, what it does to the audio and where the cause likely is. A color
+  changes only after three readings in a row agree; until then the box also says what
+  the latest reading is. A gray box says exactly why it is gray.
   "Connected through" now also uses the node's own list of the stations behind each
   link, so stations the stats site does not know are placed too.
 
@@ -431,5 +435,5 @@ VERIFY YOUR COPY (optional)
   On the node:
     sha256sum install-connect-lookup.sh
   should print:
-    cc4144a74b12216044a035a4ba37914d54ea1a4408ed2f33f003418e47f70350
+    6a9c54c2a75fac2757210979631f1af79fab06bb37e60fabe52f1331a9ac3045
   You can also read the whole script in any text editor before running it.
