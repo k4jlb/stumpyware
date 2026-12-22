@@ -1,9 +1,9 @@
-# Maintainer notes (for K4JLB) - StumpyWare 1.7.28
+# Maintainer notes (for K4JLB) - StumpyWare 1.7.29
 
 Two parts: (A) how the program is built, (B) how to publish an update.
 Friends just download the new installer and run it again; it updates in place.
 
-## A. How StumpyWare 1.7.28 is put together
+## A. How StumpyWare 1.7.29 is put together
 
 **One file does everything.** `install-connect-lookup.sh` contains the web page, the
 background scripts and the service files. Running it writes them to the node. It keeps
@@ -171,6 +171,8 @@ these files. The installer only ever uses the node number its user types.
 **1.7.25.** CPU Temp: the panel still builds `#cl-temp` (text, 135/170 F colors) and hides it on a PC (`html:not([data-cl-ph]) header #cl-temp`); the page's `dress()` mirrors its text into `#cl-cpu`, a span appended to `#top` (order 6, right end, white night / dark day, orange from 135 F, red from 170 F; hidden on phone). `#sw-mark` stays in the panel page (CSS keys on `body:has(#sw-mark)`) but is clipped on a PC. Slash calls: names.sh `slashbase()` (one slash: `CALL/SUFFIX` with suffix A-Z, QRP, MM, AM or a digit gives CALL; `PREFIX/CALL` gives CALL; anything else gives nothing) and the page's `cs_key()` give the same key for people.txt / peopleloc.txt. Block and Unblock share `min-width:6.55em`. `.cl-lkt` left is anchored only on rows with a callsign link (td left + padding-left + the space after the link; last value kept when no such row), so a row changing its text cannot move it. Stop/Allow incoming: `incMark()` sets `inc-on` on `#blkStop` (red, `clpulse` fade) when stopped; Allow shows a check when allowed and "?" when unknown. State is only the last command sent (`/run/connect-lookup/incoming.txt`, tied to the Asterisk start time).
 
 **1.7.26.** Incoming state: `macro.sh blk_do` (INC) first reads `rpt stats @NODE@` (line "Incoming connections....: ENABLED|DISABLED", app_rpt `rpt_cli.c`; the flag `noincomingconns` is set by cop 49/50 and lives in memory only), then falls back to the last-command record (`incoming.txt` + Asterisk start time); `incMark()` shows "unknown" as allowed (check mark). Favorites sort: the panel PHP puts `data-s1` (node), `data-s2` (name), `data-s4` (location) on `td.nodeNum` (description = `data-fav-desc`); the panel JS `applyMain()` / `sortMain()` sort `#favs` rows by those keys (col 0 = list number), ties by list number, descending keeps ties in list order, arrows via `mainArrows()`, choice in `localStorage cl-favsort` ("2a" = column 2 ascending). The headings keep their `?fs=` hrefs (updated to the next direction) as a fallback. Rx% / LCnt sort is separate (`sortStats`) and clears the main arrow.
+
+**1.7.29.** `lq_hold()` (panel-ami.php) now keeps a run of readings: three in a row all worse (or all better) than the shown color change it (worse = the mildest of the three, better = the worst of the three; `sw` = that reading's reasons); a reading equal to the shown color resets; gray keeps the three-identical rule. `net_ping_start()` merges ping's stderr into the pipe (`2>&1`); an error such as "Network is unreachable" with no statistics is a red reading (sent 4, received 0, "the internet looks down"); anything else without statistics stays gray. Tests: `hold-t.php` (run by `reason-test.sh`), `net-test.sh` (internet-down case).
 
 **1.7.28.** Link dots (panel-ami.php): `lq_hold()` is the one place for the three-reading hold and keeps `sw` (the reasons of the reading that set the shown color); `lq_shown_why()` picks them. `lq_grade()` writes each reason as number + limit + side + audio effect + `lq_cause()` (from the own-internet check, read first in the loop and passed to `lq_update`). `lq_match()` pairs links that share an address by IN/OUT against the netstats `FirstMsg` (`fm`: Tx:NEW = OUT, Rx:NEW = IN) and returns a reason for every gray one. `lq_netstats()` returns null on "No such command" and `lq_update` then asks again after 5 s. `lq.own` = the own internet check only (`lq.worst` keeps the worst link for reference). Test: `reason-test.sh` in the test harness (12,000 random readings; fails if any orange/red/gray dot has no proper reason).
 

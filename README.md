@@ -154,7 +154,7 @@ curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connec
 ```
 
 Check the download is intact. It should print exactly this:
-`6a9c54c2a75fac2757210979631f1af79fab06bb37e60fabe52f1331a9ac3045`
+`e5e8b5fbe481c4766bd8566dfb477d4468a5666af96abb9715c25c7f76ace6cc`
 
 ```
 sha256sum install-connect-lookup.sh
@@ -179,6 +179,23 @@ stations connect.
 You can read the whole script in any text editor before running it. It
 contains no passwords and nothing that belongs to anyone else's node; your
 node number is the only thing that is filled in.
+
+## New in 1.7.29
+
+**Changed**
+- **A dot's color now follows the real trend.** Before, a color changed only after three identical readings in a row, so a link that kept flipping (orange, red, orange, red) stayed green forever, and one that flipped after red stayed red. Now the shown color changes after three readings in a row that are all worse (it shows the mildest of the three) or all better (it shows the worst of the three) than the shown color. A reading equal to the shown color starts the count again. Gray (no data) still needs three identical readings. The reasons shown always come from a reading that had the shown color, and the box text says when the color changes.
+- **When your own internet is fully down, the own dot is red with a plain reason** ("the internet looks down"). Before, the ping program printed only an error, so the dot went gray ("not measured"). A missing or blocked ping program stays gray with its reason.
+
+- A link that was red only because it was still connecting shows its real color at once when it is up (before: about 45 seconds late). After the page has been closed for more than 2 minutes, the old hold state, the old own-internet ping window and the old reconnect counts are dropped, so a reopened page never shows an old color and old reconnects are not counted as new. A link with no network numbers that keeps reconnecting is orange or red with the reconnect reason, not gray.
+- Popup wording: sentences in the own-internet box are joined with a space like the link box; a held color labels its reasons "reasons from when the color was set; the numbers above are the latest reading"; a link on a shared address whose line is missing says "the node lists no IAX line for this link yet (it shares the address X with link Y)".
+
+**Known, not changed:** one lost ping in 20 (5 %) turns the own dot orange for about 75 seconds; a network that blocks ping shows the own dot red; the link box is redrawn 10 times a second; the first reading after a start is shown at once.
+
+**Added / Taken away:** nothing.
+
+**Not changed:** the left side, the limits, the 15-second reading, the own-internet target (1.1.1.1 over the normal route; the known limitation stays).
+
+**Proven:** a simulation of the hold rule over many reading sequences, the 12,000-reading reason test, the dots in a fake node with a real browser, the own-internet test including an "internet down" case, fresh installs and updates from 1.7.28, 1.7.27, 1.7.26, 1.7.25, 1.7.19 and 1.7.11, and live on node 684973. **Not proven:** the limits against real audio, a Wi-Fi to LAN switch, real EchoLink with the module.
 
 ## New in 1.7.28
 
