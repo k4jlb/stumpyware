@@ -154,7 +154,7 @@ curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connec
 ```
 
 Check the download is intact. It should print exactly this:
-`11cdd5ce26d172a634a452bd72982e31b7d1d15369fc49ce4709dfe334c09a9f`
+`0775eca825a173d1b33c68c0e077c2e352c7ff1a36e60702ab870c1e03871def`
 
 ```
 sha256sum install-connect-lookup.sh
@@ -179,6 +179,14 @@ stations connect.
 You can read the whole script in any text editor before running it. It
 contains no passwords and nothing that belongs to anyone else's node; your
 node number is the only thing that is filled in.
+
+## New in 1.7.33
+
+**Changed (link dots):** two links to nodes behind the same internet address (for example two home nodes behind one router) are now told apart, so each gets its own dot instead of both staying gray. When several links or lines share an address, the node is asked read-only which node each line belongs to (`core show channels concise`: the called node on a line this node called, the calling node on a line that called us), then, for links this node called, which port that node is dialed on (`rpt lookup`, kept 10 minutes), then by who called as before. If it is still unclear, the dot stays gray with the reason. Nothing is sent over the air.
+
+**Added / Taken away:** nothing.
+
+**Known limits (not changed):** the list of stations behind a link comes from the node's `RPT_LINKS`, which AllStar refreshes only when a direct link keys, unkeys, connects or disconnects. No AllStar frame names the talker behind a hub. Not proven on a real node yet: the real case needs the two links to one address on a live node (VPS 684972); it is proven only in the sandbox with the two real lines copied from 684972.
 
 ## New in 1.7.32
 

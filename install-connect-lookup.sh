@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.7.32"
+VERSION="1.7.33"
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
 CUSTOM=/etc/asterisk/custom
@@ -5987,7 +5987,47 @@ function lq_netstats($fp) {
     return $rows;
 }
 
-// which netstats line belongs to which link: by IP address only when exactly as many lines carry that address as links use it
+// 1.7.33: several links (or lines) on one address, for example two home nodes behind one router: ask Asterisk which node each line belongs to. Read-only and only in that case.
+// "core show channels concise" names the called node on a line this node called (the extension, set by app_rpt) and the calling node on a line that called us (the caller number, which
+// is also what app_rpt itself goes by). Where that does not name a link this node called, "rpt lookup" gives the port that node listens on (kept 10 minutes).
+function lq_ident($fp, array &$links, array &$rows): void {
+    static $ports = [];
+    $byip = [];
+    foreach ($links as $n => $L) if (filter_var((string)($L['ip'] ?? ''), FILTER_VALIDATE_IP)) $byip[$L['ip']][] = (string)$n;
+    $need = [];
+    foreach ($byip as $ip => $ns) {
+        $hit = 0; foreach ($rows as $row) if (lq_on_ip($row['ch'], (string)$ip)) $hit++;
+        if ($hit > 0 && (count($ns) > 1 || $hit > 1)) $need[$ip] = $ns;
+    }
+    if (!$need) return;
+    $r = ami_req($fp, ['Action: Command', 'Command: core show channels concise']);
+    $ch = [];
+    if (is_array($r)) foreach ($r as $l) {
+        if (strpos($l, 'Output: ') === 0) $l = substr($l, 8);
+        $f = explode('!', $l);
+        if (count($f) >= 14 && strncmp($f[0], 'IAX2/', 5) === 0) $ch[] = [$f[0], $f[2], $f[7]];
+    }
+    foreach ($rows as $i => $row) {
+        // netstats cuts the name off at 25 characters: a line is named only when exactly one channel fits it
+        $fit = []; foreach ($ch as $c) if (substr($c[0], 0, 25) === $row['ch']) $fit[] = $c;
+        if (count($fit) !== 1) continue;
+        $w = $row['fm'] === 'OUT' ? $fit[0][1] : ($row['fm'] === 'IN' ? $fit[0][2] : '');
+        if (preg_match('/^[1-9][0-9]{3,6}$/', $w) && $w !== (string)NODE) $rows[$i]['who'] = $w;
+    }
+    $named = []; foreach ($rows as $row) if (isset($row['who'])) $named[$row['who']] = true;
+    foreach ($need as $ip => $ns) foreach ($ns as $n) {
+        if (isset($named[$n]) || !preg_match('/^[1-9][0-9]{3,6}$/', $n) || strtoupper((string)($links[$n]['dir'] ?? '')) !== 'OUT') continue;
+        if (!isset($ports[$n]) || time() - $ports[$n][0] > 600) {
+            $p = 0; $r = ami_req($fp, ['Action: Command', 'Command: rpt lookup ' . $n]);
+            if (is_array($r)) foreach ($r as $l) if (preg_match('#@([0-9.]+):([0-9]{1,5})/' . $n . '(?![0-9])#', $l, $m) && $m[1] === (string)$ip) $p = (int)$m[2];
+            $ports[$n] = [time(), $p];
+        }
+        if ($ports[$n][1] > 0) $links[$n]['port'] = $ports[$n][1];
+    }
+}
+function lq_on_ip(string $ch, string $ip, int $port = 0): bool { return (bool)preg_match('/(?<![0-9.])' . preg_quote($ip, '/') . ($port ? ':' . $port . '(?![0-9])/' : '(?![0-9.])/'), $ch); }
+
+// which netstats line belongs to which link: by IP address when one line and one link carry it; several on one address: by the node or port lq_ident() found, then by who called
 function lq_match(array $links, array $rows, ?array &$why = null): array {
     $why = [];
     $byip = [];
@@ -5999,16 +6039,28 @@ function lq_match(array $links, array $rows, ?array &$why = null): array {
     $out = [];
     foreach ($byip as $ip => $ns) {
         $hit = [];
-        foreach ($rows as $row) if (preg_match('/(?<![0-9.])' . preg_quote($ip, '/') . '(?![0-9.])/', $row['ch'])) $hit[] = $row;
+        foreach ($rows as $row) if (lq_on_ip($row['ch'], (string)$ip)) $hit[] = $row;
         if (!$hit) { foreach ($ns as $n) $why[$n] = 'the node lists no IAX line for ' . $ip . ' (not an IAX link, or the line is not there yet)'; continue; }
         if (count($hit) === 1 && count($ns) === 1) { $out[$ns[0]] = $hit[0]; continue; }
-        // 1.7.28-rc1: several links (or lines) on one address (two nodes behind one router): tell them apart by who called, from the link's IN / OUT and the line's FirstMsg
+        // 1.7.33: first the lines whose node is known, then the lines to the port a called node listens on; a line is used once
+        $all = $ns; $nhit = count($hit);
+        foreach ($ns as $k => $n) {
+            $rs = []; foreach ($hit as $i => $row) if (($row['who'] ?? '') === $n && $row['fm'] === strtoupper((string)($links[$n]['dir'] ?? ''))) $rs[] = $i;
+            if (count($rs) === 1) { $out[$n] = $hit[$rs[0]]; unset($hit[$rs[0]], $ns[$k]); }
+        }
+        foreach ($ns as $k => $n) {
+            $p = (int)($links[$n]['port'] ?? 0); if (!$p) continue;
+            $same = 0; foreach ($ns as $m2) if ((int)($links[$m2]['port'] ?? 0) === $p) $same++;
+            $rs = []; foreach ($hit as $i => $row) if (!isset($row['who']) && $row['fm'] === 'OUT' && lq_on_ip($row['ch'], (string)$ip, $p)) $rs[] = $i;
+            if ($same === 1 && count($rs) === 1) { $out[$n] = $hit[$rs[0]]; unset($hit[$rs[0]], $ns[$k]); }
+        }
+        // 1.7.28-rc1: what is left: tell the lines apart by who called, from the link's IN / OUT and the line's FirstMsg (never a line known to be another node's)
         foreach ($ns as $n) {
             $d = strtoupper((string)($links[$n]['dir'] ?? ''));
             $same = 0; foreach ($ns as $m2) if (strtoupper((string)($links[$m2]['dir'] ?? '')) === $d) $same++;
-            $rs = []; foreach ($hit as $row) if ($row['fm'] === $d && $d !== '') $rs[] = $row;
+            $rs = []; foreach ($hit as $row) if ($row['fm'] === $d && $d !== '' && ($row['who'] ?? $n) === $n) $rs[] = $row;
             if ($same === 1 && count($rs) === 1) $out[$n] = $rs[0];
-            else $why[$n] = count($ns) > 1 ? (count($hit) < count($ns) ? 'the node lists no IAX line for this link yet (it shares the address ' . $ip . ' with link ' . implode(' and ', array_diff($ns, [$n])) . ')' : 'links ' . implode(' and ', $ns) . ' share the address ' . $ip . ' and the node cannot tell their lines apart') : 'the node lists ' . count($hit) . ' IAX lines for ' . $ip . ' and this link cannot be told from them';
+            else $why[$n] = count($all) > 1 ? ($nhit < count($all) ? 'the node lists no IAX line for this link yet (it shares the address ' . $ip . ' with link ' . implode(' and ', array_diff($all, [$n])) . ')' : 'links ' . implode(' and ', $all) . ' share the address ' . $ip . ' and the node cannot tell their lines apart') : 'the node lists ' . $nhit . ' IAX lines for ' . $ip . ' and this link cannot be told from them';
         }
     }
     foreach ($links as $n => $L) {
@@ -6112,6 +6164,7 @@ function lq_update($fp, array $links, ?string $ownG = null): array {
     $rows = lq_netstats($fp);
     $ok = $rows !== null;
     if (!$ok) $LQ['at'] = $now - LQ_EVERY + 5;   // 1.7.28-rc1: no answer (for example right after a start): ask again in 5 seconds, not 15
+    if ($ok) lq_ident($fp, $ls, $rows);   // 1.7.33
     $mwhy = []; $match = $ok ? lq_match($ls, $rows, $mwhy) : [];
     $out = [];
     foreach ($ls as $n => $L) {
