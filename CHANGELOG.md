@@ -3,6 +3,10 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-22 (version 1.7.33)
+- Changed (link dots): two links to nodes behind the same internet address (for example two home nodes behind one router) are now told apart, so each gets its own dot instead of both staying gray. When several links or lines share an address, the node is asked read-only which node each line belongs to (`core show channels concise`: the called node on a line this node called, the calling node on a line that called us), then, for links this node called, which port that node is dialed on (`rpt lookup`, kept 10 minutes), then by who called as before. If it is still unclear, the dot stays gray with the reason. Nothing is sent over the air.
+- Added / Taken away: nothing.
+
 ## 2026-12-22 (version 1.7.32)
 - Changed: the own-internet ping now runs under `timeout -k 1 11`, so a ping that hangs can never outlive 11 seconds (before, the node stopped the wrapper at 14 s but the ping itself could keep running).
 - Changed: the health-dot pop-up now stays 15 seconds (it was 10): on a computer 15 seconds after the mouse leaves it, on a phone 15 seconds after the tap. On a phone, a tap, drag or scroll inside the box restarts the 15 seconds, so a long text can be read. The dot colors and their 3-reading rule are not changed.
