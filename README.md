@@ -154,7 +154,7 @@ curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connec
 ```
 
 Check the download is intact. It should print exactly this:
-`cc4144a74b12216044a035a4ba37914d54ea1a4408ed2f33f003418e47f70350`
+`6a9c54c2a75fac2757210979631f1af79fab06bb37e60fabe52f1331a9ac3045`
 
 ```
 sha256sum install-connect-lookup.sh
@@ -179,6 +179,24 @@ stations connect.
 You can read the whole script in any text editor before running it. It
 contains no passwords and nothing that belongs to anyone else's node; your
 node number is the only thing that is filled in.
+
+## New in 1.7.28
+
+**Added**
+- Every orange, red or gray dot now says **why**, in plain words: the number and its limit, which side measured it (what we receive here, or what the far end reports), what it does to the audio (delayed, choppy, gaps), and where the cause likely is, using your own internet check ("your own internet reads good, so the cause is likely the far node, its connection, or the path to it"). A color is only changed after three readings in a row agree; while it is held, the box keeps the reasons of the reading that set the color and also says what the latest reading is.
+- The gray box says exactly why it is gray: not an IAX link (an EchoLink, web or app link), the address is shared by two links, the node lists no line for that address, or the line has no numbers (jitter buffer off).
+
+**Changed**
+- **The dot beside your own node number now shows only your own internet check.** Before, it showed the worst of all links and the pings, so one weak far-away link turned it red although your own internet was perfect. Each link keeps its own dot. The own dot is gray when the pings are not measured.
+- Two links on the same address (for example two nodes behind one router) are told apart by who called, the link's IN or OUT against the line's first message (Tx:NEW or Rx:NEW), so both get a dot. A link stays gray only if it still cannot be told apart.
+- If the node does not answer the IAX statistics command (for example for a moment right after a start), the dots say so and ask again after 5 seconds, not 15.
+
+**Taken away**
+- Nothing.
+
+**Not changed:** the left side, the limits (round trip 150 / 300 ms, lost packets 1 / 5 %, jitter 30 / 80 ms, reconnects), the three-reading hold, the reading every 15 seconds, and the own-internet ping target (1.1.1.1 over the normal route; the known limitation of 1.7.27 stays).
+
+**Proven:** in a fake node with a real browser (dots, reasons, held colors, gray reasons, phone), a random test of 12,000 readings that fails if any orange, red or gray dot has no reason, the real 684972 data (two links behind one address), fresh installs and updates from 1.7.27, 1.7.26, 1.7.25, 1.7.19 and 1.7.11, and live on node 684973. **Not proven:** the thresholds against real audio, a Wi-Fi to LAN switch, real EchoLink with the module.
 
 ## New in 1.7.27
 
