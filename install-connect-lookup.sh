@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.7.33"
+VERSION="1.7.34"
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
 CUSTOM=/etc/asterisk/custom
@@ -427,6 +427,7 @@ while true; do
       if [[ $m =~ ^[0-9]+$ ]] && [ $((now - m)) -lt $wt ]; then continue; fi
       m429=$(stat -c %Y $R/stats-429 2>/dev/null) || m429=0; [ $((now - m429)) -lt 60 ] && break   # 1.7.27: the stats site said "slow down" a moment ago
       [ $NA -ge 5 ] && break
+      /usr/bin/php /etc/asterisk/custom/topology.php --slot; [ $? = 1 ] && break   # 1.7.34: out of questions for this minute; asked again on a later pass
       NA=$((NA + 1)); sleep 1
       r=$(curl -s -m 8 -A ConnectLookup/1 -H "Accept: application/json" -w '\n%{http_code}' "https://stats.allstarlink.org/api/stats/$n")
       hc=${r##*$'\n'}; res=NONE; c=
@@ -955,13 +956,46 @@ $CACHE = (is_dir($RUN) && is_writable($RUN)) ? "$RUN/stats-cache" : "$D/stats-ca
 $CACHE_MAX_FILES = 300;        // saved answers kept at most (the oldest go first) ...
 $CACHE_MAX_BYTES = 5000000;    // ... and at most about 5 MB in all
 $BASE = getenv('CL_STATS_BASE') ?: 'https://stats.allstarlink.org/api/stats/';
-$OK_TTL = 120;        // reuse a good answer this many seconds
+$OK_TTL = 120;        // a good answer older than this is refreshed, after everything not known yet has been asked
+$USE_TTL = 300;       // ... and until then it is still used (the limit is small, so stations not known yet come first)
+$NONE_TTL = 600;      // a node the stats site has nothing on is asked again after this long
 $FAIL_TTL = 45;       // do not retry a failed lookup for this long
 $MAX_FETCH = 12;      // network lookups per run (the feed allows 30 a minute; 1.7.7: was 8, too few to reach stations several hops out)
 $PAUSE_US = 2200000;  // pause between lookups
 $MAX_DEPTH = 8;
 $REMEMBER_FOR = 900;  // a route is remembered this many seconds after the stats feed last showed it (15 minutes) ...
 $REMEMBER_MAX = 100;  // ... for at most this many stations
+
+// 1.7.34: the stats site allows about 30 questions a minute from one internet address, for every node behind it together. Each side of StumpyWare keeps its own
+// count of the last minute (the page: asks-fav, written by the web user; topology.php and live.sh: asks-topo, written by the asterisk user) and its own limit.
+// Limits: 10 for the page and 5 for the rest, or the two numbers in /var/lib/connect-lookup/stats-rate.txt (for example "20 6") on a node that has an internet
+// address to itself. If the count file cannot be used, the question is allowed, as before 1.7.34 (a refusal from the site still pauses everything for a minute).
+function stats_rate(int $which): int {
+    $r = [10, 5];
+    if (preg_match('/^\s*(\d{1,2})[\s,]+(\d{1,2})\s*$/', (string)@file_get_contents(getenv('CL_STATSRATE') ?: '/var/lib/connect-lookup/stats-rate.txt', false, null, 0, 40), $m)
+        && $m[1] >= 1 && $m[2] >= 1 && $m[1] + $m[2] <= 28) $r = [(int)$m[1], (int)$m[2]];
+    return $r[$which];
+}
+function stats_slot(string $f, int $max): bool {
+    $h = @fopen($f, 'c+');
+    if (!$h || !flock($h, LOCK_EX)) return true;
+    $now = microtime(true);
+    $a = array_filter(array_map('floatval', explode(' ', (string)stream_get_contents($h))), fn($t) => $t > $now - 61 && $t <= $now + 1);
+    $ok = count($a) < $max;
+    if ($ok) { $a[] = $now; ftruncate($h, 0); rewind($h); fwrite($h, implode(' ', array_map(fn($t) => sprintf('%.2F', $t), $a))); }
+    fclose($h);
+    return $ok;
+}
+function topo_slot(): bool {
+    global $CACHE;
+    $R = dirname($CACHE);
+    clearstatcache();
+    // either side's refusal pauses both (fstats-pause is the page's mark, stats-429 is ours)
+    foreach (["$R/stats-429", getenv('CL_FSPAUSE') ?: '/run/connect-lookup-panel/fstats-pause'] as $p) if (time() - (int)@filemtime($p) < 60) return false;
+    return stats_slot("$R/asks-topo", stats_rate(1));
+}
+// live.sh asks this before each of its own lookups, so they come out of the same limit: exit code 0 = go ahead
+if (($argv[1] ?? '') === '--slot') exit(topo_slot() ? 0 : 1);
 
 if ($LOCAL === '') { fwrite(STDERR, "usage: topology.php <node>\n"); exit(1); }
 
@@ -1001,39 +1035,65 @@ foreach (array_keys($wanted) as $n) {
 // rows found on the previous run, kept when a lookup cannot be made right now
 $prev = [];
 foreach (($old['display_nodes'] ?? []) as $r) {
+    if (!empty($r['inferred'])) continue;   // worked out again each time (below)
     if (isset($r['node'], $r['direct_node']) && isset($wanted[(string)$r['node']]) && isset($direct[(string)$r['direct_node']])) {
         $prev[(string)$r['node']] = $r;
     }
 }
 
-// a node that just appeared and is not placed yet: do not trust answers older than a few seconds
-$fast = false;
-foreach (array_keys($wanted) as $n) {
-    if (!isset($prev[(string)$n]) && time() - $seenAt[(string)$n] < 300) { $fast = true; break; }
+// a public AllStarLink node: the only kind the stats site can answer about (not EchoLink, apps or phones, or private nodes)
+function public_node(string $n): bool { return ctype_digit($n) && (int)$n >= 2000 && (int)$n < 2000000; }
+// who is behind which direct link by this node's own list (links.txt): the same rules as own_groups() on the page
+function own_groups(array $direct): array {
+    $k = fresh('keyed.txt'); $f = fresh('links.txt');
+    clearstatcache();
+    if (!$direct || time() - (int)@filemtime($k) > 10) return [];
+    $ln = is_readable($f) ? (file($f, FILE_IGNORE_NEW_LINES) ?: []) : [];
+    if (count($ln) < 2 || !preg_match('/^[0-9]+(,[A-Za-z][A-Za-z0-9-]*)+$/', $ln[0]) || !preg_match('/^[A-Za-z0-9-]+(,[A-Za-z0-9-]+)*$/', $ln[1])) return [];
+    $exp = explode(',', $ln[1]); $names = [];
+    foreach (array_slice(explode(',', $ln[0]), 1) as $t) { $n = substr($t, 1); if ($n !== '' && !preg_match('/^0+$/', $n)) $names[] = $n; }
+    $cnt = array_count_values($names);
+    foreach ($exp as $h) { if (!isset($direct[$h]) || ($cnt[$h] ?? 0) !== 1) return []; }
+    $p = 0; $g = null; $res = []; $dup = [];
+    foreach ($names as $n) {
+        $i = array_search($n, $exp, true);
+        if ($i !== false) { if ($i < $p) return []; $p = $i + 1; $g = $n; continue; }
+        if ($g === null) continue;
+        if (isset($res[$n]) && $res[$n] !== $g) $dup[$n] = true; else $res[$n] = $g;
+    }
+    return array_diff_key($res, $dup);
 }
-if ($fast) $OK_TTL = 8;
+$group = own_groups($direct);
+// stations that just appeared and that neither our own list nor an earlier run places: asked about first, and again every 30 seconds for 5 minutes
+$newcomers = [];
+foreach (array_keys($wanted) as $n) {
+    $n = (string)$n;
+    if (public_node($n) && !isset($prev[$n]) && !isset($group[$n]) && time() - $seenAt[$n] < 300) $newcomers[] = $n;
+}
 
 $fetches = 0;
 $got = [];   // the stats answers used in this run (from the cache or the feed), by node: read again for the owners' callsigns below
-function get_stats(string $node): ?array {
-    $c = get_stats1($node);
+function get_stats(string $node, int $ttl = 0): ?array {
+    $c = get_stats1($node, $ttl ?: $GLOBALS['USE_TTL']);
     if ($c !== null) $GLOBALS['got'][$node] = $c;
     return $c;
 }
-function get_stats1(string $node): ?array {
-    global $CACHE, $BASE, $OK_TTL, $FAIL_TTL, $MAX_FETCH, $PAUSE_US, $fetches;
+function get_stats1(string $node, int $ttl): ?array {
+    global $CACHE, $BASE, $FAIL_TTL, $NONE_TTL, $MAX_FETCH, $PAUSE_US, $fetches;
+    if (!public_node($node)) return null;   // 1.7.34: never asked
     $cf = "$CACHE/" . preg_replace('/[^0-9A-Za-z_-]/', '_', $node) . '.json';
     $c = is_readable($cf) ? json_decode((string)@file_get_contents($cf), true) : null;
     if (is_array($c)) {
         $age = time() - (int)($c['ts'] ?? 0);
-        if (!empty($c['ok']) && $age < $OK_TTL) return $c;
-        if (empty($c['ok']) && $age < $FAIL_TTL) return null;
+        if (!empty($c['ok']) && $age < $ttl) return $c;
+        if (empty($c['ok']) && $age < (empty($c['none']) ? $FAIL_TTL : $NONE_TTL)) return null;
     }
     // 1.7.27: when the stats site has said "slow down" (429), nothing on this node asks it for 60 seconds (one pause, instead of trying again every 45 seconds); the older good answer is used meanwhile
     $p429 = dirname($CACHE) . '/stats-429';
     clearstatcache(true, $p429);
     if (time() - (int)@filemtime($p429) < 60) return is_array($c) && !empty($c['ok']) ? $c : null;
     if ($fetches >= $MAX_FETCH) return is_array($c) && !empty($c['ok']) ? $c : null;  // out of budget: use older answer if any
+    if (!topo_slot()) return is_array($c) && !empty($c['ok']) ? $c : null;            // 1.7.34: out of questions for this minute
     if ($fetches > 0) usleep($PAUSE_US);
     $fetches++;
     // 1.7.17-rc2: some nodes (a USB network adapter, for example) can finish an old-style (TLS 1.2) secure connection to the stats site but stall
@@ -1064,7 +1124,7 @@ function get_stats1(string $node): ?array {
     $j = $code === 200 ? json_decode($body, true) : null;
     $data = is_array($j) ? ($j['stats']['data'] ?? null) : null;
     if (!is_array($data)) {
-        @file_put_contents($cf, json_encode(['ts' => time(), 'ok' => false]));
+        @file_put_contents($cf, json_encode(['ts' => time(), 'ok' => false, 'none' => $code === 404 || ($code === 200 && is_array($j))]));
         return null;
     }
     $entries = [];
@@ -1095,6 +1155,23 @@ function get_stats1(string $node): ?array {
     $c = ['ts' => time(), 'ok' => true, 'entries' => $entries, 'links' => $links, 'modes' => $modes, 'posted' => (int)($data['time'] ?? 0), 'self' => $self];
     @file_put_contents($cf, json_encode($c));
     return $c;
+}
+
+// 1.7.34: a newcomer is asked about itself: its own record says who it is linked to (one question, instead of walking out from every link). It is placed only when
+// everything it names that we can place is behind the same direct link; a report older than 3 minutes is not used.
+$placed = [];
+foreach ($newcomers as $n) {
+    $s = get_stats($n, 30);
+    if ($s === null || abs(time() - (int)($s['posted'] ?? 0)) > 180) continue;
+    $to = [];
+    foreach ($s['links'] as $l) {
+        $d = isset($direct[$l]) ? $l : ($group[$l] ?? ($prev[$l]['direct_node'] ?? null));
+        if ($d !== null && isset($direct[$d])) $to[(string)$d] = $to[(string)$d] ?? (string)$l;
+    }
+    if (count($to) !== 1) continue;
+    $d = (string)array_key_first($to);
+    $placed[$n] = ['node' => $n, 'direct_node' => $d, 'parent_node' => $to[$d], 'depth' => $to[$d] === $d ? 1 : 2,
+        'callsign' => (string)($s['self']['call'] ?? ''), 'description' => '', 'location' => '', 'confirmed_at' => (int)$s['ts']];
 }
 
 $rows = [];
@@ -1144,9 +1221,23 @@ foreach ($listenTo as $d => $to) {
 $unresolved = [];
 foreach (array_keys($wanted) as $n) {
     if (isset($rows[$n])) continue;
+    if (isset($placed[$n])) { $rows[$n] = $placed[$n]; continue; }
     if (isset($prev[$n])) { $rows[$n] = $prev[$n]; continue; }
     $unresolved[] = (string)$n;
 }
+// 1.7.34: with exactly one direct link, every station behind us comes through it (EchoLink and app users too). No question needed. Only while both lists are fresh.
+clearstatcache();
+if (count($direct) === 1 && time() - (int)@filemtime(fresh('direct.txt')) < 15 && time() - (int)@filemtime(fresh('live.txt')) < 15) {
+    $d = (string)array_key_first($direct);
+    foreach ($unresolved as $n) $rows[$n] = ['node' => $n, 'direct_node' => $d, 'parent_node' => $d, 'depth' => 1, 'callsign' => '', 'description' => '', 'location' => '',
+        'confirmed_at' => time(), 'inferred' => true];
+    $unresolved = [];
+}
+// questions left over this minute refresh the oldest answers used above, for the next run
+$ages = [];
+foreach ($got as $n => $c) if (time() - (int)$c['ts'] >= $OK_TTL) $ages[(string)$n] = (int)$c['ts'];
+asort($ages);
+foreach (array_keys($ages) as $n) { $f0 = $fetches; get_stats((string)$n, $OK_TTL); if ($fetches === $f0) break; }
 
 // routes remembered for a short while, for stations that are not placed this time: for example just after this node
 // restarts, while the live and direct lists fill up again. They are kept apart from the rows above, only to show the
@@ -1155,7 +1246,7 @@ foreach (array_keys($wanted) as $n) {
 $remembered = [];
 foreach ([$old['display_nodes'] ?? [], $old['remembered_routes'] ?? []] as $list) {
     foreach ((is_array($list) ? $list : []) as $r) {
-        if (!is_array($r) || !isset($r['node'], $r['direct_node'])) continue;
+        if (!is_array($r) || !isset($r['node'], $r['direct_node']) || !empty($r['inferred'])) continue;
         $n = (string)$r['node'];
         $age = time() - (int)($r['confirmed_at'] ?? 0);
         if (isset($rows[$n]) || isset($direct[$n]) || $n === $LOCAL || isset($remembered[$n]) || $age > $REMEMBER_FOR || $age < -60) continue;
@@ -3274,7 +3365,7 @@ function poll(){
     var x = p.ownerDocument, r = lqRec(d, k), day = p.className.indexOf('day') >= 0, C = day ? LQCOLD : LQCOL;
     p.textContent = '';
     var t = x.createElement('b'); t.className = 't'; p.appendChild(t);
-    if (!r) { t.textContent = 'Link quality: no data yet'; var w0 = x.createElement('div'); w0.textContent = 'Waiting for the first reading (about 15 seconds).'; p.appendChild(w0); return; }
+    if (!r) { t.textContent = 'Link quality: no data yet'; var w0 = x.createElement('div'); w0.textContent = 'Waiting for the first reading (about 20 seconds).'; p.appendChild(w0); return; }
     var q = r.q || null, ft = x.createElement('div'); ft.className = 'ft';
     if (r.own) {
       t.textContent = 'Your node ' + (window.CL_NODE || '') + ': ' + LQWORD[r.g]; t.style.color = C[r.g];
@@ -3298,13 +3389,18 @@ function poll(){
       var wy = x.createElement('div'); wy.className = 'wy';
       // 1.7.28-rc1: the color above is ONLY the node's own internet result; the links keep their own dots
       wy.textContent = !(nt && nt.ok) ? 'Your own internet could not be measured now, so this dot stays gray. Each link has its own dot.' : nt.g === 'n' ? 'Pings are blocked on this network, so your own internet cannot be measured here and this dot stays gray. Each link has its own dot.' : (nb ? 'Your own internet connection looks weak.' : 'Your own internet reads good.') + (bad ? ' ' + bad + (bad === 1 ? ' link reads' : ' links read') + ' weak (see its own dot). A weak link usually means the far end or the path to it, not your own internet.' : '');
-      p.appendChild(wy); ft.textContent = 'The color is your own internet result only; each link has its own dot. One lost ping in 20 is ignored (2 or 3 lost = shaky, 4 or more = bad). Pings go from this node to a public server (not AllStar); the traffic is the whole node, not only AllStar. The limits are a first proposal. Updated about every 15 seconds.'; p.appendChild(ft); return;
+      p.appendChild(wy); ft.textContent = 'The color is your own internet result only; each link has its own dot. One lost ping in 20 is ignored (2 or 3 lost = shaky, 4 or more = bad). Pings go from this node to a public server (not AllStar); the traffic is the whole node, not only AllStar. A round trip over 800 ms or a spread over 30 ms = shaky. Updated about every 15 seconds.'; p.appendChild(ft); return;
     }
     t.textContent = k + ': ' + LQWORD[r.g]; t.style.color = C[r.g];
     if (typeof r.rtt === 'number') {
-      lqRow(p, 'Round trip', r.fresh ? 'not measured yet (just connected)' : lqNum(r.rtt, ' ms'));
-      lqRow(p, 'Jitter (we / they receive)', lqNum(r.jl, ' ms') + ' / ' + lqNum(r.jr, ' ms'));
-      lqRow(p, 'Lost packets (we / they receive)', lqNum(r.ll, ' %') + ' / ' + lqNum(r.lr, ' %'));
+      // 1.7.34: say what each number is, "not measured" instead of a false 0, and how old the loss and spread numbers are
+      var hv = function (h, v, u) { return h ? lqNum(v, u) : 'none yet'; };   // none yet = that side has measured no audio
+      var ag = function (h, a) { return !h ? '-' : typeof a !== 'number' ? 'unknown' : a < 60 ? '<1 min' : a < 3600 ? Math.floor(a / 60) + ' min' : 'over 1 h'; };
+      lqRow(p, 'Round trip (one ping)', r.fresh ? 'not measured yet (just connected)' : lqNum(r.rtt, ' ms'));
+      lqRow(p, 'One-way delay, about', lqNum(r.wl, '') + ' / ' + lqNum(r.wr, ' ms'));
+      lqRow(p, 'Lost packets (we / they receive)', hv(r.hl, r.ll, '') + ' / ' + hv(r.hr, r.lr, ' %'));
+      lqRow(p, 'Jitter (arrival spread)', hv(r.hl, r.jl, '') + ' / ' + hv(r.hr, r.jr, ' ms'));
+      lqRow(p, 'Last audio measured', ag(r.hl, r.al) + ' / ' + ag(r.hr, r.ar));
       lqRow(p, 'Packets received (we / they)', lqNum(r.kl, 'k') + ' / ' + lqNum(r.kr, 'k'));
     }
     if (typeof r.rc === 'number') lqRow(p, 'Reconnected', r.rc + ' since linked, ' + (r.rcr || 0) + ' in 30 min');
@@ -3312,13 +3408,13 @@ function poll(){
     var wy2 = x.createElement('div'); wy2.className = 'wy';
     // 1.7.28-rc1: every non-green dot says what is wrong in plain words: the number, its limit, which side measured it, what it does to the audio and where the problem likely is
     var cap = LQWORD[r.g].charAt(0).toUpperCase() + LQWORD[r.g].slice(1);
-    if (r.g === 'g') wy2.textContent = r.now && r.now !== 'g' ? 'Good.' : 'Good: no number is over its limit.';
+    if (r.g === 'g') wy2.textContent = r.now && r.now !== 'g' ? 'Good.' : 'Good: measured in both directions, and no number is over its limit.';
     else if (r.g === 'n') wy2.textContent = ((r.why || [])[0] || 'no data');
     else { wy2.textContent = cap + (r.now && r.now !== r.g ? ' because (reasons from when the color was set; the numbers above are the latest reading):' : ' because:'); ((r.why || []).length ? r.why : ['an earlier reading was worse']).forEach(function (t) { var d2 = x.createElement('div'); d2.textContent = '- ' + t; wy2.appendChild(d2); }); }
-    if (r.now && r.now !== r.g && LQWORD[r.now]) { var d3 = x.createElement('div'); d3.textContent = 'The latest reading is ' + LQWORD[r.now] + ((r.nw || []).length && r.now !== 'g' && r.now !== 'n' ? ': ' + r.nw.join(' ') : '.') + ' The color changes when 3 of the last 5 readings are worse, or the last 3 in a row are all better, than the shown color. A red that came only from nothing answering clears at the first good reading.'; wy2.appendChild(d3); }
+    if (r.now && r.now !== r.g && LQWORD[r.now]) { var d3 = x.createElement('div'); d3.textContent = 'The latest reading is ' + LQWORD[r.now] + ((r.nw || []).length && r.now !== 'g' && r.now !== 'n' ? ': ' + r.nw.join(' ') : '.') + ' Lost packets, spread and reconnects show at once; the color gets better after 3 better readings in a row.'; wy2.appendChild(d3); }
     wy2.style.color = r.g === 'g' || r.g === 'n' ? '' : C[r.g];
     p.appendChild(wy2);
-    ft.textContent = 'Packet counts only: the node does not report kilobits per second. Updated about every 15 seconds.'; p.appendChild(ft);
+    ft.textContent = 'Shaky: 1 % lost (AllStarLink manual: should be zero), 100 ms jitter (Cisco), over 400 ms one way (ITU), 1 reconnect. Bad: 5 % lost (ITU), 3 reconnects. AllStarLink gives no limit for jitter or delay.'; p.appendChild(ft);
   }
   var lqTm = 0, LQ_STAY = 15000;   // 1.7.27-rc3: the box opens when the mouse is on the dot, stays while the mouse is on the dot or in the box, and closes by itself 15 seconds after the mouse leaves both (1.7.32: 15, was 10)
   function lqHover(){ try { return !!(window.matchMedia && window.matchMedia('(hover: hover)').matches); } catch (e) { return false; } }
@@ -5098,6 +5194,26 @@ function same_site() {
     return true;
 }
 
+// 1.7.34: the stats site allows about 30 questions a minute from one internet address, for every node behind it together. Each side of StumpyWare keeps its own
+// count of the last minute (the page: asks-fav, written by the web user; topology.php and live.sh: asks-topo, written by the asterisk user) and its own limit.
+// Limits: 10 for the page and 5 for the rest, or the two numbers in /var/lib/connect-lookup/stats-rate.txt (for example "20 6") on a node that has an internet
+// address to itself. If the count file cannot be used, the question is allowed, as before 1.7.34 (a refusal from the site still pauses everything for a minute).
+function stats_rate(int $which): int {
+    $r = [10, 5];
+    if (preg_match('/^\s*(\d{1,2})[\s,]+(\d{1,2})\s*$/', (string)@file_get_contents(getenv('CL_STATSRATE') ?: '/var/lib/connect-lookup/stats-rate.txt', false, null, 0, 40), $m)
+        && $m[1] >= 1 && $m[2] >= 1 && $m[1] + $m[2] <= 28) $r = [(int)$m[1], (int)$m[2]];
+    return $r[$which];
+}
+function stats_slot(string $f, int $max): bool {
+    $h = @fopen($f, 'c+');
+    if (!$h || !flock($h, LOCK_EX)) return true;
+    $now = microtime(true);
+    $a = array_filter(array_map('floatval', explode(' ', (string)stream_get_contents($h))), fn($t) => $t > $now - 61 && $t <= $now + 1);
+    $ok = count($a) < $max;
+    if ($ok) { $a[] = $now; ftruncate($h, 0); rewind($h); fwrite($h, implode(' ', array_map(fn($t) => sprintf('%.2F', $t), $a))); }
+    fclose($h);
+    return $ok;
+}
 if (isset($_GET['fstats'])) {
     // ASL stats for one favorite (the Rx% and # Links columns, and the activity color of the # column), asked by the page one favorite at a time
     header('Content-Type: application/json'); header('Cache-Control: no-store');
@@ -5111,9 +5227,13 @@ if (isset($_GET['fstats'])) {
     // rc7: every reused answer says how old it is ('age', seconds), so the page counts the red fade from when the answer was really fetched, not from when it was shown again
     if (is_array($old) && isset($old['stats']) && $age < 60) { $old['stats']['age'] = $age; echo json_encode($old); exit; }
     $code = 0; $raw = false;
-    // after the stats site failed to answer, nobody on this node asks it again for 60 s (gentle on the site)
+    // after the stats site says "slow down" (429) to the page or to the node's own lookups, nobody on this node asks it again for 60 s. 1.7.34: only then (one slow answer
+    // for one node no longer stops the others), and a favorite that has to wait is reported as 429, so the page keeps its place in the list instead of skipping it
     $pause = RUN . '/fstats-pause';
-    $urls = (time() - (int)@filemtime($pause) < 60) ? [] : (getenv('CL_STATSURL') ? [getenv('CL_STATSURL')] : ['https://stats.allstarlink.org/api/stats/', 'http://stats.allstarlink.org/api/stats/']);
+    clearstatcache();
+    $p429 = time() - (int)@filemtime($pause) < 60 || time() - (int)@filemtime('/run/connect-lookup/stats-429') < 60;
+    $held = $p429 || !stats_slot(RUN . '/asks-fav', stats_rate(0));
+    $urls = $held ? [] : (getenv('CL_STATSURL') ? [getenv('CL_STATSURL')] : ['https://stats.allstarlink.org/api/stats/', 'http://stats.allstarlink.org/api/stats/']);
     foreach ($urls as $u) {
         $ctx = stream_context_create(['http' => ['timeout' => 8, 'ignore_errors' => true, 'header' => "User-Agent: StumpyWare\r\n"]]);
         $http_response_header = [];
@@ -5123,14 +5243,14 @@ if (isset($_GET['fstats'])) {
         if ($code !== 0) break;   // the site answered (good or not): do not ask again the other way
     }
     if ($raw === false || $code !== 200) {
-        $why = !$urls ? 'site did not answer a moment ago (asking again within a minute)' : ($code ? "HTTP return code $code" : 'Network response timeout');
+        $why = !$urls ? ($p429 ? 'site asked us to slow down (asking again within a minute)' : 'waiting its turn (only so many questions a minute)') : ($code ? "HTTP return code $code" : 'Network response timeout');
         if ($code === 404) @unlink($keep);
-        if ($urls && $code !== 404 && is_dir(RUN) && is_writable(RUN)) @touch($pause);
+        if ($code === 429 && is_dir(RUN) && is_writable(RUN)) @touch($pause);
         if (is_array($old) && isset($old['stats']) && $age < 3600 && $code !== 404) {
             $old['status'] = 'ASL stats ' . $why . '; showing the numbers from ' . max(1, (int)round($age / 60)) . ' min ago';
             $old['saved'] = 1; $old['stats']['age'] = $age; echo json_encode($old); exit;
         }
-        echo json_encode(['status' => 'ASL stats ' . $why, 'node' => $n, 'retcode' => $code]); exit;
+        echo json_encode(['status' => 'ASL stats ' . $why, 'node' => $n, 'retcode' => $held ? 429 : $code]); exit;
     }
     $r = json_decode($raw);
     $s = ['node' => $n, 'active' => 0, 'keyed' => '0', 'keyups' => 0, 'txtime' => 0, 'busyPct' => '-', 'linkCnt' => '-', 'wt' => 0];
@@ -5955,17 +6075,29 @@ function put_status(string $run, array $o): void {
 }
 
 // ---------- 1.7.27: link quality (green / orange / red dot) ----------
-// Every 15 seconds, only while a panel is open and a link exists: one read-only Asterisk command, "iax2 show netstats", gives for every IAX
+// Every 21 seconds, only while a panel is open and a link exists: one read-only Asterisk command, "iax2 show netstats", gives for every IAX
 // call the round trip (ms) and, with the jitter buffer on (the AllStarLink standard), jitter, lost packets and loss percent, as seen by this
 // node and as reported by the other end. Each line is matched to a link by the link's IP address (XStat); a line that cannot be matched
 // with certainty is not used (the dot stays gray), never guessed. The reconnect counter comes from XStat (Conn: ... reconnects ...).
-// Starting numbers (not proven on a real node; change them here only): see LQ_* below.
-const LQ_EVERY = 15;          // seconds between two netstats reads
-const LQ_LOSS_O = 1; const LQ_LOSS_R = 5;       // percent lost: over 1 = shaky, over 5 = bad
-const LQ_JIT_O = 30; const LQ_JIT_R = 80;       // jitter ms
-const LQ_RTT_O = 150; const LQ_RTT_R = 300;     // round trip ms
-const LQ_RC_WIN = 1800;       // reconnects counted in the last 30 minutes: 1 or 2 = shaky, 3 or more = bad
-const LQ_HOLD = 3;            // a dot changes color only after the same new reading three reads in a row (about 45 seconds)
+// 1.7.34: Jerry's rule: a true reading, to please no one. Green = measured in both directions and clean. Any real chance of broken-up audio = orange. Clearly bad = red. Not measured = gray.
+// AllStarLink's own figures come first; a voice standard only where AllStarLink publishes none. Change the limits here only.
+//  LOSS. AllStarLink manual, troubleshooting, choppy audio: packet loss "should be zero", checked with 100 or more pings (written for VOTER boxes, the only figure they publish).
+//    So 1 % (what 100 pings can show) = orange. Asterisk's loss % is a running average over about 10 seconds of talking, after the jitter buffer (a packet too late to be played counts as lost),
+//    rounded DOWN and a little behind: 1 % really lost shows as 0 most of the time. So the node also counts lost + dropped packets itself over the last 2000 or more packets and rounds normally (0.5 = 1).
+//    5 or more = red: AllStarLink publishes no figure; ITU-T G.107 with the G.113 numbers for G.711 rates 5 % lost R 42 (gaps not hidden) to 77 (hidden), where 93 is perfect.
+//  ARRIVAL SPREAD (Asterisk calls it jitter) = slowest minus fastest arrival over about 10 seconds of talking. AllStarLink publishes no limit. Cisco's voice guide: jitter buffers are usually only
+//    effective on delay variation under 100 ms. Asterisk's own buffer code run on made-up audio: at 100 ms up to 0.6 % of the audio can come too late while the loss still shows 0.
+//    Real readings, 684972, Dec 22: all 5 readings with loss had a spread of 99 ms or more. So 100 or more = orange. Never red by itself: what is really missing shows in the loss.
+//  DELAY. AllStarLink publishes no limit. ITU-T G.114: 400 ms one way at most. Estimate = half the round trip (one ping, every 21 seconds) plus the buffer delay of the side that listens. Over = orange,
+//    never red: delay does not break up the sound, it makes people talk over each other.
+//  The other end's numbers come back with each ping answer; it sends zeros when it has measured nothing. Loss and spread stand still when nobody talks: the pop-up shows how old they are.
+const LQ_EVERY = 21;          // seconds between two netstats reads: the ping pace of Asterisk, so one ping is not counted twice
+const LQ_LOSS_O = 1; const LQ_LOSS_R = 5;       // percent lost, as shown: this much or more = shaky / bad
+const LQ_MISS_O = 0.5; const LQ_MISS_K = 2; const LQ_MISS_N = 10;   // own count: percent lost + dropped over at least this many thousand packets, and at least this many missing = shaky
+const LQ_JIT_O = 100;         // arrival spread ms: this much or more = shaky
+const LQ_DLY_O = 400;         // estimated one-way delay ms: over = shaky
+const LQ_RC_WIN = 1800;       // reconnects counted in the last 30 minutes: 1 or 2 = shaky, 3 or more = bad (the count is real, the cut-offs are our judgment)
+const LQ_HOLD = 3;            // a dot changes color only after the same new reading three reads in a row (about a minute)
 
 function lq_netstats($fp) {
     $r = ami_req($fp, ['Action: Command', 'Command: iax2 show netstats']);
@@ -5982,7 +6114,8 @@ function lq_netstats($fp) {
         // the order Asterisk prints: round trip; this node: jitter, delay, lost, loss %, dropped, out of order, thousand packets; the other end: the same seven
         // 1.7.28-rc1: who made the call: FirstMsg Tx:NEW = this node called (an OUT link), Rx:NEW = the other end called (an IN link)
         $fm = ''; foreach (array_slice($t, 16) as $w) { if ($w === 'Tx:NEW') { $fm = 'OUT'; break; } if ($w === 'Rx:NEW') { $fm = 'IN'; break; } }
-        $rows[] = ['fm' => $fm, 'ch' => $t[0], 'rtt' => $v[0], 'jl' => $v[1], 'll' => $v[4], 'kl' => $v[7], 'jr' => $v[8], 'lr' => $v[11], 'kr' => $v[14]];
+        $rows[] = ['fm' => $fm, 'ch' => $t[0], 'rtt' => $v[0], 'jl' => $v[1], 'dl' => $v[2], 'll' => $v[4], 'kl' => $v[7], 'jr' => $v[8], 'dr' => $v[9], 'lr' => $v[11], 'kr' => $v[14], 'xl' => $v[3] + $v[5], 'xr' => $v[10] + $v[12],
+            'sl' => implode(' ', array_slice($v, 1, 7)), 'sr' => implode(' ', array_slice($v, 8, 7))];   // 1.7.34: buffer delay, and each side's seven numbers as one text (a change means audio was measured)
     }
     return $rows;
 }
@@ -6082,6 +6215,11 @@ function lq_cause(?string $ownG): string {
 }
 // 1.7.31-rc1: a brand-new call has not had its first PONG yet: Asterisk shows its placeholder DEFAULT_RETRY_TIME of 1000 ms with no jitter and no packets (chan_iax2.c new_iax / iax2_start_transfer, pingtime set at call creation, replaced at the first PONG). That is not a measurement.
 function lq_fresh(?array $m): bool { return $m !== null && (int)$m['rtt'] === 1000 && $m['jl'] <= 0 && $m['jr'] <= 0 && $m['kl'] <= 0 && $m['kr'] <= 0; }
+// 1.7.34: has this side ('l' = we receive, 'r' = they receive) measured any audio? No buffer (-1), or no thousand packets yet and only zeros = not measured, never "good".
+// A buffer delay over 40 ms says so too (40 is where Asterisk starts, before any audio), and for our side a key-up of theirs since the link was made (kn, from SawStat)
+function lq_heard(array $m, string $d): bool { return $m['j' . $d] >= 0 && $m['l' . $d] >= 0 && ($m['k' . $d] > 0 || $m['j' . $d] > 0 || $m['l' . $d] > 0 || ($m['d' . $d] ?? 0) > 40 || ($d === 'l' && !empty($m['kn']))); }
+// estimated one-way delay: half the round trip, plus the listening side's buffer delay when it measured audio
+function lq_oneway(array $m, string $d): int { return (int)round($m['rtt'] / 2) + (lq_heard($m, $d)  ? max(0, (int)($m['d' . $d] ?? 0)) : 0); }
 function lq_grade(?array $m, bool $connecting, int $rcRecent, string $nomatch = '', ?string $ownG = null): array {
     $g = 'g'; $why = [];
     $up = function (string $to, string $t) use (&$g, &$why) { $why[] = $t; if (lq_rank($to) > lq_rank($g)) $g = $to; };
@@ -6090,27 +6228,52 @@ function lq_grade(?array $m, bool $connecting, int $rcRecent, string $nomatch = 
     $rt = function ($n) { return 'reconnected ' . $n . ($n === 1 ? ' time' : ' times') . ' in the last 30 minutes: the link dropped and came back, and audio was cut off each time. The node cannot say which side caused it.'; };
     if ($rcRecent >= 3) $up('r', $rt($rcRecent)); elseif ($rcRecent >= 1) $up('o', $rt($rcRecent));
     if ($m === null) { if ($g === 'g') return ['n', [$nomatch !== '' ? 'no network numbers: ' . $nomatch : 'no network numbers for this link (not matched, or the jitter buffer is off)']]; return [$g, $why]; }
-    $known = false; $fresh = lq_fresh($m);
-    if ($m['rtt'] >= 0 && !$fresh) { $known = true;
-        $t = function ($v, $l) use ($c) { return 'round trip ' . $v . ' ms is over ' . $l . ' ms (measured here): a packet takes that long to reach them and come back, so audio is delayed and people talk over each other. This number alone cannot say which side is slow.' . $c; };
-        if ($m['rtt'] > LQ_RTT_R) $up('r', $t($m['rtt'], LQ_RTT_R)); elseif ($m['rtt'] > LQ_RTT_O) $up('o', $t($m['rtt'], LQ_RTT_O)); }
-    foreach ([['ll', 'lost packets', 'we receive', 'packets from them are lost on the way here, so their audio has gaps or drop-outs.'], ['lr', 'lost packets', 'they report', 'packets we send are lost on the way to them, so our audio has gaps or drop-outs at their end.']] as $q) {
-        $v = $m[$q[0]]; if ($v < 0) continue; $known = true;
-        $t = function ($lim) use ($v, $q, $c) { return $q[1] . ' ' . $v . ' % is over ' . $lim . ' % (' . $q[2] . '): ' . $q[3] . $c; };
-        if ($v > LQ_LOSS_R) $up('r', $t(LQ_LOSS_R)); elseif ($v > LQ_LOSS_O) $up('o', $t(LQ_LOSS_O)); }
-    foreach ([['jl', 'what we receive from them', 'their packets arrive here unevenly, so their audio may sound choppy or pixelated.'], ['jr', 'what we send to them, from their report', 'our packets reach them unevenly, so our audio may sound choppy or pixelated at their end; nothing need be lost.']] as $q) {
-        $v = $m[$q[0]]; if ($v < 0) continue; $known = true;
-        $t = function ($lim) use ($v, $q, $c) { return 'jitter ' . $v . ' ms is over ' . $lim . ' ms (' . $q[1] . '): ' . $q[2] . $c; };
-        if ($v > LQ_JIT_R) $up('r', $t(LQ_JIT_R)); elseif ($v > LQ_JIT_O) $up('o', $t(LQ_JIT_O)); }
-    if ($fresh && $g === 'g') return ['n', ['just connected: the round trip is not measured yet (the 1000 ms Asterisk shows at the start is a placeholder, not a measurement); the dot is graded after a few readings, about 45 seconds']];
-    if (!$known && $g === 'g') return ['n', ['no network numbers for this link (the jitter buffer is off)']];
+    $un = []; $fresh = lq_fresh($m);
+    if ($m['rtt'] >= 0 && !$fresh) {
+        $a = lq_oneway($m, 'l'); $b = lq_oneway($m, 'r'); $v = max($a, $b);
+        $t = function ($l) use ($v, $a, $b, $m, $c) { return 'one-way delay about ' . $v . ' ms is over ' . $l . ' ms (estimate for ' . ($a === $b ? 'both directions' : ($a > $b ? 'what we receive' : 'what they receive')) . ': half the ' . $m['rtt'] . ' ms round trip plus the buffer): the audio sounds the same but arrives late, so people talk over each other. This number alone cannot say which side is slow.' . $c; };
+        if ($v > LQ_DLY_O) $up('o', $t(LQ_DLY_O)); }
+    foreach (['l' => ['we receive', 'packets from them are lost on the way here, so their audio has gaps or drop-outs.', 'what we receive'], 'r' => ['they report', 'packets we send are lost on the way to them, so our audio has gaps or drop-outs at their end.', 'what we send, from their report']] as $d => $q) {
+        if (!lq_heard($m, $d)) { $un[] = $d; continue; }
+        $v = $m['l' . $d]; $miss = $m['m' . $d] ?? null;
+        $t = function ($lim) use ($v, $q, $c) { return 'lost packets ' . $v . ' % is at or over ' . $lim . ' % (' . $q[0] . '): ' . $q[1] . $c; };
+        if ($v >= LQ_LOSS_R) $up('r', $t(LQ_LOSS_R)); elseif ($v >= LQ_LOSS_O) $up('o', $t(LQ_LOSS_O));
+        elseif ($miss !== null && $miss >= LQ_MISS_O) $up('o', 'lost packets ' . $miss . ' % is at or over ' . LQ_MISS_O . ' % (' . $q[0] . ', counted by this node over the last few thousand packets): ' . $q[1] . $c);
+        $j = $m['j' . $d];
+        if ($j >= LQ_JIT_O) $up('o', 'jitter (arrival spread) ' . $j . ' ms is at or over ' . LQ_JIT_O . ' ms (' . $q[2] . '): the packets arrive so unevenly that some can come too late to be played, so the audio may break up or sound pixelated now and then, even when the loss still shows 0.' . $c); }
+    if ($fresh && $g === 'g') return ['n', ['just connected: the round trip is not measured yet (the 1000 ms Asterisk shows at the start is a placeholder, not a measurement); the dot is graded after a few readings, about a minute']];
+    if ($g === 'g' && $m['rtt'] < 0) return ['n', ['the round trip is not measured, so this link cannot be called good']];
+    if ($g === 'g' && $un) return ['n', [count($un) === 2 ? 'not measured yet: no audio has been counted in either direction since the link was made (or the jitter buffer is off), so nothing says if it is good'
+        : ($un[0] === 'l' ? 'only half measured: this node has not counted any audio from them yet (or its jitter buffer is off). What we send reaches them clean. The dot gets its color after they talk for about 20 seconds'
+        : 'only half measured: they have not reported any audio from us yet (nothing sent, or their jitter buffer is off). What we receive from them is clean. The dot gets its color after about 20 seconds of audio went to them')]];
     return [$g, $why];
 }
 
-$LQ = ['at' => 0, 'out' => ['t' => 0, 'ok' => false, 'own' => 'n', 'links' => (object)[]], 'st' => [], 'rc' => []];
+$LQ = ['at' => 0, 'out' => ['t' => 0, 'ok' => false, 'own' => 'n', 'links' => (object)[]], 'st' => [], 'rc' => [], 'au' => []];
+// 1.7.34: how old are the loss and spread numbers? They stand still when nobody talks. For what we receive the node knows it (keyed now, or seconds since the last key-up); for the other
+// end the numbers changing between two reads says so. Returns the line with al / ar = age in seconds (null = not known yet, the page was just opened)
+// and ml / mr = percent of packets lost + dropped, counted here over the last 2000 or more packets (null = not enough packets seen yet). A new call starts again.
+function lq_age(array &$au, array $m, array $L, int $now): array {
+    foreach (['l', 'r'] as $d) {
+        $cur = (string)($m['s' . $d] ?? ''); $a = $au[$d] ?? null;
+        if ($a === null || ($a['ch'] ?? '') !== $m['ch']) $a = ['ch' => $m['ch'], 's' => $cur, 't' => $now, 'sure' => false, 'q' => []];
+        elseif ($a['s'] !== $cur) $a = ['s' => $cur, 't' => $now, 'sure' => true] + $a;
+        $a['q'][] = [$m['k' . $d], $m['x' . $d] ?? 0];
+        while (count($a['q']) > 2 && $m['k' . $d] - $a['q'][1][0] >= LQ_MISS_K) array_shift($a['q']);   // the shortest stretch that still has enough packets
+        $dk = $m['k' . $d] - $a['q'][0][0]; $dx = ($m['x' . $d] ?? 0) - $a['q'][0][1];
+        $m['m' . $d] = $dk >= LQ_MISS_K || $dx >= LQ_MISS_N ? ($dx >= LQ_MISS_N ? round($dx / max($dk, LQ_MISS_K) / 10, 1) : 0.0) : null;
+        $au[$d] = $a; $age = $now - $a['t']; $sure = $a['sure'];
+        $lk = (int)($L['lk'] ?? -1);
+        if ($d === 'l' && (!empty($L['k']) || $lk >= 0)) { $k = !empty($L['k']) ? 0 : $lk; if (!$sure || $k < $age) $age = $k; $sure = true; $m['kn'] = true; }
+        $m['a' . $d] = $sure ? $age : null;
+    }
+    return $m;
+}
 // 1.7.28-rc1: the hold rule in one place (links and the own internet check): a new color must be read three times in a row before it is shown (the first reading is shown at once).
 // 'sw' keeps the reasons of the reading that set the shown color, so a held color never shows an empty reason list.
-function lq_hold(?array $s, string $raw, array $why): array {
+// 1.7.34: loss, arrival spread and reconnects are already counted over many packets, so a worse color from them is shown at the first reading ($fact); one slow ping still needs 3 of 5
+function lq_fact(string $raw, array $why): bool { foreach ($why as $t) if (preg_match('/^(lost packets|reconnected)/', $t) || ($raw === 'o' && strpos($t, 'jitter (arrival') === 0)) return true; return false; }
+function lq_hold(?array $s, string $raw, array $why, bool $fact = false): array {
     if ($s === null) return ['shown' => $raw, 'cand' => $raw, 'cnt' => 0, 'sw' => $why, 'hist' => [], 'ncnt' => 0];
     $s += ['hist' => [], 'ncnt' => 0];
     $sh = $s['shown'];
@@ -6120,6 +6283,7 @@ function lq_hold(?array $s, string $raw, array $why): array {
         if ($only) { $s['shown'] = $raw; $s['sw'] = $why; $s['hist'] = []; $s['ncnt'] = 0; return $s; }
     }
     if ($raw === $sh) { $s['cand'] = $raw; $s['cnt'] = 0; $s['sw'] = $why; $s['ncnt'] = 0; $s['hist'][] = [$raw, $why]; $s['hist'] = array_slice($s['hist'], -5); if ($raw === 'n') $s['hist'] = []; return $s; }
+    if ($fact && $raw !== 'n' && lq_rank($raw) > lq_rank($sh)) return ['shown' => $raw, 'cand' => $raw, 'cnt' => 0, 'sw' => $why, 'hist' => [], 'ncnt' => 0];
     // gray (no data): leaving it takes three real readings in a row (the worst of them is shown); going to gray takes three gray readings in a row
     if ($sh === 'n') {
         $s['hist'][] = [$raw, $why]; $s['hist'] = array_slice($s['hist'], -3); $s['ncnt'] = 0;
@@ -6156,14 +6320,14 @@ function lq_update($fp, array $links, ?string $ownG = null): array {
     $now = time();
     $ls = [];
     foreach ($links as $L) $ls[(string)$L['n']] = $L;
-    if (!$ls) { $LQ['st'] = []; $LQ['rc'] = []; $LQ['out'] = ['t' => $now, 'ok' => true, 'own' => 'n', 'links' => (object)[]]; return $LQ['out']; }
+    if (!$ls) { $LQ['st'] = []; $LQ['rc'] = []; $LQ['au'] = []; $LQ['out'] = ['t' => $now, 'ok' => true, 'own' => 'n', 'links' => (object)[]]; return $LQ['out']; }
     if ($now - $LQ['at'] < LQ_EVERY) return $LQ['out'];
-    $reset = $LQ['at'] > 0 && $now - $LQ['at'] > 45;   // 1.7.30-rc1: the page was closed for a while (3 missed rounds): start from fresh readings (no old color); the reconnect history is kept, only the counter jump during the gap is not counted as new
+    $reset = $LQ['at'] > 0 && $now - $LQ['at'] > 3 * LQ_EVERY + 5;   // 1.7.30-rc1: the page was closed for a while (3 missed rounds): start from fresh readings (no old color); the reconnect history is kept, only the counter jump during the gap is not counted as new
     if ($reset) $LQ['st'] = [];
     $LQ['at'] = $now;
     $rows = lq_netstats($fp);
     $ok = $rows !== null;
-    if (!$ok) $LQ['at'] = $now - LQ_EVERY + 5;   // 1.7.28-rc1: no answer (for example right after a start): ask again in 5 seconds, not 15
+    if (!$ok) $LQ['at'] = $now - LQ_EVERY + 5;   // 1.7.28-rc1: no answer (for example right after a start): ask again in 5 seconds, not a full round
     if ($ok) lq_ident($fp, $ls, $rows);   // 1.7.33
     $mwhy = []; $match = $ok ? lq_match($ls, $rows, $mwhy) : [];
     $out = [];
@@ -6178,14 +6342,16 @@ function lq_update($fp, array $links, ?string $ownG = null): array {
         $h['ts'] = array_values(array_filter($h['ts'], function ($t) use ($now) { return $now - $t < LQ_RC_WIN; }));
         $LQ['rc'][$n] = $h;
         $m = $match[$n] ?? null;
+        if ($m !== null) { if (!isset($LQ['au'][$n])) $LQ['au'][$n] = []; $m = lq_age($LQ['au'][$n], $m, $L, $now); }   // 1.7.34
         [$raw, $why] = $ok ? lq_grade($m, !empty($L['c']), count($h['ts']), (string)($mwhy[$n] ?? ''), $ownG) : ['n', ['the node did not answer the network-numbers command (it may still be starting); trying again in a few seconds']];
-        $s = lq_hold($LQ['st'][$n] ?? null, $raw, $why);
+        $s = lq_hold($LQ['st'][$n] ?? null, $raw, $why, lq_fact($raw, $why));
         $LQ['st'][$n] = $s;
         $o = ['g' => $s['shown'], 'why' => lq_shown_why($s, $raw, $why), 'now' => $raw, 'nw' => ($raw === $s['shown'] ? [] : $why), 'rc' => $rc, 'rcr' => count($h['ts']), 'dir' => (string)($L['dir'] ?? ''), 'el' => (string)($L['el'] ?? '')];
-        if ($m !== null) $o += ['fresh' => lq_fresh($m), 'rtt' => lq_fresh($m) ? -1 : $m['rtt'], 'jl' => $m['jl'], 'jr' => $m['jr'], 'll' => $m['ll'], 'lr' => $m['lr'], 'kl' => $m['kl'], 'kr' => $m['kr']];
+        if ($m !== null) $o += ['fresh' => lq_fresh($m), 'rtt' => lq_fresh($m) ? -1 : $m['rtt'], 'jl' => $m['jl'], 'jr' => $m['jr'], 'll' => $m['ll'], 'lr' => $m['lr'], 'kl' => $m['kl'], 'kr' => $m['kr'],
+            'wl' => lq_fresh($m) || $m['rtt'] < 0 ? -1 : lq_oneway($m, 'l'), 'wr' => lq_fresh($m) || $m['rtt'] < 0 ? -1 : lq_oneway($m, 'r'), 'hl' => lq_heard($m, 'l'), 'hr' => lq_heard($m, 'r'), 'al' => $m['al'], 'ar' => $m['ar'], 'ml' => $m['ml'], 'mr' => $m['mr']];   // 1.7.34
         $out[$n] = $o;
     }
-    foreach (array_keys($LQ['st']) as $n) if (!isset($ls[$n])) { unset($LQ['st'][$n]); unset($LQ['rc'][$n]); }
+    foreach (array_keys($LQ['st']) as $n) if (!isset($ls[$n])) { unset($LQ['st'][$n]); unset($LQ['rc'][$n]); unset($LQ['au'][$n]); }
     $own = 'n';
     foreach ($out as $o) if (lq_rank($o['g']) > lq_rank($own)) $own = $o['g'];
     $LQ['out'] = ['t' => $now, 'ok' => $ok, 'own' => $own, 'links' => $out];
@@ -6196,10 +6362,12 @@ function lq_update($fp, array $links, ?string $ownG = null): array {
 // ---------- 1.7.27-rc3: the node's own internet check (the dot beside the node's own number) ----------
 // Every 15 seconds, only while a panel is open: 4 pings (0.3 s apart, about 1 second) to a public resolver (1.1.1.1, or 8.8.8.8 after a round with no answer at all),
 // started in the background and read on later rounds, so the panel is never held up. Round trip (average / worst), spread (the ping program's own "mdev") and lost pings
-// (counted over the last 5 rounds = 20 pings) are graded with the same limits as the links (LQ_* above); like the links, a new color is shown after 3 equal readings.
+// (counted over the last 5 rounds = 20 pings) are graded with their own limits (NET_* below); like the links, a new color is shown after 3 equal readings.
 // The numbers are a PROPOSAL: not proven against real audio. Also the whole node's network traffic from /proc/net/dev (main interface, the route to the internet): all
 // programs on the node, not only AllStar. No ping program, no permission or no internet: "not measured", never an error.
 const NET_EVERY = 15;
+const NET_RTT_O = 800;   // 1.7.34: ping round trip ms: over = shaky (400 ms one way, the same limit as the links). 
+const NET_JIT_O = 30;   // 1.7.34: spread of the pings (standard deviation) ms: over = shaky. 30 goes with an arrival spread of about 100 ms in the test with Asterisk's buffer code (see LQ_JIT_O)
 const NET_TARGETS = ['1.1.1.1', '8.8.8.8'];
 const NET_WIN = 5;
 const NET_FLAP_N = 10;   // 1.7.30-rc2: rounds kept to spot an on/off outage
@@ -6259,10 +6427,10 @@ function net_reasons(array $res, int $recv, bool $blocked, int $flap = 0): array
     $nl = function ($lim) use ($res) { return 'lost pings ' . $res['loss'] . ' % is over ' . $lim . ' % (pings from this node to the internet): packets are lost between this node and the internet, so audio on every link may have gaps. Likely this node\'s connection, its router or its provider.'; }; 
     if ($res['loss'] > NET_LOSS_R) $up('r', $nl(NET_LOSS_R)); elseif ($res['loss'] > NET_LOSS_O) $up('o', $nl(NET_LOSS_O));
     if (isset($res['avg'])) {
-        $nr = function ($lim) use ($res) { return 'round trip ' . $res['avg'] . ' ms is over ' . $lim . ' ms (pings from this node to the internet): this node\'s connection is slow to answer, so audio on every link is delayed. Likely this node\'s connection or its provider.'; }; 
-        if ($res['avg'] > LQ_RTT_R) $up('r', $nr(LQ_RTT_R)); elseif ($res['avg'] > LQ_RTT_O) $up('o', $nr(LQ_RTT_O));
+        $nr = function ($lim) use ($res) { return 'round trip ' . $res['avg'] . ' ms is over ' . $lim . ' ms (pings from this node to the internet): this node\'s connection is slow to answer, so audio on every link arrives late and people talk over each other. Likely this node\'s connection or its provider.'; }; 
+        if ($res['avg'] > NET_RTT_O) $up('o', $nr(NET_RTT_O));
         $nj = function ($lim) use ($res) { return 'spread ' . $res['jit'] . ' ms is over ' . $lim . ' ms (how unevenly the pings came back): this node\'s connection delivers packets unevenly, so audio on every link may be choppy. Likely this node\'s connection, Wi-Fi or provider.'; }; 
-        if ($res['jit'] > LQ_JIT_R) $up('r', $nj(LQ_JIT_R)); elseif ($res['jit'] > LQ_JIT_O) $up('o', $nj(LQ_JIT_O));
+        if ($res['jit'] > NET_JIT_O) $up('o', $nj(NET_JIT_O));
     }
     return [$raw, $why];
 }

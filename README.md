@@ -154,7 +154,7 @@ curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connec
 ```
 
 Check the download is intact. It should print exactly this:
-`0775eca825a173d1b33c68c0e077c2e352c7ff1a36e60702ab870c1e03871def`
+`4fe2742671859ed55b83be6546ab8a77e7af733bbc76446b19ea738dadebd035`
 
 ```
 sha256sum install-connect-lookup.sh
@@ -179,6 +179,18 @@ stations connect.
 You can read the whole script in any text editor before running it. It
 contains no passwords and nothing that belongs to anyone else's node; your
 node number is the only thing that is filled in.
+
+## New in 1.7.34
+
+**Changed (# Links and stations behind a link, server side only):**
+- The Favorites page and the node each have their own limit on questions to the AllStarLink stats site (10 and 5 a minute; live.sh lookups come out of the node's 5). A higher limit is a per-node setting, off by default: `/var/lib/connect-lookup/stats-rate.txt` (for example `20 6`, at most 28 together; only for a node with its own internet address). When the stats site says "slow down" (429) both sides wait, and the page retries the same row instead of skipping it. Saved answers are used for 5 minutes. live.sh stops its lookups only when topology.php says no question is left (exit code 1).
+- A new station behind a link is asked about itself first. With exactly one direct link, every station not placed otherwise comes through that link (only when both lists are under 15 s old). EchoLink, app and private stations are never asked about.
+
+**Changed (link dots, panel service and pop-up text):** a color only when the evidence says the audio suffers. Lost audio: 1 % or more is orange, 5 % or more is red (or 0.5 % or more counted by the node itself). Arrival spread (jitter): 100 ms or more is orange, never red by itself. One-way delay estimate over 400 ms is orange, never red. Reconnects in 30 minutes: 1 orange, 3 red (unchanged). Loss older than 10 minutes does not count, and the pop-up shows its age. A link not yet measured in both directions is gray with the reason ("only half measured"). Readings are taken every 21 s (Asterisk pings every 21 s). The own-internet dot is orange over 800 ms round trip or over 30 ms ping spread; lost pings and outages are unchanged. The pop-up names the source of each limit.
+
+**Added / Taken away:** nothing.
+
+**Known limits:** the list of stations behind a link still comes from the node's `RPT_LINKS`, which AllStar refreshes only when a direct link keys, unkeys, connects or disconnects; no AllStar frame names the talker behind a hub. 1 % loss and 100 ms jitter are where trouble can start, not proof the audio is bad; AllStarLink publishes no limits for them. On a node that has not sent about 20 seconds of audio on a link yet, that link's dot can be gray with "only half measured"; that is correct.
 
 ## New in 1.7.33
 
