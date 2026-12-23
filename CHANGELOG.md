@@ -3,6 +3,17 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-23 (version 1.7.34)
+- **Changed (# Links and stations behind a link, server side only):**
+- The Favorites page and the node each have their own limit on questions to the AllStarLink stats site (10 and 5 a minute; live.sh lookups come out of the node's 5). A higher limit is a per-node setting, off by default: `/var/lib/connect-lookup/stats-rate.txt` (for example `20 6`, at most 28 together; only for a node with its own internet address). When the stats site says "slow down" (429) both sides wait, and the page retries the same row instead of skipping it. Saved answers are used for 5 minutes. live.sh stops its lookups only when topology.php says no question is left (exit code 1).
+- A new station behind a link is asked about itself first. With exactly one direct link, every station not placed otherwise comes through that link (only when both lists are under 15 s old). EchoLink, app and private stations are never asked about.
+
+- **Changed (link dots, panel service and pop-up text):** a color only when the evidence says the audio suffers. Lost audio: 1 % or more is orange, 5 % or more is red (or 0.5 % or more counted by the node itself). Arrival spread (jitter): 100 ms or more is orange, never red by itself. One-way delay estimate over 400 ms is orange, never red. Reconnects in 30 minutes: 1 orange, 3 red (unchanged). Loss older than 10 minutes does not count, and the pop-up shows its age. A link not yet measured in both directions is gray with the reason ("only half measured"). Readings are taken every 21 s (Asterisk pings every 21 s). The own-internet dot is orange over 800 ms round trip or over 30 ms ping spread; lost pings and outages are unchanged. The pop-up names the source of each limit.
+
+- **Added / Taken away:** nothing.
+
+- **Known limits:** the list of stations behind a link still comes from the node's `RPT_LINKS`, which AllStar refreshes only when a direct link keys, unkeys, connects or disconnects; no AllStar frame names the talker behind a hub. 1 % loss and 100 ms jitter are where trouble can start, not proof the audio is bad; AllStarLink publishes no limits for them. On a node that has not sent about 20 seconds of audio on a link yet, that link's dot can be gray with "only half measured"; that is correct.
+
 ## 2026-12-22 (version 1.7.33)
 - Changed (link dots): two links to nodes behind the same internet address (for example two home nodes behind one router) are now told apart, so each gets its own dot instead of both staying gray. When several links or lines share an address, the node is asked read-only which node each line belongs to (`core show channels concise`: the called node on a line this node called, the calling node on a line that called us), then, for links this node called, which port that node is dialed on (`rpt lookup`, kept 10 minutes), then by who called as before. If it is still unclear, the dot stays gray with the reason. Nothing is sent over the air.
 - Added / Taken away: nothing.
