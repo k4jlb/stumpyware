@@ -11,7 +11,7 @@ match the checksum in README.md.
 - **Version 1.7.35 was never released;** its changes are all in 1.7.36.
 - **Proven:** install, update, uninstall and reinstall with reboots on two nodes (Raspberry Pi 5 and Arduino UNO Q); password, favorites, history and rpt.conf unchanged by an update.
 - **Not proven:** how fast names appear on a very busy hub or during a net; very large groups behind one link are named slowly or not at all unless their node runs this version.
-- **Known limit:** `stumpyware-rollback.sh` does not yet remove the two new who-is-keyed services. Untick the box before rolling back to 1.7.34.
+- **Fixed:** the rollback helper `stumpyware-rollback.sh` now handles the two new who-is-keyed services.
 
 ## 2026-12-23 (version 1.7.34)
 - **Changed (# Links and stations behind a link, server side only):**
