@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.7.36"
+VERSION="1.7.37"
 KEYED_FEATURE=yes   # "who is keyed": set to no (and raise VERSION) to take it off every node that installs that version
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
@@ -1495,6 +1495,7 @@ QUIET = 3.0      # after an "unkey", ask again after this long even if no audio 
 SETTLE = 0.25    # audio this soon after an "unkey" is the tail of the same over
 BLIP = 0.6       # a name stays this long after an "unkey": a weak signal flickers off and on many times a second
 LINGER = 2.0     # a link that stops talking is still remembered this long, so a late answer to our question counts
+QUICK = 0.4      # everybody else has said "not keyed" this long after the last question: name the one left
 LISTEN = 2.2     # answers to a question are all in after this long (under RETRY)
 TOOMANY = 60     # stations behind a link: above this, ask recent talkers first
 BIG = 500         # above this, never ask everybody
@@ -1819,13 +1820,20 @@ def links_now():
 
 
 def probable(stations, link, answered):
-    """The EchoLink station that is the only one left when a whole round said "not keyed", or None."""
+    """The EchoLink, phone or web station that is the only one left when everybody else said "not keyed", or None."""
     if link not in answered or any(answered.values()):
         return None
     left = [n for n in stations if n not in answered and n != OWN]
-    if len(left) == 1 and re.fullmatch(ECHOLINK, left[0]) and stations[left[0]] != "R":
+    if len(left) == 1 and re.fullmatch(NOAPP, left[0]) and stations[left[0]] != "R":
         return left[0]
     return None
+
+
+def quick(st, stations, link, mine, now):
+    """The one station left, as soon as every other one behind the link has said "not keyed" (no second round)."""
+    if mine or st["quiet"] or not st["asked"] or now - st["asked"] < QUICK:
+        return None
+    return probable(stations, link, st["answered"])
 
 
 def whom(st, pool, link, size, keyed_at, deaf, now, turn=(), silent=(), far=()):
@@ -2083,6 +2091,12 @@ def main():
                 mine = [k for k, v in names.items() if v[1] == n]
                 if mine:
                     st["known"] = True
+                who = quick(st, stations[n], n, mine, now)
+                if who:
+                    st["judged"], st["empty"], st["who"] = True, 2, who
+                    if who not in maybe:
+                        log("probably", who, "behind", n, "- quick,", round(now - st["since"], 1), "s after the start")
+                    maybe[who] = (now, n)
                 if not st["judged"] and now - st["asked"] >= LISTEN:
                     st["judged"] = True
                     who = None if mine else probable(stations[n], n, st["answered"])
@@ -3647,7 +3661,7 @@ function add_via($r) {
 }
 // 1.7.35: the "Show who is keyed" box is one switch for the node, kept on the node
 function who_on() { return trim((string)@file_get_contents('/var/lib/connect-lookup/keyed-switch', false, null, 0, 8)) === '1'; }
-function add_keyed($r) { $k = []; $f = sfile('keyed.txt'); if (is_readable($f) && time() - filemtime($f) < 10) foreach (file($f, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $l) { $l = trim($l); if ($l !== '') $k[] = $l; } $r['keyed'] = $k; $r['who'] = who_on(); $w = []; $pr = []; $tf = RUNDIR . '/talker.txt'; if ($r['who'] && is_readable($tf) && time() - filemtime($tf) < 5) foreach (file($tf, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $l) { $l = trim($l); if (preg_match('/^[A-Za-z0-9-]{3,12}$/', $l)) $w[] = $l; elseif (preg_match('/^\?(3[0-9]{6})$/', $l, $pm)) $pr[] = $pm[1]; } $r['talker'] = $w; $r['maybe'] = $pr; mark_viewed(); return $r; }
+function add_keyed($r) { $k = []; $f = sfile('keyed.txt'); if (is_readable($f) && time() - filemtime($f) < 10) foreach (file($f, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $l) { $l = trim($l); if ($l !== '') $k[] = $l; } $r['keyed'] = $k; $r['who'] = who_on(); $w = []; $pr = []; $tf = RUNDIR . '/talker.txt'; if ($r['who'] && is_readable($tf) && time() - filemtime($tf) < 5) foreach (file($tf, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $l) { $l = trim($l); if (preg_match('/^[A-Za-z0-9-]{3,12}$/', $l)) $w[] = $l; elseif (preg_match('/^\?(3[0-9]{6}|(?=[A-Z0-9-]*[A-Z])[A-Z0-9]{3,8}(-[PW])?)$/', $l, $pm)) $pr[] = $pm[1]; } $r['talker'] = $w; $r['maybe'] = $pr; mark_viewed(); return $r; }
 // callsign shape (as names.sh and topology.php): a prefix of 1 to 3 letters/digits with at least one letter, a digit, 1 to 4 letters
 const CSRE = '/^([A-Z][A-Z0-9]{0,2}|[0-9][A-Z][A-Z0-9]?|[0-9]{2}[A-Z])[0-9][A-Z]{1,4}$/';
 // 1.7.25: the key of a station in people.txt / peopleloc.txt: the callsign without -L / -R, and without a slash suffix (NX3F/L -> NX3F) or a prefix (VE3/NX3F -> NX3F); the same rule as names.sh (slashbase).
@@ -4232,7 +4246,7 @@ body.day #nowKeyed span.talker{box-shadow:inset 5px 0 0 #d97800;background:linea
 #nowKeyed span.talker::before,#nowKeyed span.solo::before{content:'keyed'}
 @media (max-width:700px){#nowKeyed span{margin-top:11px}}
 .hvm,.hvm:hover,body.day .hvm{color:#7d8794;font-style:normal;font-weight:400}
-tr.maybe td:first-child{box-shadow:inset 3px 0 0 rgba(217,138,31,.45)}#nowBody tr.maybe td:nth-child(2)::after{content:' probably';color:#c8862a;font-size:11px;white-space:nowrap}
+tr.maybe td:first-child{box-shadow:inset 3px 0 0 rgba(217,138,31,.45)}
 tr.behind td{box-shadow:inset 0 1px 0 #6e3a3a,inset 0 -1px 0 #6e3a3a}
 tr.behind td:first-child{box-shadow:inset 1px 0 0 #6e3a3a,inset 0 1px 0 #6e3a3a,inset 0 -1px 0 #6e3a3a}
 tr.behind td:last-child{box-shadow:inset -1px 0 0 #6e3a3a,inset 0 1px 0 #6e3a3a,inset 0 -1px 0 #6e3a3a}
@@ -4992,7 +5006,7 @@ function topKeyed(rows){
     var c = r.cells, parts = [r.getAttribute('data-node')];
     for (var k = 1; k < 3; k++) { var x = c[k] ? c[k].textContent.trim() : ''; if (x && x !== parts[0] && x !== parts[parts.length - 1]) parts.push(x); }
     var o = r.classList.contains('talker') || r.classList.contains('maybe');
-    var t = parts.map(function(p, n){ return (n === 2 ? '\u00a0' : '') + p; }).join(' \u00a0') + (r.classList.contains('maybe') ? '  (probably)' : '');
+    var t = parts.map(function(p, n){ return (n === 2 ? '\u00a0' : '') + p; }).join(' \u00a0');
     var nd = 'via ' + r.getAttribute('data-node'); var hub = o || Array.prototype.some.call(rows, function(x){ var v = x.getAttribute('data-via') || ''; return v === nd || v.indexOf(nd + ' ') === 0; }); (o ? org : red).push(hub ? t : [t]); sig += (o ? 'o' : hub ? 'r' : 's') + t + '|';
   }
   if (sig === nkSig && box.childNodes.length === red.length + org.length) return;

@@ -3,6 +3,13 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-25 (version 1.7.37)
+- **Changed:** a web, phone or EchoLink user talking behind a link is now named even when the node they are on does not run StumpyWare, as long as they are the only such user behind that link and every node behind it has answered "not me". This is worked out, not reported by the user's node. With two or more such users behind one link no name is shown.
+- **Changed:** that name appears in well under a second in testing (it took about 4 seconds), and the word "probably" is no longer shown; the row keeps a faint orange edge.
+- **Fixed:** with only one node behind a link, the worked-out name (EchoLink in 1.7.36) could fail to appear at all.
+- **Proven:** install, update from 1.7.36, roll back to 1.7.36, uninstall and fresh install on an Arduino UNO Q; update on a Raspberry Pi 5; settings and history unchanged by an update. A web app user was named on the air through a second node that did not answer for them (stand-in for a node without StumpyWare).
+- **Not proven:** the same through another owner's node without StumpyWare, on a busy hub, or with EchoLink on the air.
+
 ## 2026-12-25 (version 1.7.36)
 - **Added: "Show who is keyed behind a link"** (a box at the top of the page, off until you tick it; one switch for the node). The station talking behind a link gets an orange line. It asks over AllStar silently: nothing goes on the air and no sound is recorded. With the box on, your node also tells linked StumpyWare nodes who is talking into it, so EchoLink and phone users can be named when their node runs this version with the box ticked.
 - **Added:** "-H" after a callsign marks a HamVoIP node, when an answer already received shows it. No extra questions to the AllStar stats site.

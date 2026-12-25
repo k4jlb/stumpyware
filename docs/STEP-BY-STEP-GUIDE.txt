@@ -439,6 +439,8 @@ WHO IS KEYED BEHIND A LINK (new in 1.7.36)
   - With the box on, your node also tells linked StumpyWare nodes who is talking
     into it. That is how EchoLink and phone users can be named: their node has to
     run this version with the box ticked.
+  - New in 1.7.37: a web, phone or EchoLink user can be named even when their node
+    does not run StumpyWare, if they are the only such user behind that link.
   - How fast names appear on a very busy hub has not been proven.
 
 USE AT YOUR OWN RISK
@@ -450,5 +452,5 @@ VERIFY YOUR COPY (optional)
   On the node:
     sha256sum install-connect-lookup.sh
   should print:
-    10617c765b1498825db9cf12b860bd1a5edb692e9992a5f47a7c8d89a246effa
+    a45ae5fcd67f404707822404fed3ffd1ab77b17e55860256fed81bf38bdee33e
   You can also read the whole script in any text editor before running it.
