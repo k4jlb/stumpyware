@@ -154,7 +154,7 @@ curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connec
 ```
 
 Check the download is intact. It should print exactly this:
-`10617c765b1498825db9cf12b860bd1a5edb692e9992a5f47a7c8d89a246effa`
+`a45ae5fcd67f404707822404fed3ffd1ab77b17e55860256fed81bf38bdee33e`
 
 ```
 sha256sum install-connect-lookup.sh
@@ -179,6 +179,12 @@ stations connect.
 You can read the whole script in any text editor before running it. It
 contains no passwords and nothing that belongs to anyone else's node; your
 node number is the only thing that is filled in.
+
+## New in 1.7.37
+
+- **Changed:** a web, phone or EchoLink user talking behind a link is now named even when the node they are on does not run StumpyWare, as long as they are the only such user behind that link and every node behind it has answered "not me". This is worked out, not reported by the user's node. With two or more such users behind one link no name is shown.
+- **Changed:** that name appears in well under a second in testing (it took about 4 seconds), and the word "probably" is no longer shown; the row keeps a faint orange edge.
+- **Fixed:** with only one node behind a link, the worked-out name (EchoLink in 1.7.36) could fail to appear at all.
 
 ## New in 1.7.36
 
