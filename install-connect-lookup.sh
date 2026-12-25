@@ -23,7 +23,8 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.7.34"
+VERSION="1.7.36"
+KEYED_FEATURE=yes   # "who is keyed": set to no (and raise VERSION) to take it off every node that installs that version
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
 CUSTOM=/etc/asterisk/custom
@@ -32,6 +33,7 @@ CARDDIR=/var/lib/connect-lookup   # on the SD card / disk, never in RAM: kept ac
 HIST=$CARDDIR/history             # the daily connection logs (YYYY-MM-DD.log); LOGDIR is used instead if this folder cannot be written
 RUNDIR=/run/connect-lookup   # small folder in RAM for the fast-changing "right now" files (made again at every boot by TMPF)
 TMPF=/etc/tmpfiles.d/connect-lookup.conf
+KEPT=$CARDDIR/kept   # after a normal removal: the switch password's hash and the QRZ login, used again by a reinstall (only root can read them)
 MACRODIR=$CARDDIR/macros   # the Quick actions lists (on the SD card), owned by the web server so the Edit macros screen can save them
 MACROS=$MACRODIR/macros-   # the list of each node: $MACROS<node>.txt (never overwritten by an update)
 MACROQ=$RUNDIR/macro-q   # a button press from the page waits here (in RAM) until the quick-actions service runs it
@@ -50,6 +52,7 @@ NODE=""
 YES=0
 QRZ=0
 PWSET=0
+DELALL=0
 DELHIST=0
 MODE=install
 CHANGED=0
@@ -108,6 +111,7 @@ Options:
   --yes              do not ask for confirmation
   --uninstall        remove everything this installer added
   --delete-history   with --uninstall: also delete the saved connection history
+  --everything       with --uninstall: leave nothing behind (history, buttons, favorites, settings and the saved old copies too)
   --help             show this text
 EOF_USAGE
 }
@@ -163,7 +167,8 @@ for f in elnames.txt aslnames.txt people.txt peopleloc.txt; do [ -s $PC/$f ] && 
 # 1.7.1: the answer is read with bash's own string tools (no grep, tr, tail or sed started five times a second), "exec" saves a second
 # process for asterisk and stat, and the pause uses bash's read with a time limit on an empty pipe instead of starting the sleep program
 # (if that pipe cannot be made, sleep is used as before)
-( CK=0; SLOW=0; SFD=; LKP=
+( /usr/bin/python3 -I /etc/asterisk/custom/keyed-watch.py @NODE@   # 1.7.35: lighter check, one open connection; the loop below runs only if this ends
+  CK=0; SLOW=0; SFD=; LKP=
   { exec {SFD}<> <(:); } 2>/dev/null || SFD=
   nap() { if [ -n "$SFD" ]; then read -r -t "$1" -u "$SFD" _; [ $? -gt 128 ] && return; SFD=; fi; sleep "$1"; }
   while true; do
@@ -1152,7 +1157,7 @@ function get_stats1(string $node, int $ttl): ?array {
     foreach (($data['links'] ?? []) as $l) $links[] = trim((string)$l);
     // each link with its mode letter as that node reports it (T = full, R = listen-only), and when it reported
     $modes = is_string($data['nodes'] ?? null) ? trim($data['nodes']) : '';
-    $c = ['ts' => time(), 'ok' => true, 'entries' => $entries, 'links' => $links, 'modes' => $modes, 'posted' => (int)($data['time'] ?? 0), 'self' => $self];
+    $c = ['ts' => time(), 'ok' => true, 'hv' => stripos((string)(is_scalar($data['apprptvers'] ?? null) ? $data['apprptvers'] : ''), 'hamvoip') !== false, 'entries' => $entries, 'links' => $links, 'modes' => $modes, 'posted' => (int)($data['time'] ?? 0), 'self' => $self];
     @file_put_contents($cf, json_encode($c));
     return $c;
 }
@@ -1233,6 +1238,14 @@ if (count($direct) === 1 && time() - (int)@filemtime(fresh('direct.txt')) < 15 &
         'confirmed_at' => time(), 'inferred' => true];
     $unresolved = [];
 }
+// 1.7.35: which stations run HamVoIP (node => [1 or 0, when seen]), for the -H after the callsign. Only from answers this run already used:
+// never one question more to the stats site. Kept for 7 days.
+$soft = [];
+foreach ((is_array($old['soft'] ?? null) ? $old['soft'] : []) as $n => $v) if (is_array($v) && time() - (int)($v[1] ?? 0) < 604800) $soft[(string)$n] = $v;
+foreach ($got as $n => $c) if (isset($c['hv'])) $soft[(string)$n] = [$c['hv'] ? 1 : 0, time()];
+uasort($soft, fn($a, $b) => (int)($b[1] ?? 0) <=> (int)($a[1] ?? 0));
+$soft = array_slice($soft, 0, 1000, true);
+
 // questions left over this minute refresh the oldest answers used above, for the next run
 $ages = [];
 foreach ($got as $n => $c) if (time() - (int)$c['ts'] >= $OK_TTL) $ages[(string)$n] = (int)$c['ts'];
@@ -1303,6 +1316,7 @@ $out = [
     'monitoring' => $monitoring,
     'remembered_routes' => $remembered,
     'owners' => (object)$owners,
+    'soft' => (object)$soft,
 ];
 $tmp = "$OUT.tmp";
 if (@file_put_contents($tmp, json_encode($out, JSON_UNESCAPED_SLASHES)) !== false) {
@@ -1421,6 +1435,1670 @@ WantedBy=timers.target
 CL_EOF_UNIT5
 }
 
+emit_whokeyed() { cat <<'CL_EOF_WHO'
+#!/usr/bin/python3
+# connect-lookup-installer-v1
+"""StumpyWare "who is keyed": names the station that is really keyed behind a direct link.
+
+When a direct link starts talking it asks down that one link, quietly ("K?", AMI SendText: nothing is spoken),
+listens for the answers, and writes the numbers that say "keyed" to /run/connect-lookup/talker.txt
+(one per line; rewritten every second, empty when nobody is named). Runs as the asterisk user with the one extra
+right to read network packets: python3 -I whokeyed.py <our node>
+
+While somebody is named it asks only that station, by number, every few seconds ("still keyed?"); as soon as the
+answer is no (or none comes) it asks the others again, so the next talker is found even without a pause.
+
+EchoLink stations never answer. "?<number>" (probably): two questions in a row were answered, nobody said "keyed",
+and the one station behind the link that did not answer is an EchoLink station.
+
+It also ANSWERS for its own: when a "K?" comes in over a link and a station that has no way to answer (EchoLink,
+phone, web) is transmitting into this node, it sends "K <asker> <that station> 1 0" back the same way.
+
+It only believes packets that belong to one of this node's own link calls (address, port and call number).
+The box at the top of the page is the switch: when it is off (or the page no longer has the box, after going back to
+an older version), nothing is read, asked or answered. It asks only while somebody has the page open.
+It never records sound.
+
+It also believes a station that says so itself, unasked: "K * <station> <1|0> 0".
+It never asks everybody at once: that many answers in the same instant can choke a hub. It asks one station after the
+other, those that talked lately first. While nobody talks it asks each station once when it last talked. When several
+stations have the page open they divide the list, and the first to find the talker tells the others.
+"""
+import ctypes
+import os
+import random
+import re
+import select
+import socket
+import struct
+import subprocess
+import sys
+import time
+import zlib
+
+OWN = sys.argv[1]
+RUN = "/run/connect-lookup"
+OUT = RUN + "/talker.txt"
+SWITCH = "/var/lib/connect-lookup/keyed-switch"     # "1" = on; the page writes it
+PAGE = "/var/www/html/connect-lookup/index.php"
+PORTS = {4569, 4573}
+FIRST = 4        # so many stations are asked together when somebody starts to talk (more answers at once are never asked for)
+GAP = 0.05       # never two questions closer than this
+BIGGAP = 2.0     # ... or than this once more than TOOMANY stations have been asked in one over
+CONFIRM = 1.0    # somebody is named: ask that station "still keyed?" this often
+FINDER = 0.6     # ... this often by the one that told the others: they rely on it
+ALONE = 1.0      # ... this often when no other station is asking (3.0 kept an old name up to 2.8 s when two talk back to back)
+AGAIN = 8.0      # nobody is named although the link is talking: ask again this often
+RETRY = 2.5      # one quick second try when nobody said "keyed"
+HOLD = 12.0      # forget a name that was not confirmed for this long
+QUIET = 3.0      # after an "unkey", ask again after this long even if no audio was noticed
+SETTLE = 0.25    # audio this soon after an "unkey" is the tail of the same over
+BLIP = 0.6       # a name stays this long after an "unkey": a weak signal flickers off and on many times a second
+LINGER = 2.0     # a link that stops talking is still remembered this long, so a late answer to our question counts
+LISTEN = 2.2     # answers to a question are all in after this long (under RETRY)
+TOOMANY = 60     # stations behind a link: above this, ask recent talkers first
+BIG = 500         # above this, never ask everybody
+REPEAT_WAIT = 3.5  # an announcement waits this long for its link to light up
+SMALL = 4        # never put one question that more than this many stations answer at once (a burst can choke a hub)
+ONEGAP = 0.06    # one station by number at a time, this far apart (one answer each, no burst)
+TOGETHER = 100   # all stations that have the page open together: at most this many questions a second
+TOP = 12         # at most this many of the likely ones first
+LATELY = 3600    # talked this short ago: asked first
+SURVEY = 0.5     # nobody talks: ask those we know nothing about this often when they last talked, one at a time
+NOBODY = 40      # this many questions without one answer: the hub does not pass them on
+SPILL = 12       # a question to a station behind a second hub goes out over every link of the first one: when so many of them come by in a second, all pages together ask no faster than this
+CROWDED = 6      # this many announcements within a second: ask and tell nothing just now
+SHARE = 0.6      # tell the others whom we found within this
+BIGGROUP = 8     # more stations than this behind a link: those that have the page open tell each other, and take turns asking
+WATCHING = 900   # ... this often: "K? 1 <we> 0 0", a question to nobody (no node has the number 1). Nodes pass it on to all, none answers
+STUCK = 45       # "keyed" for this much longer than the link has been talking = a stuck node, not the talker
+ECHOLINK = r"3\d{6}"
+NOAPP = r"3\d{6}|(?=[A-Z0-9-]*[A-Z])[A-Z0-9]{3,8}(-[PW])?"     # EchoLink numbers and phone / web names: they never answer
+
+
+def log(*a):
+    print(*a, flush=True)
+
+
+_page = [None, False]
+
+
+def page_has_box():
+    """False after going back to a version without the box: then this program does nothing."""
+    try:
+        seen = os.stat(PAGE).st_mtime
+        if seen != _page[0]:
+            with open(PAGE, "rb") as f:
+                _page[0], _page[1] = seen, b"function who_on()" in f.read()
+    except OSError:
+        return False
+    return _page[1]
+
+
+def switched_on():
+    try:
+        with open(SWITCH) as f:
+            return f.read(8).strip() == "1" and page_has_box()
+    except OSError:
+        return False
+
+
+def page_open():
+    """Is somebody looking at the page (it touches "viewed" while open)?"""
+    try:
+        return time.time() - os.stat(RUN + "/viewed").st_mtime < 30
+    except OSError:
+        return False
+
+
+def ami_login():
+    """(host, port, user, secret) from manager.conf, or None."""
+    section, host, port = None, "127.0.0.1", 5038
+    with open("/etc/asterisk/manager.conf", errors="replace") as f:
+        for line in f:
+            line = line.split(";")[0].strip()
+            m = re.match(r"\[(\w[\w-]*)\]", line)
+            if m:
+                section = m.group(1)
+                continue
+            key, eq, value = line.partition("=")
+            key, value = key.strip(), value.lstrip(">").strip()
+            if not eq:
+                continue
+            if section == "general" and key == "port" and value.isdigit():
+                port = int(value)
+            elif section == "general" and key == "bindaddr" and value not in ("", "0.0.0.0", "::"):
+                host = value
+            elif section and section != "general" and key == "secret":
+                return host, port, section, value
+    return None
+
+
+class Ami:
+    def __init__(self):
+        self.s = None
+        self.complained = False
+        self.failed = False
+        self.refused = -60.0        # when Asterisk last refused our login: not tried again for 10 s
+
+    def send(self, *lines):
+        self.s.sendall(("\r\n".join(lines) + "\r\n\r\n").encode())
+
+    def drain(self):
+        # read only what is already waiting: on a socket with a timeout, recv() would wait for it even with MSG_DONTWAIT
+        try:
+            while self.s and select.select([self.s], [], [], 0)[0]:
+                data = self.s.recv(4096)
+                if not data:
+                    self.close()
+                elif b"Response: Error" in data:
+                    self.failed = self.failed or b"No such channel" in data     # the link has called again: look it up
+                    log("AMI error:", " ".join(data.decode("ascii", "replace").split()))
+        except OSError:
+            self.close()
+
+    def close(self):
+        if self.s:
+            self.s.close()
+        self.s = None
+
+    def logged_in(self):
+        """Wait (at most 3 s, only when connecting) for Asterisk's answer to the login."""
+        got, end = b"", time.monotonic() + 3
+        while time.monotonic() < end:
+            if not select.select([self.s], [], [], 0.2)[0]:
+                continue
+            data = self.s.recv(4096)
+            if not data:
+                return False
+            got += data
+            at = got.find(b"Response:")
+            if at >= 0 and b"\r\n\r\n" in got[at:]:
+                return got[at:].startswith(b"Response: Success")
+        return False
+
+    def ask(self, chan, message=None):
+        for _ in range(2):
+            try:
+                if not self.s:
+                    if time.monotonic() - self.refused < 10:
+                        return False
+                    found = ami_login()
+                    if not found:
+                        if not self.complained:
+                            log("no AMI user in manager.conf: cannot ask who is keyed")
+                            self.complained = True
+                        return False
+                    self.s = socket.create_connection((found[0], found[1]), 3)
+                    self.send("Action: Login", "Username: " + found[2], "Secret: " + found[3], "Events: off")
+                    if not self.logged_in():
+                        if not self.complained:
+                            log("Asterisk refused the AMI login: cannot ask who is keyed")
+                            self.complained = True
+                        self.refused = time.monotonic()
+                        self.close()
+                        return False
+                    self.complained = False
+                self.drain()
+                self.send("Action: SendText", "Channel: " + chan, "Message: " + (message or "K? * %s 0 0" % OWN))
+                return True
+            except (OSError, AttributeError):
+                self.close()
+        return False
+
+
+def asterisk(command):
+    try:
+        return subprocess.run(["/usr/sbin/asterisk", "-rx", command], capture_output=True, text=True, errors="replace", timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def note_ports(chans):
+    """Links may use any port (not only 4569): learn them from the channel names, "IAX2/<address>:<port>-n"."""
+    for c in chans:
+        m = re.search(r":(\d+)-", c)
+        if m:
+            PORTS.add(int(m.group(1)))
+
+
+def link_chans():
+    """{linked station: its IAX2 channel}, all links with one command."""
+    chans = {}
+    for line in asterisk("core show channels concise").splitlines():
+        f = line.split("!")
+        if len(f) > 7 and f[0].startswith("IAX2/") and f[5] == "Rpt":
+            node = f[7] if f[6] == OWN else f[2]        # incoming : outgoing
+            if node != OWN and re.fullmatch(NOAPP + r"|\d{4,7}", node):
+                chans[node] = f[0]
+    note_ports(chans.values())
+    return chans
+
+
+class Lines:
+    """Which of our link calls a packet belongs to. Anything else is a stranger and is ignored."""
+
+    def __init__(self):
+        self.set({})
+
+    def set(self, chans):
+        self.chans = chans
+        self.call, self.addr, self.named = {}, {}, {}
+        self.learned = {k: v for k, v in getattr(self, "learned", {}).items() if v in chans}   # the other end's call numbers
+        for node, c in chans.items():
+            m = re.match(r"IAX2/\[?([0-9A-Fa-f.:]+?)\]?:(\d+)-(\d+)$", c)
+            if m:
+                a = (m.group(1).lower().replace("::ffff:", ""), int(m.group(2)))
+                self.call[a + (int(m.group(3)),)] = node
+                self.addr.setdefault(a, []).append(node)
+            else:                                           # a peer known by name: only our call number to go by
+                m = re.search(r"-(\d+)$", c)
+                if m:
+                    self.named[int(m.group(1))] = node
+
+    def of(self, src, sp, p):
+        if len(p) < 4:
+            return None
+        a = (src.lower().replace("::ffff:", ""), sp)
+        scall = ((p[0] & 0x7F) << 8) | p[1]
+        if p[0] & 0x80:                                     # full frame: it carries OUR call number
+            if len(p) < 12 or not scall:
+                return None
+            ours = ((p[2] & 0x7F) << 8) | p[3]
+            n = self.call.get(a + (ours,)) or self.named.get(ours)
+            if n:
+                if len(self.learned) > 4000:
+                    for k in list(self.learned)[:2000]:     # the oldest half; the ones in use stay
+                        del self.learned[k]
+                self.learned[a + (scall,)] = n
+            return n
+        if not scall:
+            return None
+        n = self.learned.get(a + (scall,))                  # audio-only frame: only the other end's call number
+        if n in self.chans:
+            return n
+        only = self.addr.get(a, ())
+        return only[0] if len(only) == 1 else None
+
+
+def udp_of(d):
+    """(source address, source port, destination port, payload) of an IPv4 or IPv6 UDP packet, else None."""
+    if len(d) >= 28 and d[0] >> 4 == 4 and d[9] == 17:
+        if d[6] & 0x3F or d[7]:
+            return None             # a piece of a split packet (first or later): not a whole datagram
+        start, src = (d[0] & 15) * 4, socket.inet_ntop(socket.AF_INET, d[12:16])
+    elif len(d) >= 48 and d[0] >> 4 == 6 and d[6] == 17:
+        start, src = 40, socket.inet_ntop(socket.AF_INET6, d[8:24])
+    else:
+        return None
+    if len(d) < start + 8:
+        return None
+    sp, dp = struct.unpack("!HH", d[start:start + 4])
+    return src, sp, dp, d[start + 8:]
+
+
+def udp_only(sock):
+    """Have the kernel hand over arriving UDP packets only: not our own, not the rest of the node's traffic."""
+    code = [(0x20, 0, 0, 0xFFFFF004),   # packet type
+            (0x15, 9, 0, 4),            # one we are sending: drop
+            (0x30, 0, 0, 0),            # first byte
+            (0x54, 0, 0, 0xF0),         # its version half
+            (0x15, 0, 2, 0x40),         # IPv4?
+            (0x30, 0, 0, 9),            # protocol
+            (0x15, 3, 4, 17),           # UDP: keep, else drop
+            (0x15, 0, 3, 0x60),         # IPv6?
+            (0x30, 0, 0, 6),            # next header
+            (0x15, 0, 1, 17),
+            (0x06, 0, 0, 0x40000),      # keep
+            (0x06, 0, 0, 0)]            # drop
+    buf = ctypes.create_string_buffer(b"".join(struct.pack("HBBI", *c) for c in code))
+    sock.setsockopt(socket.SOL_SOCKET, 26, struct.pack("HL", len(code), ctypes.addressof(buf)))      # SO_ATTACH_FILTER
+
+
+def audio_event(p):
+    """"unkey" (the other end stopped talking), "voice" (audio is arriving), or None."""
+    if len(p) >= 12 and p[0] & 0x80 and not (p[0] == 0x80 and p[1] == 0):
+        if p[10] == 4 and p[11] == 13:
+            return "unkey"
+        return "voice" if p[10] == 2 else None
+    if len(p) > 30 and not p[0] & 0x80 and (p[0] or p[1]):      # mini frame: audio
+        return "voice"
+    return None
+
+
+def own_talkers(variables):
+    """Stations without app_rpt that are transmitting into this node, from "rpt show variables"."""
+    m = re.search(r"RPT_ALINKS=(\S+)", variables)
+    if not m:
+        return []
+    return [t[:-2] for t in m.group(1).split(",")[1:] if t.endswith("K") and re.fullmatch(NOAPP, t[:-2])]
+
+
+def answer(ami, asker, chan):
+    for name in own_talkers(asterisk("rpt show variables " + OWN)):
+        if ami.ask(chan, "K %s %s 1 0" % (asker, name)):
+            log("answered", asker, "for", name)
+
+
+def talking_links():
+    try:
+        if time.time() - os.stat(RUN + "/keyed.txt").st_mtime > 5:
+            return set()
+        with open(RUN + "/keyed.txt") as f:
+            return {x.strip() for x in f if re.fullmatch(r"\d{4,7}", x.strip()) and x.strip() != OWN}
+    except OSError:
+        return set()
+
+
+def behind(links_txt, link):
+    """{station: mode letter} behind one direct link. Line 1 is RPT_LINKS, line 2 the direct links; in line 1 every
+    direct link is followed by the list its neighbour sent."""
+    ln = links_txt.split("\n")
+    if len(ln) < 2:
+        return {}
+    direct = set(ln[1].split(","))
+    group, out, seen = None, {}, set()
+    for tok in ln[0].split(",")[1:]:
+        mode, name = tok[:1], tok[1:]
+        if name in direct and name not in seen:
+            seen.add(name)
+            group = name
+        elif group == link and name:
+            out[name] = mode
+    return out
+
+
+def links_now():
+    try:
+        if time.time() - os.stat(RUN + "/keyed.txt").st_mtime > 5:
+            return ""
+        with open(RUN + "/links.txt") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def probable(stations, link, answered):
+    """The EchoLink station that is the only one left when a whole round said "not keyed", or None."""
+    if link not in answered or any(answered.values()):
+        return None
+    left = [n for n in stations if n not in answered and n != OWN]
+    if len(left) == 1 and re.fullmatch(ECHOLINK, left[0]) and stations[left[0]] != "R":
+        return left[0]
+    return None
+
+
+def whom(st, pool, link, size, keyed_at, deaf, now, turn=(), silent=(), far=()):
+    """Whom to ask behind one link: never everybody (all would answer in the same instant, and just after linking we may not
+    know yet how many they are), one station by number at a time, so only one answer ever comes back per question. Best guess first: every answer also says how long
+    ago that station talked last, so those that talked in the last hour come first, latest first; then those we know
+    nothing about, then the ones that have been silent for long, last those that never answer."""
+    lately = sorted((x for x in pool if now - keyed_at.get(x, -1e9) < LATELY), key=lambda x: -keyed_at[x])
+    # Conversations take turns: the next voice is usually the one BEFORE the last one (80% on the first try in real talk)
+    top = (lately[1:2] + lately[:1] + lately[2:])[:TOP]
+    if link in pool and link not in keyed_at:
+        top.append(link)                # the hub's own radio
+    rest = sorted((x for x in pool if x not in top), key=lambda x: (deaf.get(x, 0) >= 3, x))
+    at = st["at"] % len(rest) if rest else 0
+    # Many pages open: they know of each other, so each takes its own part of the list; the first to find the talker tells
+    # all. rank = how many of the others come before us for that station; the same sum gives the same answer on every node.
+    rank = shares(pool, turn)
+    first = [x for x in top if rank[x] < (1 if len(turn) < 6 else 2)]
+    rest = [x for _, x in sorted(((deaf.get(x, 0) >= 3, rank[x], x in far, -int(keyed_at.get(x, now - 86400) / 600), k), x) for k, x in enumerate(rest[at:] + rest[:at]))]
+    mine = [x for x in rest if rank[x] == 0 and deaf.get(x, 0) < 3]
+    done = st.setdefault("done", set())
+    for x in first + mine + top + rest:
+        if x not in done and x not in silent:
+            done.add(x)
+            st["at"] += 1
+            return [x]
+    if len(done) >= len(pool):
+        done.clear()                    # once round: again from the best guess
+        st["round"] = st.get("round", 0) + 1
+    return []
+
+
+def turn_of(askers, now):
+    """The other stations that have the page open."""
+    return sorted(a for a, t in askers.items() if now - t < 2.5 * WATCHING)[:100]
+
+
+_shares = [None, {}]
+
+
+def shares(pool, others_):
+    key = (tuple(pool), tuple(others_))
+    if _shares[0] != key:
+        def draw(who, x):
+            return zlib.crc32((who + " " + x).encode())
+        _shares[:] = [key, {x: sum(draw(o, x) < draw(OWN, x) for o in others_) for x in pool}]
+    return _shares[1]
+
+
+def remembered(save=None):
+    """The recent talkers, kept in RAM beside the other right-now files, so a restart does not forget them."""
+    path = RUN + "/recent.txt"
+    try:
+        if save is None:
+            with open(path) as f:
+                return [x for x in f.read().split() if re.fullmatch(r"\d{4,7}", x)][:40]
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o644)
+        with os.fdopen(fd, "w") as f:
+            f.write("\n".join(save))
+    except OSError:
+        pass
+    return []
+
+
+def put(name, text):
+    try:
+        fd = os.open(RUN + "/" + name, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o644)
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+    except OSError:
+        pass
+
+
+def numbered(name):
+    """A station that answers a question put to it by number."""
+    return bool(re.fullmatch(r"\d{4,7}", name)) and not re.fullmatch(ECHOLINK, name)
+
+
+def write(names):
+    tmp = OUT + ".tmp"
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
+        os.write(fd, "".join(n + "\n" for n in names).encode())
+        os.close(fd)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, OUT)
+    except OSError:
+        pass
+
+
+def others(askers, now):
+    """How many other stations have been asking (they have the page open too). A question to one station reaches only
+    that station, so in a big group each of them also says so to all now and then (see WATCHING)."""
+    return sum(1 for t in askers.values() if now - t < 2.5 * WATCHING)
+
+
+def spread(askers, now):
+    """Many stations with the page open want to ask at the same instant. The more of them there are, the wider
+    everybody's first question is spread, so they never arrive as one burst. Alone, nothing waits."""
+    return random.random() * min(1.5, 0.02 * others(askers, now))
+
+
+def first_wait(askers, now, size):
+    """The first question of an over, or after somebody stopped: every station with the page open asks the same station at
+    that moment. 20 of them together put 19 messages at once on one link of a hub, and that choked it in a test. So it is
+    spread over a tenth of a second for each of them. With up to 3 others nothing waits (in a big group: up to 0.4 s,
+    because we may not know yet of the others)."""
+    return random.random() * max(min(0.3, 0.01 * others(askers, now)), min(0.2, 0.02 * size) if size > BIGGROUP else 0)
+
+
+def new_over(st, now):
+    st.pop("hold", None)
+    st.pop("later", None)
+    st["quiet"], st["tries"], st["asked"], st["since"], st["all_at"], st["check"], st["done"], st["round"] = 0.0, 0, 0.0, now, 0.0, [], set(), 0
+
+
+def main():
+    sock = socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(0x0003))
+    sock.settimeout(0.2)
+    try:
+        udp_only(sock)
+    except OSError as e:
+        log("no packet filter:", e)
+    ami = Ami()
+    lines = Lines()
+    names = {}                      # station -> (when it last said "keyed", the link it is behind)
+    maybe = {}                      # EchoLink station -> (when it was last the only one left, link)
+    links = {}                      # talking link -> what we know about this over
+    stations = {}                   # talking link -> the stations behind it
+    hello, hello_at = 0.0, -1e9     # when to say next that we have the page open, when we said it last
+    recent = remembered()           # stations that answered "keyed", latest first (kept over a restart)
+    keyed_at = {x: time.monotonic() - 600 - k for k, x in enumerate(recent)}     # station -> when it last talked, from the seconds in its answers
+    deaf = {}                       # station -> how many questions in a row it did not answer
+    hunt = {}                       # link -> (began, ended) of an over that ended without a name: who was it? (asked first next time)
+    spill = []                      # when questions of others to one station came by here as well, in the last second (see SPILL)
+    far = {}                        # those stations: they are behind a second hub
+    unheard = {}                    # link -> questions in a row without any answer from there
+    crowd = []                      # when we heard stations announce, in the last second
+    stopping = {}                   # ... and that has stopped: station -> (when to tell the others, link)
+    mine_found = {}                 # station we found by asking -> (link, when to tell the others, last told)
+    survey_at = hello_look = 0.0
+    askers = {}                     # other stations that ask who is keyed -> when we last noticed it
+    seen = {}
+    own_word = {}                   # station -> when it last announced it is talking
+    newest = {}                     # (link, station) -> (call, time stamp) of the last word about it
+    news = {}                       # station -> (when it last announced, "1" talking or "0" stopped)
+    told = {}                       # announced "talking" but its link is not lit yet: station -> (when, link)
+    answered_at = {}                # link -> when we last answered a question from it
+    chans_at = 0.0
+    alive = {}                      # link -> when a packet of it was last recognised
+    tried = {}                      # link -> (when, how often) its channel was looked up because nothing was recognised
+    heard = {}                      # direct link -> when its audio was last noticed (faster than keyed.txt)
+    walk = {}                       # link -> how far down its list we had got
+    last_look = last_ask = last_write = 0.0
+    shown = None
+    said = set()
+    on = None
+    log("watching", OWN)
+
+    def tell(station, keyed, link):
+        """Say for a station that has no StumpyWare that it talks (or stopped). A hub tells its other links; everybody else
+        tells the link it came from, whose hub passes it on."""
+        to = [c for n, c in lines.chans.items() if n != link and n != station] if len(lines.chans) > 2 else [lines.chans.get(link)]
+        for c in to:
+            if c:
+                ami.ask(c, "K * %s %d 0" % (station, keyed))
+        log("told the others:", station, "talking" if keyed else "stopped")
+
+    def asks_for_others(link):
+        """This node is a hub, nobody has its page open, but others do: it is nearest, so it asks for all of them."""
+        return len(lines.chans) > 2 and others(askers, time.monotonic()) > 0 and bool(stations.get(link))
+
+    while True:
+        now = time.monotonic()
+        looked = now - last_look >= (0.02 if links else 0.2)
+        if looked:
+            last_look = now
+            state = switched_on()
+            if state != on:
+                on = state
+                log("switch", "on" if on else "off")
+                names.clear()
+                maybe.clear()
+                links.clear()
+                heard.clear()
+                lines.set({})
+                chans_at, shown = 0.0, None
+                write([])
+                if on:                                  # throw away what piled up while off
+                    sock.settimeout(0.0)
+                    try:
+                        for _ in range(5000):
+                            sock.recvfrom(4096)
+                    except OSError:
+                        pass
+                    sock.settimeout(0.05 if links else 0.2)
+        if not on:
+            time.sleep(0.5)
+            continue
+        if looked:
+            cur = talking_links() | {n for n, t in heard.items() if now - t < 1.0}
+            # a link that called again has a new channel: its audio is then not recognised, although keyed.txt says it talks
+            lost = [n for n in cur if n in lines.chans and now - alive.get(n, 0) > 0.4 and now - tried.get(n, (0, 0))[0] >= (1 if tried.get(n, (0, 0))[1] < 5 else 10)]
+            if now - chans_at >= 10 or (now - chans_at >= 1 and (lost or ami.failed or any(n not in lines.chans for n in cur))):
+                chans_at, before = now, lines.chans
+                ami.failed = False
+                for n in lost:
+                    tried[n] = (now, tried.get(n, (0, 0))[1] + 1)
+                lines.set(link_chans())
+                for n in list(unheard):
+                    if lines.chans.get(n) != before.get(n):
+                        del unheard[n]                      # linked again: perhaps it answers now
+                for n in links:
+                    if lines.chans.get(n) != before.get(n) and not any(v[1] == n for v in names.values()):
+                        links[n]["tries"], links[n]["asked"] = 0, 0.0       # what was asked went to the old channel: ask now
+            for n in list(links):
+                st = links[n]
+                if n in cur:
+                    if st.pop("gone", None) and not st["quiet"]:
+                        new_over(st, now)
+                elif now - st.setdefault("gone", now) > LINGER:
+                    for k in [k for k, v in names.items() if v[1] == n and now - own_word.get(k, 0) < REPEAT_WAIT]:
+                        told[k] = names[k]          # it has just said it is talking: its audio is still on the way
+                    if not st.get("known") and now - st["since"] > 1:
+                        hunt[n] = (st["since"], st["gone"], st["done"], st["at"])
+                    del links[n]
+                    said.discard(n)
+            for n in cur:
+                if n not in links:
+                    links[n] = {"judged": True, "empty": 0, "who": None, "answered": {}, "at": walk.get(n, random.randrange(1000)), "no": {}}
+                    new_over(links[n], now)
+                    hunt.pop(n, None)
+            lt = links_now()
+            stations = {n: behind(lt, n) for n in links}
+            for k, (t, n) in list(told.items()):
+                if now - t > REPEAT_WAIT:
+                    del told[k]
+                elif n in links and (k == n or k in stations.get(n, {})):
+                    log("announced:", k, "now shown via", n)
+                    names[k] = (now, n)
+                    del told[k]
+            for d in (names, maybe):
+                for k, (t, n) in list(d.items()):
+                    if n not in links or now - t > HOLD:
+                        del d[k]
+            for n, st in sorted(links.items(), key=lambda x: x[1]["asked"]):      # busy links take turns
+                if st["check"] and now - st["asked"] >= LISTEN:      # "still keyed?" not confirmed: drop, ask everybody
+                    for k in st["check"]:
+                        if k in names and names[k][1] == n and names[k][0] < st["asked"] and now - own_word.get(k, 0) > 2 * REPEAT_WAIT:
+                            del names[k]
+                    st["check"] = []
+                    if not any(v[1] == n for v in names.values()):
+                        st.pop("hold", None)
+                        st["tries"], st["asked"], st["all_at"], st["done"], st["round"] = 1, 0.0, 0.0, set(), 0    # ask the others now
+                mine = [k for k, v in names.items() if v[1] == n]
+                if mine:
+                    st["known"] = True
+                if not st["judged"] and now - st["asked"] >= LISTEN:
+                    st["judged"] = True
+                    who = None if mine else probable(stations[n], n, st["answered"])
+                    st["empty"] = st["empty"] + 1 if who and who == st["who"] else (1 if who else 0)
+                    st["who"] = who
+                    if st["empty"] >= 2:
+                        maybe[who] = (now, n)
+                        log("probably", who, "behind", n)
+                if st["quiet"] and now - st["quiet"] >= BLIP:        # really stopped, not a flicker
+                    for dd in (names, maybe):
+                        for k in [k for k, v in dd.items() if v[1] == n and own_word.get(k, 0) <= st["quiet"]]:
+                            del dd[k]           # one that announced itself after the link fell quiet is the next talker
+                if "gone" in st or (st["quiet"] and now - st["quiet"] < QUIET):
+                    continue
+                if (mine and not any(k in mine_found for k in mine) and all(now - own_word.get(k, 0) < 2 * REPEAT_WAIT for k in mine)) or any(v[1] == n for v in told.values()):
+                    st.pop("hold", None)    # once it stops, everybody wants to ask at that moment: wait for our turn again
+                    continue                # it says so itself: no need to ask
+                here = [n] + [x for x in stations[n] if x != n]     # the linked station's own radio counts too
+                size = sum(1 for x in here if numbered(x))         # how many would answer a question to everybody
+                if unheard.get(n, 0) >= NOBODY and now - last_ask < 20:
+                    continue                                # this hub does not pass questions on (HamVoIP): do not bother it
+                if len(spill) >= SPILL + 3:
+                    if now - st["asked"] >= 0.3:
+                        st["asked"] = now + random.random() * 0.3 - 0.3
+                    continue                                # so do the questions to stations behind a second hub
+                if len(crowd) >= CROWDED:
+                    continue                                # many words are going round just now: do not add to them
+                if now - last_ask < GAP or not (page_open() or asks_for_others(n)):
+                    continue
+                if mine:
+                    st.pop("hold", None)
+                    if askers and not any(k in mine_found for k in mine) and now - min(names[k][0] for k in mine) < CONFIRM + st.setdefault("later", 4 * spread(askers, now)):
+                        continue            # many are asking: it has just been confirmed, perhaps to somebody else
+                    by_number = all(numbered(k) for k in mine)
+                    wait = (FINDER if any(mine_found.get(k, (0, 0, 0))[2] for k in mine) else CONFIRM if others(askers, now) else ALONE) + st.setdefault("own", random.random() * 0.3) if by_number or size <= SMALL else AGAIN
+                    if now - st["asked"] < wait:
+                        continue
+                    one = [mine[st["tries"] % len(mine)]]           # one question a turn, so each is paced
+                    targets = one if by_number else []
+                else:
+                    if st["asked"] == 0.0:                  # first question of an over, or since the last one stopped
+                        if "hold" not in st:
+                            st["hold"], st["no"] = now + first_wait(askers, now, size), {}
+                        if now < st["hold"]:
+                            continue
+                    pool = [x for x in here if numbered(x)]
+                    if st["round"] < 1:                     # one at a time; slower while many others ask too
+                        wait = max(ONEGAP, others(askers, now) / (SPILL if len(far) >= 3 else TOGETHER)) if st["tries"] else 0
+                    elif not st["done"]:
+                        wait = RETRY                        # once round and nobody said "keyed": a pause, then slower
+                    else:
+                        wait = BIGGAP if size > TOOMANY else max(0.3, others(askers, now) / (SPILL if len(far) >= 3 else TOGETHER))
+                    if now - st["asked"] < wait:
+                        continue
+                    silent = {x for x, t in st["no"].items() if now - t < 2}    # just told somebody else "not keyed"
+                    targets = whom(st, pool, n, size, keyed_at, deaf, now, turn_of(askers, now), silent, far)
+                    if unheard.get(n, 0) >= NOBODY:
+                        targets = [n]                       # now and then one question to the hub itself: does it answer now?
+                    elif targets and len(st["done"]) == 1 and size <= 50 and not far and not others(askers, now):
+                        for _ in range(FIRST - 1):          # the first question goes to the likeliest few together
+                            targets += whom(st, pool, n, size, keyed_at, deaf, now, turn_of(askers, now), silent, far)
+                    walk[n] = st.get("at", 0)
+                    if not targets and st["done"] == set():
+                        st["judged"], st["asked"] = False, now      # everybody has been asked: "probably" can be judged
+                chan = lines.chans.get(n)
+                if not targets or not chan:
+                    continue
+                st["asked"] = now
+                st["tries"] += 1
+                if any([ami.ask(chan, "K? %s %s 0 0" % (t, OWN)) for t in targets]):
+                    last_ask = now
+                    unheard[n] = unheard.get(n, 0) + len(targets)
+                    if unheard[n] >= NOBODY and unheard[n] - len(targets) < NOBODY:
+                        log("nobody behind", n, "answers: asking stopped")
+                    for t in targets:
+                        deaf[t] = deaf.get(t, 0) + 1
+                    if len(st["done"]) <= len(targets):
+                        st["answered"] = {}
+                    st["check"] = [t for t in targets if t in mine]
+                    if not mine:
+                        log("asked behind", n, "(only " + " ".join(targets) + ")")
+            while crowd and now - crowd[0] > 1.0:
+                crowd.pop(0)
+            while spill and now - spill[0] > 1.0:
+                spill.pop(0)
+            for k in [k for k, t in far.items() if now - t > 900]:
+                del far[k]
+            # tell the others whom we found, so that they need not ask (and see the name as soon as one of us finds it)
+            for k, (n, at, last) in list(mine_found.items()):
+                if k not in names or n not in links:
+                    del mine_found[k]
+                elif now - own_word.get(k, 0) < REPEAT_WAIT:
+                    if last:
+                        continue                            # we told it as well: we keep asking that station, for all
+                    del mine_found[k]                       # it says so itself, or somebody else has told already
+                if k in mine_found and not last and now >= at and (len(crowd) >= CROWDED or any(v[1] == n and x != k and now - own_word.get(x, 0) < 2 * REPEAT_WAIT for x, v in names.items())):
+                    del mine_found[k]                       # the others know of somebody already: one name is enough, every word goes out to all
+                    continue
+                if k in mine_found and not last and now >= at and crowd:
+                    mine_found[k] = (n, now + 0.5 + random.random() * 0.5, 0.0)     # others are telling just now: later, if still needed
+                    continue
+                if k in mine_found and now >= at and now - last >= 3.0:
+                    mine_found[k] = (n, at, now)
+                    tell(k, 1, n)
+            for k, (at, n) in list(stopping.items()):
+                if now >= at:
+                    del stopping[k]
+                    if k not in names:
+                        tell(k, 0, n)
+            # In a big group: tell the others that this page is open. At its own random moment, talk or no talk: waiting for
+            # somebody to key would make all pages say it in the same instant.
+            if now - hello_look >= 1 and page_open():
+                hello_look, big = now, [n for n in lines.chans if len(behind(lt, n)) >= BIGGROUP]
+                if not big or hello and now > hello + 3:
+                    hello = 0.0
+                if big and not hello and now - hello_at >= WATCHING:
+                    hello = now + random.random() * 20
+                if hello and now >= hello:
+                    hello, hello_at, last_ask = 0.0, now, now
+                    for n in big:
+                        ami.ask(lines.chans[n], "K? 1 %s 0 0" % OWN)
+                    log("told the others behind", *big, "that this page is open;", others(askers, now), "others known")
+            if now - survey_at >= (SURVEY * (1 + others(askers, now) / 12) if len(far) < 3 else max(1, others(askers, now) / 3)) and not spill and now - last_ask >= SURVEY and not any("gone" not in st and not st["quiet"] for st in links.values()) and page_open():
+                lt = links_now()
+                for n, chan in lines.chans.items():
+                    pool = [x for x in [n] + list(behind(lt, n)) if numbered(x)]
+                    if not SMALL < len(pool) <= BIG or unheard.get(n, 0) >= NOBODY:
+                        continue
+                    ask = [x for x in pool if x not in keyed_at and deaf.get(x, 0) < 2]
+                    if n in hunt:
+                        began, ended, done, at = hunt[n]
+                        ask = [x for x in pool if x not in done and deaf.get(x, 0) < 3] if now - ended < 60 else []
+                        if not ask:
+                            del hunt[n]
+                            continue
+                    if ask:
+                        x = random.choice(ask)
+                        if n in hunt:
+                            hunt[n][2].add(x)
+                        deaf[x] = deaf.get(x, 0) + 1
+                        survey_at = last_ask = now
+                        unheard[n] = unheard.get(n, 0) + 1
+                        ami.ask(chan, "K? %s %s 0 0" % (x, OWN))
+                        break
+            ami.drain()
+        # names shown: who said "keyed"; "probably" only where nothing surer is known
+        named = {v[1] for v in names.values()}
+        first = {}                  # one line per link: two radios often hear the same transmission; the first to answer stays lit
+        for k, v in names.items():
+            first.setdefault(v[1], k)
+        current = sorted(first.values()) + ["?" + k for k in sorted(maybe) if maybe[k][1] not in named]
+        if current != shown or now - last_write >= 1.0:
+            write(current)
+            if current != shown:
+                log("keyed:", " ".join(current) or "-")
+            shown, last_write = current, now
+        try:
+            d, addr = sock.recvfrom(4096)
+        except socket.timeout:
+            continue
+        u = udp_of(d)
+        if not u or addr[2] == 4:          # 4 = a packet we sent ourselves
+            continue
+        src, sp, dp, p = u
+        if sp not in PORTS and dp not in PORTS:
+            continue
+        link = lines.of(src, sp, p)
+        if link is None:
+            continue
+        alive[link] = time.monotonic()
+        tried.pop(link, None)
+        ev = audio_event(p)
+        if ev:
+            st = links.get(link)
+            now = time.monotonic()
+            if ev == "unkey":
+                heard.pop(link, None)
+                if st:
+                    st["quiet"] = now
+                    st["empty"], st["who"], st["judged"], st["check"] = 0, None, True, []
+            elif st and st["quiet"]:
+                if now - st["quiet"] >= SETTLE:      # audio again: somebody new (or the same one) started
+                    new_over(st, now)
+                    heard[link] = now
+                    last_look = 0.0                  # ask right now
+            else:
+                heard[link] = now
+                if not st:
+                    last_look = 0.0                  # start of an over: ask right now
+            continue
+        # full IAX2 text frames only
+        if len(p) < 14 or not p[0] & 0x80 or p[10] != 7 or p[12:14] not in (b"K ", b"K?"):
+            continue
+        f = p[12:].split(b"\0")[0].decode("ascii", "replace").split()
+        if len(f) < 5:
+            continue
+        now = time.monotonic()
+        key = (link, p[4:9])           # time stamp and number sent: the same on a resend (the "received" count after them can move on)
+        if now - seen.get(key, 0) < 30:
+            continue
+        seen[key] = now
+        if len(seen) > 2000:
+            seen = {k: t for k, t in seen.items() if now - t < 30}
+        if len(news) > 2000:           # stations not heard of for 10 minutes: their old word no longer matters
+            for k in [k for k, v in news.items() if now - v[0] > 600]:
+                del news[k]
+                own_word.pop(k, None)
+        if f[0] == "K?" and f[2] != OWN and f[1] not in ("*", "0", "1", OWN):
+            spill.append(now)               # a question to one station that is not ours: its hub sent it to everybody
+            far[f[1]] = now
+            if len(far) > 5000:
+                far.clear()
+        if f[0] == "K?" and f[2] != OWN:
+            if len(askers) > 500:
+                askers.clear()
+            if now - askers.get(f[2], -1e9) > 2.5 * WATCHING and not hello:
+                hello = max(now, hello_at + 60) + 1 + random.random() * 60      # a new one: it may not know about us yet
+            askers[f[2]] = now
+        if f[0] == "K" and f[3] in ("0", "1"):      # a lost "talking" can arrive after the newer "stopped": the older one is void
+            call, stamp = p[0:2], int.from_bytes(p[4:8], "big")
+            was = newest.get((link, f[2]))
+            if was and was[0] == call and 0 < was[1] - stamp < 60000:
+                continue
+            if len(newest) > 2000:
+                newest.clear()
+            newest[(link, f[2])] = (call, stamp)
+        if f[0] == "K?":
+            # somebody linked to us asks who is keyed
+            if (f[1] in ("*", "0", OWN) and re.fullmatch(r"\d{4,7}", f[2]) and f[2] != OWN
+                    and now - answered_at.get(link, 0) >= 2.0 and link in lines.chans):
+                answered_at[link] = now
+                answer(ami, f[2], lines.chans[link])
+            continue
+        if f[0] == "K" and f[1] == "*" and f[2] == OWN and f[3] == "1":     # our hub says it for us: the announcer need not
+            put("spoken.txt", "%s %.2f" % (link, time.time()))
+            continue
+        if f[0] == "K" and f[1] == "*" and f[3] in ("0", "1") and re.fullmatch(NOAPP + r"|\d{4,7}", f[2]) and f[2] != OWN:
+            station, st = f[2], links.get(link)
+            crowd.append(now)
+            if f[3] == "1":
+                put("others.txt", "1 %.2f" % time.time())       # our own announcer waits while another station is announced
+            elif not any(k != station and t and now - t < REPEAT_WAIT for k, t in own_word.items()):
+                put("others.txt", "0 %.2f" % time.time())
+            if station != link and station not in behind(links_now(), link):
+                if f[3] == "1":                 # just connected: the link list may not show it yet
+                    log("announced:", station, "via", link, "- not in the link list yet, waiting")
+                    told[station] = (now, link)
+                    own_word[station], news[station] = now, (now, "1")
+                else:
+                    log("announced:", station, "stopped via", link, "- not in the link list")
+                    told.pop(station, None)
+                    own_word[station], news[station] = 0, (now, "0")
+                    if names.get(station, (0, None))[1] == link:
+                        del names[station]      # named over this link before its list fell behind: clear it now
+                continue
+            if f[3] == "0" or now - own_word.get(station, 0) > 2 * REPEAT_WAIT:    # the repeats are not logged (spares the SD card)
+                log("announced:", station, "talking" if f[3] == "1" else "stopped", "via", link)
+            own_word[station] = now if f[3] == "1" else 0
+            keyed_at[station] = now
+            news[station] = (now, f[3])
+            if f[3] == "0":
+                told.pop(station, None)
+                mine_found.pop(station, None)
+                stopping.pop(station, None)
+                if names.get(station, (0, None))[1] == link:
+                    del names[station]
+                    if st and not any(v[1] == link for v in names.values()):
+                        st.pop("hold", None)
+                        st["tries"], st["asked"], st["all_at"], st["check"], st["done"], st["round"] = 1, 0.0, 0.0, [], set(), 0
+            elif st:
+                for k in [k for k, v in names.items() if v[1] == link and k != station and now - own_word.get(k, 0) > REPEAT_WAIT]:
+                    del names[k]        # a name we only got by asking gives way to a station that says so itself
+                st["check"] = []
+                names[station] = (now, link)
+                for k, v in list(maybe.items()):
+                    if v[1] == link:
+                        del maybe[k]
+            else:
+                told[station] = (now, link)
+                last_look = 0.0
+            continue
+        if f[0] != "K" or not re.fullmatch(NOAPP + r"|\d{4,7}", f[2]) or f[2] == OWN or not f[4].isdigit():
+            continue
+        if f[2] in news and news[f[2]][1] != f[3] and now - news[f[2]][0] < 1.0:
+            continue            # it crossed on the way with the station's own newer word, which stands
+        if f[1] != OWN:
+            # An answer to somebody else's question, passing by: it costs nothing to believe it, and then we need not ask
+            st = links.get(link)
+            if st is None or f[1] == "*" or (f[2] != link and f[2] not in stations.get(link, {})):
+                continue
+            if f[2] in news and news[f[2]][1] != f[3] and now - news[f[2]][0] < 1.0:
+                continue                # crossed on the way: the station's own newer word stands
+            if f[3] == "1" and int(f[4]) <= now - st["since"] + STUCK:
+                if f[2] not in names:
+                    log("overheard keyed:", f[2])
+                    st["asked"] = now
+                names[f[2]] = (now, link)
+            elif f[3] == "0":
+                if names.get(f[2], (0, None))[1] == link:
+                    del names[f[2]]
+                elif askers and f[2] not in st["no"] and len(stations.get(link, {})) >= SMALL:
+                    st["tries"] += 1            # one less for us to ask
+                st["no"][f[2]] = now
+            continue
+        deaf.pop(f[2], None)
+        unheard.pop(link, None)
+        if len(keyed_at) > 5000:
+            keyed_at.clear()
+        keyed_at[f[2]] = now if f[3] == "1" else now - int(f[4])
+        if link in hunt and f[3] == "0" and hunt[link][0] - 2 <= now - int(f[4]) <= hunt[link][1] + 2:
+            log("the one before was", f[2])
+            del hunt[link]
+        st = links.get(link)
+        if st is None or (f[2] != link and f[2] not in stations.get(link, {})):
+            if st and f[3] == "1" and int(f[4]) <= now - st["since"] + STUCK:
+                log("says keyed:", f[2], "via", link, "- not in the link list yet, waiting")
+                told[f[2]] = (now, link)        # it joined lately: shown as soon as the link list has it
+            continue
+        if f[3] == "1":
+            if int(f[4]) > now - st["since"] + STUCK:
+                if f[2] not in said:
+                    said.add(f[2])
+                    log("ignored", f[2], "- keyed for", f[4], "s, much longer than this link has been talking")
+                continue
+            st["answered"][f[2]] = True
+            if f[2] not in names:          # the station's own words: keyed, and the seconds its answer carries
+                log("says keyed:", f[2], "-", f[4], "s; asked", round(now - st["asked"], 2), "s ago; over began", round(now - st["since"], 1), "s ago")
+            names[f[2]] = (now, link)
+            if f[2] not in mine_found and (others(askers, now) or len(lines.chans) > 2) and len(stations.get(link, {})) > (0 if len(lines.chans) > 2 else BIGGROUP):
+                mine_found[f[2]] = (link, now + random.random() * min(SHARE, 0.04 * others(askers, now)), 0.0)
+            if recent[:1] != [f[2]]:
+                recent[:] = [f[2]] + [x for x in recent if x != f[2]][:39]
+                remembered(recent)
+            for k, v in list(maybe.items()):
+                if v[1] == link:
+                    del maybe[k]
+        elif f[3] == "0":
+            st["answered"].setdefault(f[2], False)
+            if names.get(f[2], (0, None))[1] == link:
+                del names[f[2]]
+                if mine_found.pop(f[2], (0, 0, 0))[2]:
+                    stopping[f[2]] = (now + random.random() * min(0.2, 0.01 * others(askers, now)), link)
+                if not any(v[1] == link for v in names.values()):   # the named one stopped: ask everybody now
+                    st.pop("hold", None)
+                    st["tries"], st["asked"], st["all_at"], st["check"], st["done"], st["round"] = 1, 0.0, 0.0, [], set(), 0
+
+
+if __name__ == "__main__":
+    main()
+CL_EOF_WHO
+}
+
+emit_unit_who() { cat <<'CL_EOF_UNIT8'
+# connect-lookup-installer-v1
+[Unit]
+Description=StumpyWare - who is keyed behind a link
+After=asterisk.service
+
+[Service]
+User=asterisk
+# the one extra right it needs: reading the answers as they arrive (no full system rights)
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW
+NoNewPrivileges=true
+ProtectHome=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/run/connect-lookup
+ExecStartPre=-+/usr/bin/systemd-tmpfiles --create /etc/tmpfiles.d/connect-lookup.conf
+ExecStart=/usr/bin/python3 -I -u /etc/asterisk/custom/whokeyed.py @NODE@
+Restart=always
+RestartSec=5
+Nice=5
+
+[Install]
+WantedBy=multi-user.target
+CL_EOF_UNIT8
+}
+
+emit_announce() { cat <<'CL_EOF_ANN'
+#!/usr/bin/python3
+# connect-lookup-installer-v1
+"""StumpyWare: tells the linked nodes "this station is talking" the moment it keys, and "stopped" when it unkeys.
+
+Sends the app_rpt text  K * <station> <1|0> 0  over each link (AMI SendText: nothing is spoken, nothing is put on
+the air). AllStar nodes pass it along and ignore it; only StumpyWare reads it.
+<station> is this node (its own receiver) or an EchoLink / phone / web station transmitting into this node.
+Runs as the asterisk user: python3 -I stumpy-announce.py <our node>
+"""
+import os
+import random
+import re
+import select
+import socket
+import subprocess
+import sys
+import time
+
+OWN = sys.argv[1]
+REPEAT = 3.0        # said again this often while still talking
+PAGE = "/var/www/html/connect-lookup/index.php"
+SWITCH = "/var/lib/connect-lookup/keyed-switch"
+FLAPS = 2           # a signal that came back within a second this many times in FLAPTIME seconds is flickering
+FLAPTIME = 10.0     # a clean signal is told at once, both ways. For a flickering one:
+HANG = 0.6          # off this long before "stopped" is said
+LISTEN = 0.22       # in a group of more than 4: this long we listen first whether somebody else talks as well
+CROWD = 2.0         # ... then the messages are spread over this long (longer in a bigger group: each one goes out to every station)
+MOSTCROWD = 8.0
+OTHERS = "/run/connect-lookup/others.txt"   # was the last word we heard from another station "talking" (1) or "stopped" (0)?
+SPOKEN = "/run/connect-lookup/spoken.txt"   # links whose hub has just said for us that we talk: no need to say it there too
+HUBHANG = 0.25      # a hub says "stopped" when that station has been quiet this long
+GAP = 1.0           # never two messages about that station closer than this
+CAP = 3             # never more than this many messages a second from this node, all stations together
+NOAPP = r"3\d{6}|(?=[A-Z0-9-]*[A-Z])[A-Z0-9]{3,8}(-[PW])?"
+
+
+def log(*a):
+    print(*a, flush=True)
+
+
+def ami_login():
+    section, host, port = None, "127.0.0.1", 5038
+    with open("/etc/asterisk/manager.conf", errors="replace") as f:
+        for line in f:
+            line = line.split(";")[0].strip()
+            m = re.match(r"\[(\w[\w-]*)\]", line)
+            if m:
+                section = m.group(1)
+                continue
+            key, eq, value = line.partition("=")
+            key, value = key.strip(), value.lstrip(">").strip()
+            if not eq:
+                continue
+            if section == "general" and key == "port" and value.isdigit():
+                port = int(value)
+            elif section == "general" and key == "bindaddr" and value not in ("", "0.0.0.0", "::"):
+                host = value
+            elif section and section != "general" and key == "secret":
+                return host, port, section, value
+    return None
+
+
+def cli(command):
+    try:
+        return subprocess.run(["/usr/sbin/asterisk", "-rx", command], capture_output=True, text=True, errors="replace", timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def links():
+    """[(linked station, its IAX2 channel)]"""
+    found = []
+    for line in cli("core show channels concise").splitlines():
+        f = line.split("!")
+        if len(f) > 7 and f[0].startswith("IAX2/") and f[5] == "Rpt":
+            node = f[7] if f[6] == OWN else f[2]
+            if node != OWN and re.fullmatch(r"\d{4,7}", node) and not re.fullmatch(r"3\d{6}", node):
+                found.append((node, f[0]))
+    return found
+
+
+def event(block):
+    return dict(line.split(": ", 1) for line in block.split("\r\n") if ": " in line)
+
+
+def logged_in(s):
+    """Wait (at most 5 s) for Asterisk's answer to the login: (accepted?, what came after the answer)."""
+    got, end = b"", time.monotonic() + 5
+    while time.monotonic() < end:
+        if not select.select([s], [], [], 0.5)[0]:
+            continue
+        data = s.recv(65536)
+        if not data:
+            break
+        got += data
+        at = got.find(b"Response:")
+        stop = got.find(b"\r\n\r\n", at) if at >= 0 else -1
+        if stop >= 0:
+            return got[at:].startswith(b"Response: Success"), got[stop + 4:].decode("utf-8", "replace")
+    raise OSError("no answer to the login")     # Asterisk is still starting, or went away: tried again soon
+
+
+class Talkers:
+    """Who is talking into this node right now: {station: when we last said so}."""
+
+    def __init__(self):
+        self.on = {}
+        self.off = {}
+        self.said = {}
+        self.times = []
+        self.back = {}              # station -> when its signal came back within a second, lately
+        self.wait = {}              # station -> when its change may be told (spread out in a big group)
+        self.size_at = -9999.0
+        self.had = 0
+        self.young = 0.0
+        self.size = 0               # how many stations are linked, near and far
+        self.seen = {}              # station -> when we last saw its signal
+        self.was = set()
+        self.radio = False
+        self.others = set()
+        self.busy_at = -9.0         # ... until when that was so
+        self.busy = False           # one of our links is talking to us: we are not the only one
+        self.since = {}             # directly linked station -> when it keyed
+        self.last = {}              # ... and when we last heard it
+        self.hub_new = -9.0
+        self.told = {}              # station -> links we told that it talks
+        self.direct = {}            # directly linked station -> is it talking to us?
+        self.leaf = set()           # directly linked stations with nothing behind them: when they key, it is their own voice
+        self.linked = set()         # ... which of them we said are talking
+        self.crowd = set()          # stations that key(ed) while others talk, in a big group
+        self.free = {}
+        self.first = {}            # when the wait of a station that keyed ends (a choppy signal does not start it again)
+
+    def take(self, e):
+        """Note one AMI event; True when it was about our node."""
+        if e.get("Node") != OWN:
+            return False
+        if e.get("Event") == "RPT_RXKEYED":
+            self.radio = e.get("EventValue") == "1"
+        elif e.get("Event") == "RPT_LINKS":
+            n = e.get("EventValue", "").split(",")[0]
+            n = int(n) if n.isdigit() else 0
+            # The list grows only bit by bit after a link came up (or the hub restarted): a group that was big a short while
+            # ago still counts as big, and so does one that has just been linked.
+            now = time.monotonic()
+            if n >= self.size or now - self.size_at > 600:
+                self.size, self.size_at = n, now
+            if n and not self.had:
+                self.young = now + 90
+            self.had = n
+            self.list = e.get("EventValue", "")
+            self.leaves()
+        elif e.get("Event") == "RPT_ALINKS":
+            names = e.get("EventValue", "").split(",")[1:]
+            self.direct = {t[:-2]: t[-1:] == "K" for t in names if re.fullmatch(r"\d{4,7}", t[:-2]) and not re.fullmatch(NOAPP, t[:-2]) and t[-2:-1] == "T"}
+            self.leaves()
+            if self.busy:
+                self.busy_at = time.monotonic()
+            self.busy = any(t.endswith("K") and not re.fullmatch(NOAPP, t[:-2]) for t in names)
+            self.others = {t[:-2] for t in names if t.endswith("K") and re.fullmatch(NOAPP, t[:-2])}
+        else:
+            return False
+        return True
+
+    def leaves(self):
+        """The link list names every direct link, each followed by the stations behind it."""
+        self.leaf, last, seen = set(), None, set()
+        for tok in getattr(self, "list", "").split(",")[1:]:
+            if tok[1:] in self.direct and tok[1:] not in seen:
+                last = tok[1:]
+                seen.add(last)
+                self.leaf.add(last)
+            elif last:
+                self.leaf.discard(last)
+
+    def hub_due(self, now):
+        """A hub (more than 2 links) knows at once which link keys it. [(station, 1 or 0)] to tell the others. All of it
+        comes from this one program, one after the other, so it can never become a burst."""
+        cur = {n for n in self.leaf if self.direct.get(n)} if len(self.direct) > 2 and not switched_off() else set()
+        for n in cur:
+            self.since.setdefault(n, now)
+            self.last[n] = now
+        cur |= {n for n in self.since if n in self.direct and now - self.last[n] < HUBHANG}     # choppy sound is not a stop
+        for n in [n for n in self.since if n not in cur]:
+            del self.since[n], self.last[n]
+        out = [(n, 0) for n in sorted(self.linked) if n not in cur]
+        self.linked &= cur
+        # Each word goes out over every link, so two talkers at a time are enough (one that is keyed for minutes, stuck
+        # perhaps, does not count), and with several at once the next one is told a second later.
+        busy = [n for n in self.linked if now - self.since[n] < 60]
+        for n in sorted(cur - self.linked, key=lambda n: -self.since[n]):
+            if len(busy) < 2 and now - self.hub_new >= 1.0 and now - self.said.get(n, -9) >= GAP:
+                out.append((n, 1))
+                busy.append(n)
+                self.linked.add(n)
+                self.hub_new = now
+        out += [(n, 1) for n in sorted(self.linked) if (n, 1) not in out and now - self.said[n] >= REPEAT]
+        for n, keyed in out:
+            self.said[n] = now
+        return out
+
+    def sync(self, text):
+        """After connecting: who is keyed right now (what changed while we were away was never reported to us)."""
+        m = re.search(r"RPT_ALINKS=(\S+)", text)
+        self.take({"Node": OWN, "Event": "RPT_ALINKS", "EventValue": m.group(1) if m else "0"})
+        self.radio = "RPT_RXKEYED=1" in text
+        m = re.search(r"RPT_LINKS=(\S+)", text)
+        self.take({"Node": OWN, "Event": "RPT_LINKS", "EventValue": m.group(1) if m else "0"})
+
+    def due(self, now):
+        """[(station, 1 or 0)] that must be told now."""
+        busy = self.busy or now - self.busy_at < 0.4 or bool(self.wait) and others_told()      # choppy sound comes and goes many times a second
+        cur = set() if switched_off() else set(self.others) | ({OWN} if self.radio else set())
+        # In a big group many stations can key at the very same instant, and that many messages at once can choke a hub.
+        # and Asterisk then resends without end. So in a group of more than 4 each change waits: LISTEN s, in which we
+        # hear whether others talk as well, and a random moment. A station that talks alone is then told. If somebody else
+        # is talking too, many may have keyed together: it waits once more, up to CROWD s, or until the other one stops.
+        # "Stopped" after such an over is spread over CROWD s as well.
+        for n in cur ^ self.was:
+            if self.size <= 4 and now > self.young:
+                self.wait[n] = now
+            elif n in cur and n in self.first and n not in self.on and now - self.seen.get(n, -9) < HANG:
+                self.wait[n] = max(self.first[n], now + random.random() * min(0.15, 0.015 * self.size))     # a choppy signal: its wait goes on
+            elif n in self.crowd:
+                self.wait[n] = now + random.random() * CROWD
+            else:
+                self.wait[n] = now + (LISTEN if n in cur else 0) + random.random() * (0.15 if now < self.young else min(0.15, 0.015 * self.size))
+            if n in cur:
+                self.first[n] = self.wait[n]
+        for n, t in list(self.wait.items()):
+            if n in cur and n in self.crowd and n not in self.on and not busy:      # the other one stopped: no need to wait
+                t = min(t, self.free.setdefault(n, now + LISTEN + random.random() * 0.5))      # longer, but not all at once
+            else:
+                self.free.pop(n, None)
+            if now < t:
+                continue
+            if n in cur and n not in self.on and n not in self.crowd and busy and (self.size > 4 or now < self.young):
+                self.crowd.add(n)
+                self.wait[n] = self.first[n] = now + random.random() * min(MOSTCROWD, max(CROWD, self.size / 15))
+                continue
+            del self.wait[n]
+        for n in [n for n in set(self.first) | self.crowd if n not in cur and n not in self.wait and now - self.seen.get(n, -9) >= (0 if n in self.on else HANG)]:
+            self.first.pop(n, None)
+            self.crowd.discard(n)
+        for n in cur - self.was:
+            self.free.pop(n, None)
+            if n in self.on and self.size > 4:      # keyed again before "stopped" went out: a repeat that fell due in the
+                self.on[n] = max(self.on[n], now - REPEAT + 0.2 + random.random() * CROWD)      # pause comes at its own moment
+            if now - self.seen.get(n, 0) < 1.0:
+                self.back.setdefault(n, []).append(now)
+        for n in cur | self.was:
+            self.seen[n] = now
+        self.was = cur
+        for n in list(self.back):
+            self.back[n] = [t for t in self.back[n] if now - t < FLAPTIME]
+            if not self.back[n]:
+                del self.back[n]
+        for n in [n for n, t in self.seen.items() if now - t > FLAPTIME]:
+            del self.seen[n]
+        flicker = {n for n, t in self.back.items() if len(t) >= FLAPS}
+        # A flickering signal must not become a stream of messages (every station gets each one):
+        # "stopped" only after it has stayed off, and never two messages about a station within GAP.
+        # The whole node also has one limit (CAP a second), however many stations are keyed or flickering:
+        # key-ups go first, then "stopped", then the repeats. What does not fit waits its turn.
+        stops = []
+        for n in list(self.on):
+            if n in cur:
+                self.off.pop(n, None)
+            elif self.size > 4 and now - self.seen.get(n, -9) >= HANG and now - self.said[n] > 12:
+                del self.on[n]                 # not said for so long that nobody shows it any more: nothing to take back
+                self.off.pop(n, None)
+            elif now - self.off.setdefault(n, now + (random.random() * CROWD if n in flicker and self.size > 4 else 0)) >= (HANG if n in flicker else 0) and n not in self.wait and (n not in flicker or now - self.said[n] >= GAP):
+                stops.append((n, 0))
+        new = [(n, 1) for n in sorted(cur) if n not in self.on and n not in self.wait and (n not in flicker or now - self.said.get(n, -GAP) >= GAP)]
+        # A choppy signal is repeated in its pauses too: if not, many of them would all speak up at the next key-up.
+        again = [(n, 1) for n, t in sorted(self.on.items(), key=lambda x: x[1]) if (n in cur or n in flicker and (n, 0) not in stops) and now - t >= REPEAT]
+        if again and self.size > 4 and others_told():
+            # Another station is being announced: one name is enough, every word goes out to all. We look again at our own
+            # random moment, so that those who wait do not all speak up when that one stops.
+            for n, _ in again:
+                self.on[n] = now - REPEAT + 0.2 + random.random() * CROWD
+            again = []
+        self.times = [x for x in self.times if now - x < 1.0]
+        out = (new + stops + again)[:max(0, CAP - len(self.times))]
+        for n, keyed in out:
+            self.times.append(now)
+            self.said[n] = now
+            if keyed:
+                self.on[n] = now
+            else:
+                del self.on[n], self.off[n]
+        return out
+
+
+_page = [None, False]
+
+
+def page_has_box():
+    """Is the page on this node one that has the box? After an older version was installed over this one it is not:
+    then nobody could turn this program off, so it stays silent by itself."""
+    try:
+        st = os.stat(PAGE)
+        seen = (st.st_mtime_ns, st.st_size, st.st_ino)
+        if _page[0] != seen:
+            with open(PAGE, "rb") as f:
+                _page[0], _page[1] = seen, b"function who_on()" in f.read()
+        return _page[1]
+    except OSError:
+        return False
+
+
+def others_told():
+    """Has another station just announced itself (and not stopped)? One name is enough; every word goes out to all."""
+    try:
+        with open(OTHERS) as f:
+            on, at = f.read().split()
+        return on == "1" and 0 <= time.time() - float(at) < REPEAT + 0.5
+    except (OSError, ValueError):
+        return False
+
+
+def spoken():
+    try:
+        with open(SPOKEN) as f:
+            link, at = f.read().split()
+        return (link,) if 0 <= time.time() - float(at) < 1.5 else ()
+    except (OSError, ValueError):
+        return ()
+
+
+def switched_off():
+    """The page's box was unchecked (it writes "0"). No file, or never touched, means on."""
+    if not page_has_box():
+        return True
+    try:
+        with open(SWITCH) as f:
+            return f.read(8).strip() == "0"
+    except OSError:
+        return False
+
+
+def main():
+    talk = Talkers()
+    while True:
+        s = None
+        try:
+            found = ami_login()
+            if not found:
+                log("no AMI user in manager.conf")
+                time.sleep(60)
+                continue
+            s = socket.create_connection((found[0], found[1]), 5)
+            s.sendall(("Action: Login\r\nUsername: %s\r\nSecret: %s\r\nEvents: call\r\n\r\n"
+                       % (found[2], found[3])).encode())
+            ok, rest = logged_in(s)
+            if not ok:
+                log("Asterisk refused the AMI login: nothing can be told; trying again in a minute")
+                s.close()
+                time.sleep(60)
+                continue
+            log("watching", OWN)
+            buf, chans, chans_at, again_at = rest, links(), 0.0, 0.0
+            talk.sync(cli("rpt show variables " + OWN))
+            while True:
+                if select.select([s], [], [], 0.02 if talk.wait or talk.since else 0.1 if talk.off or talk.linked or talk.was - set(talk.on) else 0.5)[0]:
+                    data = s.recv(65536)
+                    if not data:
+                        raise OSError("connection closed")
+                    buf += data.decode("utf-8", "replace")
+                    *blocks, buf = buf.split("\r\n\r\n")
+                    for b in blocks:
+                        e = event(b)
+                        if e.get("Response") == "Error":
+                            log("AMI error:", e.get("Message", ""))
+                            if talk.on and time.monotonic() - again_at >= 5:    # a link that called again has a new
+                                again_at = chans_at = time.monotonic()          # channel: look again and tell it again
+                                chans = links()
+                                talk.on = dict.fromkeys(talk.on, 0.0)
+                        talk.take(e)
+                now = time.monotonic()
+                news = [(n, k, False) for n, k in talk.due(now)] + [(n, k, True) for n, k in talk.hub_due(now)]
+                for station, keyed, hub in news:    # told at once over the links we know; the list is read again afterwards
+                    told = talk.told.setdefault(station, set())
+                    hubs = spoken() if station == OWN and keyed else ()
+                    count = 0
+                    for node, chan in chans:
+                        # a hub tells the station itself as well: then that one need not say it too
+                        if (node not in hubs or node in told) if keyed else (hub or node in told):
+                            told.add(node)
+                            count += 1
+                            s.sendall(("Action: SendText\r\nChannel: %s\r\nMessage: K * %s %d 0\r\n\r\n"
+                                       % (chan, station, keyed)).encode())
+                    if not keyed:
+                        talk.told.pop(station, None)
+                    log("told", count, "links:", station, "talking" if keyed else "stopped")
+                if news and now - chans_at >= 5:
+                    before, chans, chans_at = chans, links(), now
+                    for node, chan in chans:
+                        if (node, chan) not in before:      # a link that came up since
+                            for station in talk.on:
+                                if node != station:
+                                    talk.told.setdefault(station, set()).add(node)
+                                    s.sendall(("Action: SendText\r\nChannel: %s\r\nMessage: K * %s 1 0\r\n\r\n"
+                                               % (chan, station)).encode())
+        except OSError as e:
+            log("lost AMI:", e)
+            time.sleep(5)
+        finally:
+            if s:
+                s.close()
+
+
+if __name__ == "__main__":
+    main()
+CL_EOF_ANN
+}
+
+emit_keyedwatch() { cat <<'CL_EOF_KW'
+#!/usr/bin/python3
+# connect-lookup-installer-v1
+"""StumpyWare: does the job of the five-times-a-second loop in live.sh without starting a program each time.
+
+Keeps one connection to Asterisk (AMI), asks it the same "rpt show variables", and writes the same two files:
+keyed.txt (direct links that are talking, plus RX) and links.txt (RPT_LINKS and the direct link names).
+It also reads at once when Asterisk reports a change, instead of waiting for the next fifth of a second.
+If it cannot work (no AMI user, no permission) it ends with an error and live.sh carries on the old way.
+
+python3 -I keyed-watch.py <our node> [<folder>]
+"""
+import os
+import re
+import select
+import socket
+import subprocess
+import sys
+import time
+
+OWN = sys.argv[1]
+RUN = sys.argv[2] if len(sys.argv) > 2 else "/run/connect-lookup"
+FAST, IDLE = 0.2, 3.0
+
+
+def ami_login():
+    section, host, port = None, "127.0.0.1", 5038
+    with open("/etc/asterisk/manager.conf", errors="replace") as f:
+        for line in f:
+            line = line.split(";")[0].strip()
+            m = re.match(r"\[(\w[\w-]*)\]", line)
+            if m:
+                section = m.group(1)
+                continue
+            key, eq, value = line.partition("=")
+            key, value = key.strip(), value.lstrip(">").strip()
+            if not eq:
+                continue
+            if section == "general" and key == "port" and value.isdigit():
+                port = int(value)
+            elif section == "general" and key == "bindaddr" and value not in ("", "0.0.0.0", "::"):
+                host = value
+            elif section and section != "general" and key == "secret":
+                return host, port, section, value
+    return None
+
+
+def files_from(text, previous_links):
+    """(keyed.txt, links.txt or None) from the answer to "rpt show variables", exactly as live.sh makes them;
+    None when the answer has no RPT_ALINKS line (then nothing is written)."""
+    m = re.search(r"^(.*?)RPT_ALINKS=([^\n]*)", text, re.M)
+    if not m:
+        return None
+    parts = m.group(2).rstrip("\r").split(",")[1:]
+    keyed = "".join(p[:-2] + "\n" for p in parts if len(p) >= 2 and p[-2] in "TR" and p[-1] == "K")
+    if "RPT_RXKEYED=1" in text:
+        keyed += "RX\n"
+    lk = re.search(r"RPT_LINKS=([^\n]*)", text)
+    lk = lk.group(1).rstrip("\r") if lk else ""
+    hd = ",".join(p[:-2] for p in parts if not re.fullmatch(r"000000..", p))
+    if not (re.fullmatch(r"[0-9]+(,[A-Za-z][A-Za-z0-9-]*)*", lk) and re.fullmatch(r"[A-Za-z0-9,-]*", hd)):
+        lk, hd = "", ""
+    both = lk + "\n" + hd + "\n"
+    return keyed, (both if both != previous_links else None)
+
+
+def put(name, text):
+    tmp = os.path.join(RUN, name.replace(".txt", ".tmp"))
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o644)
+    with os.fdopen(fd, "w", newline="") as f:
+        f.write(text)
+    os.replace(tmp, os.path.join(RUN, name))
+
+
+class Ami:
+    def __init__(self):
+        found = ami_login()
+        if not found:
+            raise SystemExit("no AMI user in manager.conf")
+        self.s = socket.create_connection((found[0], found[1]), 5)
+        self.buf = b""
+        self.changed = False
+        self.worked = False
+        self.send("Action: Login", "Username: " + found[2], "Secret: " + found[3], "Events: call")
+        if "Response: Success" not in self.answer("Response: "):
+            raise SystemExit("AMI login refused")
+
+    def send(self, *lines):
+        self.s.sendall(("\r\n".join(lines) + "\r\n\r\n").encode())
+
+    def block(self, wait):
+        """One message from Asterisk, or None after "wait" seconds of silence."""
+        while b"\r\n\r\n" not in self.buf:
+            if not select.select([self.s], [], [], wait)[0]:
+                return None
+            data = self.s.recv(65536)
+            if not data:
+                raise OSError("Asterisk closed the connection")
+            self.buf += data
+        one, self.buf = self.buf.split(b"\r\n\r\n", 1)
+        text = one.decode("utf-8", "replace")
+        if re.search(r"^Event: RPT_(ALINKS|LINKS|RXKEYED)\r?$", text, re.M) and ("Node: " + OWN + "\r") in text + "\r":
+            self.changed = True
+        return text
+
+    def answer(self, mark):
+        end = time.monotonic() + 5
+        while time.monotonic() < end:
+            text = self.block(1.0)
+            if text is not None and mark in text:
+                return text
+        raise OSError("no answer from Asterisk")
+
+    def variables(self, n):
+        self.send("Action: Command", "Command: rpt show variables " + OWN, "ActionID: v%d" % n)
+        text = self.answer("ActionID: v%d\r" % n)
+        if "Response: Error" in text:
+            raise SystemExit("AMI may not run commands")
+        return "\n".join(line[8:] for line in text.split("\r\n") if line.startswith("Output: "))
+
+
+def watched():
+    try:
+        return time.time() - os.stat(os.path.join(RUN, "viewed")).st_mtime < 30
+    except OSError:
+        return False                # no page has been opened: the slow pace is enough (events still wake it)
+
+
+def asterisk_is_up():
+    """Does Asterisk answer on its own command line? (asked only while its Manager port cannot be reached)"""
+    try:
+        return subprocess.run(["/usr/sbin/asterisk", "-rx", "core show uptime"], stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, timeout=5).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def main():
+    """Keep watching; after an Asterisk restart connect again. At power-up this starts before Asterisk is ready: wait for
+    it. Ends only if Asterisk is up and this still cannot work (then live.sh takes over)."""
+    ami = None
+    refused = 0
+    while True:
+        try:
+            if ami is None:
+                ami = Ami()
+            watch(ami)
+        except (OSError, SystemExit) as e:
+            if ami is not None and ami.worked:
+                refused = 0
+            if isinstance(e, SystemExit) or (not main.worked and asterisk_is_up()):     # Asterisk being away is not counted
+                refused += 1
+            if refused > (30 if main.worked else 10) or (isinstance(e, SystemExit) and not main.worked):
+                raise               # it cannot do the job (not just a restart): live.sh carries on the old way
+            print("keyed-watch:", e, "- connecting again", file=sys.stderr)
+            if ami is not None:
+                ami.s.close()
+                ami = None
+                put("keyed.txt", "")        # nothing is known to be talking while Asterisk is away
+            time.sleep(2)
+
+
+def watch(ami):
+    links, n, open_, checked = None, 0, True, 0.0
+    while True:
+        n += 1
+        ami.changed = False
+        made = files_from(ami.variables(n), links)
+        ami.worked = main.worked = True
+        if made:
+            put("keyed.txt", made[0])
+            if made[1] is not None:
+                put("links.txt", made[1])
+                links = made[1]
+        now = time.monotonic()
+        if now - checked >= 1:
+            checked, open_ = now, watched()
+        until = now + (FAST if open_ else IDLE)
+        while not ami.changed:
+            left = until - time.monotonic()
+            if left <= 0:
+                break
+            ami.block(left)
+
+
+main.worked = False
+
+if __name__ == "__main__":
+    try:
+        main()
+    except OSError as e:
+        print("keyed-watch:", e, file=sys.stderr)
+        sys.exit(1)
+CL_EOF_KW
+}
+
+emit_unit_announce() { cat <<'CL_EOF_UNIT9'
+# connect-lookup-installer-v1
+[Unit]
+Description=StumpyWare - tells linked nodes who is talking into this one
+After=asterisk.service
+
+[Service]
+User=asterisk
+NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectHome=true
+PrivateTmp=true
+ProtectSystem=strict
+ExecStart=/usr/bin/python3 -I -u /etc/asterisk/custom/announce.py @NODE@
+Restart=always
+RestartSec=5
+Nice=5
+
+[Install]
+WantedBy=multi-user.target
+CL_EOF_UNIT9
+}
+
 emit_tmpfiles() { cat <<'CL_EOF_TMPF'
 # connect-lookup-installer-v1
 # StumpyWare: a small folder in RAM for the fast-changing "right now" files, made again at every boot.
@@ -1439,6 +3117,8 @@ d /var/log/asterisk/node-history 0755 asterisk asterisk -
 # by this file (the daily cleanup job deletes logs older than 30 days). The web page (www-data) can read it.
 d /var/lib/connect-lookup 0755 root root -
 d /var/lib/connect-lookup/history 0755 asterisk asterisk -
+# the "Show who is keyed" box at the top of the page (1 = on); the page writes it, the who-is-keyed service reads it
+f /var/lib/connect-lookup/keyed-switch 0664 asterisk www-data -
 # Quick actions: a button press from the page (www-data) waits here until the quick-actions service (asterisk) runs it
 d /run/connect-lookup/macro-q 0770 asterisk www-data -
 CL_EOF_TMPF
@@ -1965,7 +3645,9 @@ function add_via($r) {
     usort($r['sessions'], fn($a, $b) => ($b['start'] ?? $b['end'] ?? 0) <=> ($a['start'] ?? $a['end'] ?? 0));
     return $r;
 }
-function add_keyed($r) { $k = []; $f = sfile('keyed.txt'); if (is_readable($f) && time() - filemtime($f) < 10) foreach (file($f, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $l) { $l = trim($l); if ($l !== '') $k[] = $l; } $r['keyed'] = $k; mark_viewed(); return $r; }
+// 1.7.35: the "Show who is keyed" box is one switch for the node, kept on the node
+function who_on() { return trim((string)@file_get_contents('/var/lib/connect-lookup/keyed-switch', false, null, 0, 8)) === '1'; }
+function add_keyed($r) { $k = []; $f = sfile('keyed.txt'); if (is_readable($f) && time() - filemtime($f) < 10) foreach (file($f, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $l) { $l = trim($l); if ($l !== '') $k[] = $l; } $r['keyed'] = $k; $r['who'] = who_on(); $w = []; $pr = []; $tf = RUNDIR . '/talker.txt'; if ($r['who'] && is_readable($tf) && time() - filemtime($tf) < 5) foreach (file($tf, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $l) { $l = trim($l); if (preg_match('/^[A-Za-z0-9-]{3,12}$/', $l)) $w[] = $l; elseif (preg_match('/^\?(3[0-9]{6})$/', $l, $pm)) $pr[] = $pm[1]; } $r['talker'] = $w; $r['maybe'] = $pr; mark_viewed(); return $r; }
 // callsign shape (as names.sh and topology.php): a prefix of 1 to 3 letters/digits with at least one letter, a digit, 1 to 4 letters
 const CSRE = '/^([A-Z][A-Z0-9]{0,2}|[0-9][A-Z][A-Z0-9]?|[0-9]{2}[A-Z])[0-9][A-Z]{1,4}$/';
 // 1.7.25: the key of a station in people.txt / peopleloc.txt: the callsign without -L / -R, and without a slash suffix (NX3F/L -> NX3F) or a prefix (VE3/NX3F -> NX3F); the same rule as names.sh (slashbase).
@@ -2077,7 +3759,10 @@ function build() {
     $sess = array_values(array_filter($sess, fn($s) => $s['end'] === null || $s['end'] >= $cut));
     usort($sess, fn($a, $b) => ($b['start'] ?? $b['end'] ?? 0) <=> ($a['start'] ?? $a['end'] ?? 0));
     $info = node_info(array_values(array_unique(array_column($sess, 'node'))));
+    $sj = json_decode((string)@file_get_contents(LOGDIR . '/topology.json'), true);
+    $soft = is_array($sj) && is_array($sj['soft'] ?? null) ? $sj['soft'] : [];
     foreach ($sess as &$s) {
+        if (!empty($soft[$s['node']][0])) $s['hv'] = 1;
         $i = $info[$s['node']] ?? null;
         $s['call'] = $i['call'] ?? (ctype_digit($s['node']) ? '' : $s['node']);
         $s['desc'] = $i['desc'] ?? '';
@@ -2436,6 +4121,13 @@ function ast_err($la) {
     $e = is_array($j) && is_string($j['err'] ?? null) ? trim(preg_replace('/[^\x20-\x7E]+/', ' ', $j['err'])) : '';
     return substr($e, 0, 200);
 }
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_GET['who'])) {
+    header('Content-Type: application/json'); header('Cache-Control: no-store');
+    // only this page's own script can send this header (another web site cannot without the node agreeing)
+    if (($_SERVER['HTTP_X_CL_WHO'] ?? '') !== '1') { echo '{"ok":false}'; exit; }
+    $ok = @file_put_contents('/var/lib/connect-lookup/keyed-switch', $_GET['who'] === '1' ? "1\n" : "0\n") !== false;
+    echo json_encode(['ok' => $ok, 'who' => who_on()]); exit;
+}
 if (isset($_GET['keyed'])) { header('Content-Type: application/json'); header('Cache-Control: no-store'); send_json(json_encode(add_keyed([]))); exit; }
 if (isset($_GET['json'])) {
     header('Content-Type: application/json');
@@ -2521,6 +4213,26 @@ td[data-start]{min-width:7.5em;white-space:nowrap}
 tr.keyed td{background:#2a1212;box-shadow:inset 0 2px 0 #a63636,inset 0 -2px 0 #a63636}
 tr.keyed td:first-child{box-shadow:inset 2px 0 0 #a63636,inset 0 2px 0 #a63636,inset 0 -2px 0 #a63636}
 tr.keyed td:last-child{box-shadow:inset -2px 0 0 #a63636,inset 0 2px 0 #a63636,inset 0 -2px 0 #a63636}
+tr.keyed.talker td{background:transparent;box-shadow:none}
+tr.keyed.talker td:first-child{box-shadow:inset 5px 0 0 #ffa21f}
+tr.keyed.talker td:last-child{box-shadow:none}
+tr.keyed.talker td:first-child{padding-left:14px}
+/* cl-wrap-ends */tr.keyed.talker td:first-child{background-image:linear-gradient(#ffa21f,#ffa21f),linear-gradient(#ffa21f,#ffa21f);background-position:left top,left bottom;background-size:18px 3px;background-repeat:no-repeat}
+body.day tr.keyed.talker td:first-child{background-image:linear-gradient(#d97800,#d97800),linear-gradient(#d97800,#d97800);background-position:left top,left bottom;background-size:18px 3px;background-repeat:no-repeat}
+body.day tr.keyed.talker td{background:transparent}
+body.day tr.keyed.talker td:first-child{box-shadow:inset 5px 0 0 #d97800}
+/* 1.7.35: who is keyed, repeated beside the "Connected now" heading so it is seen without scrolling a long list */
+#nowKeyed{display:inline-flex;flex-wrap:wrap;gap:4px 12px;margin-left:14px;vertical-align:middle;font-weight:400;color:#e6edf3}
+body.day #nowKeyed{color:#16202b}
+#nowKeyed span{position:relative;display:inline-block;padding:0 10px 0 14px;font-size:13px;line-height:20px;white-space:nowrap;box-shadow:inset 5px 0 0 #d24545;background:linear-gradient(#d24545,#d24545) left top/18px 3px no-repeat,linear-gradient(#d24545,#d24545) left bottom/18px 3px no-repeat}
+#nowKeyed span.talker{box-shadow:inset 5px 0 0 #ffa21f;background:linear-gradient(#ffa21f,#ffa21f) left top/18px 3px no-repeat,linear-gradient(#ffa21f,#ffa21f) left bottom/18px 3px no-repeat}
+body.day #nowKeyed span{box-shadow:inset 5px 0 0 #9a3b3b;background:linear-gradient(#9a3b3b,#9a3b3b) left top/18px 3px no-repeat,linear-gradient(#9a3b3b,#9a3b3b) left bottom/18px 3px no-repeat}
+body.day #nowKeyed span.talker{box-shadow:inset 5px 0 0 #d97800;background:linear-gradient(#d97800,#d97800) left top/18px 3px no-repeat,linear-gradient(#d97800,#d97800) left bottom/18px 3px no-repeat}
+#nowKeyed span::before{content:'hub';position:absolute;left:0;right:0;top:-11px;text-align:center;font-size:10px;line-height:11px;color:#7d8794;letter-spacing:.04em;pointer-events:none}
+#nowKeyed span.talker::before,#nowKeyed span.solo::before{content:'keyed'}
+@media (max-width:700px){#nowKeyed span{margin-top:11px}}
+.hvm,.hvm:hover,body.day .hvm{color:#7d8794;font-style:normal;font-weight:400}
+tr.maybe td:first-child{box-shadow:inset 3px 0 0 rgba(217,138,31,.45)}#nowBody tr.maybe td:nth-child(2)::after{content:' probably';color:#c8862a;font-size:11px;white-space:nowrap}
 tr.behind td{box-shadow:inset 0 1px 0 #6e3a3a,inset 0 -1px 0 #6e3a3a}
 tr.behind td:first-child{box-shadow:inset 1px 0 0 #6e3a3a,inset 0 1px 0 #6e3a3a,inset 0 -1px 0 #6e3a3a}
 tr.behind td:last-child{box-shadow:inset -1px 0 0 #6e3a3a,inset 0 1px 0 #6e3a3a,inset 0 -1px 0 #6e3a3a}
@@ -2541,7 +4253,8 @@ body.wp #panel{display:flex;flex-direction:column;position:sticky;top:16px;heigh
 #panelbar #permBtn:hover{text-decoration:none;background:#1c1c1c}
 #permForm{display:flex;align-items:center;gap:6px;margin:0}
 #permForm[hidden]{display:none}
-#permForm input{width:9em;font:inherit;background:#1c1c1c;color:#d3d8df;border:1px solid #333;border-radius:3px;padding:2px 6px}
+#permForm input{width:11em;font:inherit;background:#1c1c1c;color:#d3d8df;border:2px solid #ffd400;border-radius:3px;padding:2px 6px;box-shadow:0 0 8px rgba(255,212,0,.6)}
+#permForm input::placeholder{color:#ffd400;font-weight:700;opacity:1}
 #permMsg{color:#e0b45f;font-size:12px}
 #permMsg:empty{display:none}
 #panelf{flex:1;width:100%;border:0;background:#111}
@@ -2590,6 +4303,14 @@ h2{margin:18px 0 6px}
 #main tr.keyed td,#main tr.keyed td:first-child,#main tr.keyed td:last-child,#main tr.behind td,#main tr.behind td:first-child,#main tr.behind td:last-child{box-shadow:none;background:transparent}
 #main tr.keyed{background:#2a1212;border-color:#a63636;box-shadow:inset 0 0 0 1px #a63636}
 #main tr.behind{border-color:#6e3a3a}
+#main tr.keyed.talker{background:#10161e;border-color:#1b2633;box-shadow:none}
+body.cls:not(.day) #main tr.keyed.talker{background:#161616;border-color:#2a2a2a}
+#main tr.maybe{box-shadow:inset 3px 0 0 rgba(217,138,31,.45)}
+#main tr.keyed.talker td,#main tr.keyed.talker td:first-child,#main tr.keyed.talker td:last-child{box-shadow:none;background:transparent}
+#main tr.keyed.talker{padding-left:18px}
+#main tr.keyed.talker td:first-child{padding-left:0;background-image:none}
+#main tr.keyed.talker::before{content:'';position:absolute;left:-1px;top:-1px;bottom:-1px;width:13px;border:solid #ffa21f;border-width:3px 0 3px 5px;border-radius:6px 0 0 6px;pointer-events:none}
+body.day #main tr.keyed.talker::before{border-color:#d97800}
 }
 /* 1.7.4: the small day / night icon beside the outline choice, and the Clear history box at the top of "Last 24 hours" */
 .optrow{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px}
@@ -2773,13 +4494,15 @@ body.day #panelbar b,body.day #panelbar button{color:#08407a}
 body.day #panelbar #permBtn{border-color:#1f6b3a;color:#0a4a1e}
 body.day #panelbar #permBtn.ro{border-color:#8f1212;color:#8f1212}
 body.day #panelbar #permBtn:hover{background:#d9dfe6}
-body.day #permForm input{background:#eef1f5;color:#1b1b1b;border-color:#adadad}
+body.day #permForm input{background:#ffef8a;color:#1b1b1b;border-color:#b37a00}
+body.day #permForm input::placeholder{color:#5c3d00}
 body.day #permMsg{color:#6b4500}
 body.day #panelf{background:#d9dfe6}
 @media (max-width:700px){
 body.day #main tr{background:#e6eaef;border-color:#c8c8c8}
 body.day #main td::before{color:#4a4a4a}
 body.day #main tr.keyed{background:#efd2d2;border-color:#9a3b3b}
+body.day #main tr.keyed.talker{background:#e6eaef;border-color:#c8c8c8;box-shadow:none}
 body.day #main tr.behind{border-color:#a56a6a}
 }
 @media (max-width:700px),(pointer:coarse){.clr input{font-size:16px}}
@@ -2825,21 +4548,21 @@ html,body{overflow-x:hidden}
 body.wp #main>#histMore:not([hidden]){order:3}
 body.day #histMore{background:#eef1f5;color:#08407a;border-color:#adadad}
 }
-/* 1.7.21 (PC, window at least 1101 wide and 640 high): the page itself does not scroll. The title, top bar and pills stay; Connected now keeps its place at the top and Last 24 hours scrolls inside its own box; the panel on the right fits the window. Smaller windows and phones keep the 1.7.20 behavior. */
+/* 1.7.21 (PC, window at least 1101 wide and 640 high): 1.7.35: Connected now grows to its full length and the page scrolls; Last 24 hours scrolls inside its own box; the panel on the right stays in view and fits the window. Smaller windows and phones keep the 1.7.20 behavior. */
 @media (min-width:1101px) and (min-height:640px){
-html body.wp:not(.cls){height:100vh;overflow:hidden;box-sizing:border-box;display:flex;flex-direction:column}
+html body.wp:not(.cls){min-height:100vh;box-sizing:border-box;display:flex;flex-direction:column}
 html body.wp:not(.cls) #top{flex:0 0 auto}
-html body.wp:not(.cls) #wrap{flex:1 1 auto;min-height:0;grid-template-rows:minmax(0,1fr);align-items:stretch}
-html body.wp:not(.cls) #main{display:flex;flex-direction:column;min-height:0;overflow:hidden}
+html body.wp:not(.cls) #wrap{flex:1 0 auto;align-items:stretch}
+html body.wp:not(.cls) #main{display:flex;flex-direction:column;min-height:0}
 html body.wp:not(.cls) #main>.card{margin-bottom:0}
-html body.wp:not(.cls) #cardNow{flex:0 1 auto;display:flex;flex-direction:column;min-height:110px;max-height:55%;box-sizing:border-box}
-html body.wp:not(.cls) #nscroll{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;scrollbar-gutter:stable;margin-right:calc(-1 * var(--sbw,12px))}
+html body.wp:not(.cls) #cardNow{flex:0 0 auto;box-sizing:border-box}
+html body.wp:not(.cls) #nscroll{overflow:visible}
 html body.wp:not(.cls) #nscroll thead th{position:sticky;top:0;z-index:2;background:#10161e;box-shadow:0 1px 0 #2a3a4e}
 html body.day.wp:not(.cls) #nscroll thead th{background:#e6eaef;box-shadow:0 1px 0 #a8a8a8}
-html body.wp:not(.cls) #cardHist{flex:1 1 0;min-height:150px;grid-template-rows:auto minmax(0,1fr);margin-top:16px;box-sizing:border-box}
+html body.wp:not(.cls) #cardHist{flex:0 0 auto;margin-top:16px;box-sizing:border-box}
 html body.wp:not(.cls) #cardHist>.hscroll{max-height:none;min-height:0;align-self:stretch}
 html body.wp:not(.cls) #nscroll th:last-child,html body.wp:not(.cls) #nscroll td:last-child{padding-right:10px}
-html body.wp:not(.cls) #panel{position:static;height:auto;top:auto}
+html body.wp:not(.cls) #panel{position:sticky;top:8px;align-self:start;height:calc(100vh - var(--toph,110px))}
 }
 .hscroll thead th{padding-bottom:10px}
 #sw-foot{font-size:11px;color:#7d8998;text-align:center;padding:8px 0 0;flex:0 0 auto}
@@ -2902,13 +4625,13 @@ body.day #cl-cpu{color:#1b1b1b}
 <script>try { if (localStorage.getItem('cl-day') === '1') document.body.classList.add('day'); if (localStorage.getItem('cl-cls') === '1') document.body.classList.add('cls'); } catch (e) {}</script>
 <div id="top">
 <div class="hdr"><h1><span class="brand">StumpyWare</span> - Node @NODE@</h1><div class="sub" id="ver">Version @VERSION@</div><div class="sub" id="status">Loading...</div></div>
-<div class="opt optrow"><button type="button" id="dayBtn" class="daybtn" aria-label="Switch between a light and a black background" title="Light / black background"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg></button><button type="button" id="clsBtn" class="daybtn clsbtn" aria-pressed="false" title="Classic look: the old colors and scrolling of version 1.7.19">Classic</button><label><input type="checkbox" id="behindBox">Outline the stations behind a link while that link is transmitting</label><a class="nmap" href="https://stats.allstarlink.org/stats/@NODE@/networkMap" target="_blank" rel="noopener noreferrer" title="AllStarLink stats site">Network map for node @NODE@</a></div>
+<div class="opt optrow"><button type="button" id="dayBtn" class="daybtn" aria-label="Switch between a light and a black background" title="Light / black background"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg></button><button type="button" id="clsBtn" class="daybtn clsbtn" aria-pressed="false" title="Classic look: the old colors and scrolling of version 1.7.19">Classic</button><label><input type="checkbox" id="behindBox">Show who is keyed behind a link</label><a class="nmap" href="https://stats.allstarlink.org/stats/@NODE@/networkMap" target="_blank" rel="noopener noreferrer" title="AllStarLink stats site">Network map for node @NODE@</a></div>
 <div id="sumLine" class="sumline" hidden></div>
 </div>
 <div id="wrap">
 <div id="main">
 <section class="card" id="cardNow">
-<h2>Connected now <span id="nowCount" class="cnt"></span></h2>
+<h2>Connected now <span id="nowCount" class="cnt"></span><span id="nowKeyed"></span></h2>
 <div class="nscroll" id="nscroll">
 <table>
 <thead><tr><th>Node</th><th>Callsign</th><th>Name</th><th>Connected through</th><th>Description / Location</th><th>Connected at</th><th>So far</th></tr></thead>
@@ -2948,7 +4671,6 @@ var PANELJS = <?php echo json_encode($PJS, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HE
 var PANELREMOVE = <?php echo json_encode($PR, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE); ?>;
 var PANELWORDS = <?php echo json_encode($PW, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE); ?>;
 var BEHIND = false;
-try { BEHIND = localStorage.getItem('cl-behind') === '1'; } catch (e) {}
 var data = null;
 var VER = '@VERSION@';
 var REPO = 'https://github.com/k4jlb/connect-lookup';
@@ -2999,6 +4721,13 @@ function nodeCell(tr, s){
   return td;
 }
 function callCell(s){
+  var el = callCell1(s);
+  if (!s.hv || !(s.call || '').trim()) return el;
+  var h = document.createElement('span'); h.className = 'nsfx hvm'; h.textContent = '\u2060-H'; h.style.whiteSpace = 'nowrap'; h.title = 'HamVoIP';
+  if (el.nodeType === 1) { el.appendChild(h); return el; }
+  var w = document.createElement('span'); w.appendChild(el); w.appendChild(h); return w;
+}
+function callCell1(s){
   var call = (s.call || '').trim();
   var m = call.match(/^[A-Za-z0-9]+(\/[A-Za-z0-9]+)?/);
   var cs = m ? m[0] : '';
@@ -3061,8 +4790,8 @@ function buildTables(){
   var nowT = data.now + (Date.now() - data.fetched)/1000;
   var live = data.sessions.filter(function(s){ return s.end === null && !bareNode(s, nowT); });
   // 1.7.14: how many times each station has left and come back in the last 24 hours = its finished visits in the "Last 24 hours" list (counted only while it is connected again now)
-  var backN = {};
-  data.sessions.forEach(function(s){ if (s.end !== null && s.end > nowT - 86400) { var k = String(s.node); backN[k] = (backN[k] || 0) + 1; } });
+  // 1.7.35: flagged only for a burst: 4 or more reconnects within 30 seconds (reconnecting on purpose now and then is normal)
+  var backN = rcBursts(data.sessions, nowT);
   // 1.7.14: a station that is connected now but was not on the previous list (the page was already open) gets the bright-yellow fade for 8 seconds; the first list after opening the page flashes nothing
   var nowMs = Date.now(), curLive = {};
   live.forEach(function(s){ curLive[String(s.node)] = 1; });
@@ -3088,7 +4817,7 @@ function buildTables(){
     var vv = s.via || "-"; var vpl = null; if (vv === "Direct") { vpl = document.createElement('span'); vpl.className = 'pill'; vpl.textContent = vv; } cell(tr, vpl || vv, vv === "Direct" ? "live" : "");
     var itd = cell(tr, infoText(s));
     var rcN = backN[String(s.node)] || 0;
-    if (rcN >= 3) { var rcd = document.createElement('div'); rcd.className = 'rcn'; rcd.textContent = 'reconnected ' + rcN + ' times in 24 h'; itd.appendChild(rcd); }
+    if (rcN >= 4) { var rcd = document.createElement('div'); rcd.className = 'rcn'; rcd.textContent = 'reconnected ' + rcN + ' times in 30 seconds'; itd.appendChild(rcd); }
     cell(tr, s.start ? fmtBoth(s.start) : 'before logging began');
     if (s.start) cell(tr, dur(nowT - s.start), 'live').setAttribute('data-start', s.start);
     else cell(tr, '-', 'live');
@@ -3238,20 +4967,50 @@ function tick(){
     els[i].textContent = dur(nowT - Number(els[i].getAttribute('data-start')));
   }
 }
-var kt = {}, kfeed = 0;
+var kt = {}, kfeed = 0, tk = {}, mk = {}, whoBusy = 0;
+// 1.7.35: the box shows the node's own switch; a click in another browser is picked up here
+function setWho(v){ if (typeof v !== 'boolean' || whoBusy) return; BEHIND = v; var b = $('behindBox'); if (b) b.checked = v; }
+// only with Full control on can the box be changed
+function setCanWho(v){ var b = $('behindBox'); if (typeof v !== 'boolean' || !b) return; b.disabled = !v; b.parentNode.title = v ? '' : 'Turn on Full control to change this'; }
 // 1.7.19: while the panel feeds the list, names that are not plain numbers (an app client such as K4JLB) still come from the node's own keyed list: the panel's list only knows numbered links
 // 1.7.27-rc3: a link whose row is in the panel's table (clAll, filled by the panel's hook below, letter names too) is switched on and off by that row alone, so the red follows the right side at the same moment
 function inPanel(k){ return !!(window.clAll && window.clAll.indexOf(k) >= 0); }
 function noteKeyed(a){ var fresh = Date.now() - kfeed < 1500, t = Date.now(); for (var j = 0; j < a.length; j++) if (!fresh || (!/^[0-9]+$/.test(a[j]) && !inPanel(a[j]))) kt[a[j]] = t; }
 // while the node-connect panel is loaded it reports who is keyed, live; the page then follows that exactly (on and off together) instead of its own slower check
 function panelKeyed(a){ var t = Date.now(), old = kt; kfeed = t; kt = {}; for (var k in old) if (!/^[0-9]+$/.test(k) && t - old[k] < 2200 && !inPanel(k)) kt[k] = old[k]; for (var j = 0; j < a.length; j++) kt[a[j]] = t; applyKeyed(); }
-function applyKeyed(){ var t = Date.now(); var rows = document.querySelectorAll('#nowBody tr[data-node]'); for (var i = 0; i < rows.length; i++) { var s = kt[rows[i].getAttribute('data-node')]; var on = s !== undefined && t - s < 2200; rows[i].classList.toggle('keyed', on); var m = (rows[i].getAttribute('data-via') || '').match(/^via (\S+)/); var d = m ? kt[m[1]] : undefined; rows[i].classList.toggle('behind', BEHIND && !on && d !== undefined && t - d < 2200); } }
-function pollKeyed(){ fetch('?keyed=1', {cache:'no-store'}).then(function(r){ return r.json(); }).then(function(j){ if (data) { data.keyed = j.keyed; data.kat = Date.now(); } noteKeyed(j.keyed || []); applyKeyed(); }).catch(function(){}); }
+var pq = {}, pqL = {}, pqAt = 0, pqRX = false;   // (pqL: when it was last keyed; kept lit half a second longer, so a choppy signal does not blink) 1.7.35: what the last quick check said (station -> keyed now?) and when: it knows a key-up about half a second before the panel reports it
+function quickKeyed(a){ for (var g in pq) pq[g] = 0; for (var j = 0; j < a.length; j++) if (/^[0-9]+$/.test(a[j])) { pq[a[j]] = 1; pqL[a[j]] = Date.now(); } pqRX = a.indexOf('RX') >= 0; pqAt = Date.now(); }
+function ktime(n, t){ if (t - pqAt >= 700 || pq[n] === undefined) return kt[n]; return pq[n] || t - (pqL[n] || 0) < 500 ? pqAt : pqRX ? kt[n] : undefined; }   // RX: this node's own radio talks, then the panel lights every linked station
+function applyKeyed(){ var t = Date.now(); var rows = document.querySelectorAll('#nowBody tr[data-node]'); var named = {}; rows.forEach(function(x){ var w = tk[x.getAttribute('data-node')], v = (x.getAttribute('data-via') || '').match(/^via (\S+)/); if (v && w !== undefined && t - w < 2200) named[v[1]] = 1; }); for (var i = 0; i < rows.length; i++) { var s = ktime(rows[i].getAttribute('data-node'), t); var m = (rows[i].getAttribute('data-via') || '').match(/^via (\S+)/); var d = m ? ktime(m[1], t) : undefined; var live = d !== undefined && t - d < 2200; var w = tk[rows[i].getAttribute('data-node')]; var on = (s !== undefined && t - s < 2200) || (BEHIND && live && w !== undefined && t - w < 2200); rows[i].classList.toggle('keyed', on); rows[i].classList.toggle('talker', !!(on && BEHIND && live && w !== undefined && t - w < 2200)); var q = mk[rows[i].getAttribute('data-node')]; rows[i].classList.toggle('maybe', BEHIND && !on && live && q !== undefined && t - q < 2200); rows[i].classList.toggle('behind', false); } topKeyed(rows); }
+// 1.7.35: the keyed rows again, beside the "Connected now" heading (red = the link that is coming in first, then orange = who is keying behind it)
+var nkSig = '';
+function topKeyed(rows){
+  var box = document.getElementById('nowKeyed'); if (!box) return;
+  var red = [], org = [], sig = '';
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i]; if (!r.classList.contains('keyed') && !r.classList.contains('maybe')) continue;
+    var c = r.cells, parts = [r.getAttribute('data-node')];
+    for (var k = 1; k < 3; k++) { var x = c[k] ? c[k].textContent.trim() : ''; if (x && x !== parts[0] && x !== parts[parts.length - 1]) parts.push(x); }
+    var o = r.classList.contains('talker') || r.classList.contains('maybe');
+    var t = parts.map(function(p, n){ return (n === 2 ? '\u00a0' : '') + p; }).join(' \u00a0') + (r.classList.contains('maybe') ? '  (probably)' : '');
+    var nd = 'via ' + r.getAttribute('data-node'); var hub = o || Array.prototype.some.call(rows, function(x){ var v = x.getAttribute('data-via') || ''; return v === nd || v.indexOf(nd + ' ') === 0; }); (o ? org : red).push(hub ? t : [t]); sig += (o ? 'o' : hub ? 'r' : 's') + t + '|';
+  }
+  if (sig === nkSig && box.childNodes.length === red.length + org.length) return;
+  nkSig = sig; box.textContent = '';
+  red.concat(org).forEach(function(e, n){ var s = document.createElement('span'), solo = Array.isArray(e), t = solo ? e[0] : e; if (n >= red.length) s.className = 'talker'; else if (solo) s.className = 'solo'; t.split('\u2060-H').forEach(function(p, i){ if (i) { var h = document.createElement('i'); h.className = 'hvm'; h.textContent = '-H'; s.appendChild(h); } s.appendChild(document.createTextNode(p)); }); s.title = t; box.appendChild(s); });
+}
+(function(){ function th(){ var t = document.getElementById('top'); if (t) document.documentElement.style.setProperty('--toph', (t.offsetTop + t.offsetHeight + 16) + 'px'); } th(); window.addEventListener('resize', th); setInterval(th, 3000); })();
+// 1.7.35 (PC): Connected now and Last 24 hours each grow with the page up to 50 lines; past 50 a list stops growing and scrolls inside its own box
+(function(){ var MAX = 50; [['nowBody','nscroll'],['histBody','hscroll']].forEach(function(p){ var b = document.getElementById(p[0]), box = document.getElementById(p[1]); if (!b || !box) return; function cap(){ var rows = Array.prototype.filter.call(b.rows, function(r){ return r.offsetHeight > 0; }), h = ''; if (rows.length > MAX && matchMedia('(min-width:1101px) and (min-height:640px)').matches && !document.body.classList.contains('cls')) h = Math.ceil(rows[MAX].getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop) + 'px'; if (box.style.maxHeight !== h) { box.style.maxHeight = h; box.style.overflowY = h ? 'auto' : ''; } } new MutationObserver(cap).observe(b, {childList: true, subtree: true, attributes: true}); window.addEventListener('resize', cap); cap(); }); })();
+// most reconnects of each station inside any 30 seconds of the last 24 hours (a reconnect = a visit that began after an earlier one of that station had ended)
+function rcBursts(all, nowT){ var by = {}, out = {}; all.forEach(function(s){ (by[String(s.node)] = by[String(s.node)] || []).push(s); }); Object.keys(by).forEach(function(k){ var ends = by[k].filter(function(s){ return s.end !== null; }).map(function(s){ return s.end; }); if (!ends.length) return; var first = Math.min.apply(null, ends); var t = by[k].filter(function(s){ return s.start && s.start >= first && s.start > nowT - 86400; }).map(function(s){ return s.start; }).sort(function(a, b){ return a - b; }); for (var i = 0, j = 0; i < t.length; i++) { while (t[i] - t[j] > 30) j++; out[k] = Math.max(out[k] || 0, i - j + 1); } }); return out; }
+var pkAt = 0;
+function pollKeyed(){ if (Date.now() - pkAt < 3000) return; var me = pkAt = Date.now(); fetch('?keyed=1', {cache:'no-store'}).then(function(r){ return r.json(); }).then(function(j){ if (data) { data.keyed = j.keyed; data.kat = Date.now(); } if (Date.now() - kfeed >= 1500) kt = {}; else for (var g in kt) if (!/^[0-9]+$/.test(g) && !inPanel(g) && (j.keyed || []).indexOf(g) < 0) delete kt[g]; noteKeyed(j.keyed || []); quickKeyed(j.keyed || []); setWho(j.who); tk = {}; (j.talker || []).forEach(function(n){ tk[n] = Date.now(); }); mk = {}; (j.maybe || []).forEach(function(n){ mk[n] = Date.now(); }); applyKeyed(); }).catch(function(){}).then(function(){ if (pkAt === me) pkAt = 0; }); }
 // the extra keyed check is needed unless the panel is reporting who is keyed; while the panel shows this node's own transmitter keyed it is still needed (the panel then reads RX from it)
 // 1.7.27-rc2: while the panel feed is fresh (it names the stations by number live) the extra check of ?keyed=1 only matters for links named with letters (app clients),
 // so it runs every other round (every 500 ms instead of 250 ms). TO SWITCH THIS OFF: change KEYED_HALF to 0 (see STEPS: one sed command), the page then asks every 250 ms as before.
 var KEYED_HALF = 1, kHalfN = 0;
-function keyedNeeded(){ if (!KEYED_HALF || Date.now() - kfeed >= 1500) { kHalfN = 0; return true; } kHalfN ^= 1; return kHalfN === 1; }
+function keyedNeeded(){ if (!KEYED_HALF || BEHIND || (BEHIND && data && data.keyed && data.keyed.length) || Date.now() - kfeed >= 1500 || Object.keys(kt).length) { kHalfN = 0; return true; } kHalfN ^= 1; return kHalfN === 1; }
 // "Node isn't answering": the page could not reach the node for at least 4 seconds (two or more failed tries, or no answer within 10 seconds),
 // or the node's web page answered but its status service (the live list) has not been updated for more than 30 seconds
 var fails = 0, firstFail = 0, lastOk = 0;
@@ -3273,7 +5032,7 @@ function poll(){
         var sm = j; j = JSON.parse(lastTxt); j.now = sm.now; j.liveAge = sm.liveAge;
       } else { lastTxt = t; lastV = (j && typeof j.v === 'string') ? j.v : ''; }
       j.fetched = Date.now(); j.kat = j.fetched;
-      noteKeyed(j.keyed || []);
+      noteKeyed(j.keyed || []); setWho(j.who); setCanWho(j.canWho);
       data = j;
       setVer(j.newer);
       var sig = JSON.stringify(j.sessions);
@@ -3296,7 +5055,7 @@ function poll(){
       else setStatus('Update failed - retrying...', false);
     });
 }
-(function(){ var b = $('behindBox'); b.checked = BEHIND; b.addEventListener('change', function(){ BEHIND = b.checked; try { localStorage.setItem('cl-behind', BEHIND ? '1' : '0'); } catch (e) {} applyKeyed(); }); })();
+(function(){ var b = $('behindBox'); b.checked = BEHIND; b.addEventListener('change', function(){ var v = b.checked; whoBusy++; BEHIND = v; applyKeyed(); fetch('?who=' + (v ? 1 : 0), {method:'POST', cache:'no-store', headers:{'X-CL-Who':'1'}}).then(function(r){ return r.json(); }).then(function(j){ if (!j.ok) throw 0; }).catch(function(){ BEHIND = !v; b.checked = !v; applyKeyed(); }).then(function(){ whoBusy--; }); }); })();
 (function(){
   var r = $('panelReload'), f = $('panelf');
   if (r && f) r.addEventListener('click', function(){ f.src = f.getAttribute('src'); });
@@ -3351,12 +5110,13 @@ function poll(){
     if (k === 'own') return {g: q.own || 'n', own: 1, q: q};
     var r = q.links && q.links[k]; return r ? r : null;
   }
+  var lqSince = {};
   function lqPaint(x, d){
     var dots = x.querySelectorAll('.lqd');
     for (var i = 0; i < dots.length; i++) {
-      var r = lqRec(d, dots[i].getAttribute('data-lq')), g = r ? r.g : 'n', want = 'lqd ' + g;
+      var k = dots[i].getAttribute('data-lq'), r = lqRec(d, k); var g = r ? r.g : 'n', wait = false; if (g !== 'n') delete lqSince[k]; else { if (!lqSince[k]) lqSince[k] = Date.now(); if (Date.now() - lqSince[k] < 90000) { g = 'g'; wait = true; } } var want = 'lqd ' + g;
       if (dots[i].className !== want) dots[i].className = want;
-      var al = 'Link quality: ' + LQWORD[g]; if (dots[i].getAttribute('aria-label') !== al) dots[i].setAttribute('aria-label', al);
+      var al = 'Link quality: ' + (wait ? 'no reading yet' : LQWORD[g]); if (dots[i].getAttribute('aria-label') !== al) dots[i].setAttribute('aria-label', al);
     }
   }
   function lqRow(p, a, b, col){ var r = p.ownerDocument.createElement('div'); r.className = 'rw'; var s1 = p.ownerDocument.createElement('span'), s2 = p.ownerDocument.createElement('span'); s1.textContent = a; s2.textContent = b; if (col) s2.style.color = col; r.appendChild(s1); r.appendChild(s2); p.appendChild(r); }
@@ -3365,7 +5125,7 @@ function poll(){
     var x = p.ownerDocument, r = lqRec(d, k), day = p.className.indexOf('day') >= 0, C = day ? LQCOLD : LQCOL;
     p.textContent = '';
     var t = x.createElement('b'); t.className = 't'; p.appendChild(t);
-    if (!r) { t.textContent = 'Link quality: no data yet'; var w0 = x.createElement('div'); w0.textContent = 'Waiting for the first reading (about 20 seconds).'; p.appendChild(w0); return; }
+    if (!r) { t.textContent = 'Link quality: no reading yet'; var w0 = x.createElement('div'); w0.textContent = 'Not checked yet. A dot starts green and goes gray if no reading comes within 90 seconds. The first one takes about 20 seconds.'; p.appendChild(w0); return; }
     var q = r.q || null, ft = x.createElement('div'); ft.className = 'ft';
     if (r.own) {
       t.textContent = 'Your node ' + (window.CL_NODE || '') + ': ' + LQWORD[r.g]; t.style.color = C[r.g];
@@ -3391,7 +5151,7 @@ function poll(){
       wy.textContent = !(nt && nt.ok) ? 'Your own internet could not be measured now, so this dot stays gray. Each link has its own dot.' : nt.g === 'n' ? 'Pings are blocked on this network, so your own internet cannot be measured here and this dot stays gray. Each link has its own dot.' : (nb ? 'Your own internet connection looks weak.' : 'Your own internet reads good.') + (bad ? ' ' + bad + (bad === 1 ? ' link reads' : ' links read') + ' weak (see its own dot). A weak link usually means the far end or the path to it, not your own internet.' : '');
       p.appendChild(wy); ft.textContent = 'The color is your own internet result only; each link has its own dot. One lost ping in 20 is ignored (2 or 3 lost = shaky, 4 or more = bad). Pings go from this node to a public server (not AllStar); the traffic is the whole node, not only AllStar. A round trip over 800 ms or a spread over 30 ms = shaky. Updated about every 15 seconds.'; p.appendChild(ft); return;
     }
-    t.textContent = k + ': ' + LQWORD[r.g]; t.style.color = C[r.g];
+    t.textContent = k + ': ' + (String((r.why || [])[0] || '').indexOf('No reading yet') === 0 ? 'no reading yet' : LQWORD[r.g]); t.style.color = C[r.g];
     if (typeof r.rtt === 'number') {
       // 1.7.34: say what each number is, "not measured" instead of a false 0, and how old the loss and spread numbers are
       var hv = function (h, v, u) { return h ? lqNum(v, u) : 'none yet'; };   // none yet = that side has measured no audio
@@ -3408,13 +5168,13 @@ function poll(){
     var wy2 = x.createElement('div'); wy2.className = 'wy';
     // 1.7.28-rc1: every non-green dot says what is wrong in plain words: the number, its limit, which side measured it, what it does to the audio and where the problem likely is
     var cap = LQWORD[r.g].charAt(0).toUpperCase() + LQWORD[r.g].slice(1);
-    if (r.g === 'g') wy2.textContent = r.now && r.now !== 'g' ? 'Good.' : 'Good: measured in both directions, and no number is over its limit.';
+    if (r.g === 'g') wy2.textContent = r.now && r.now !== 'g' ? 'Good.' : ((r.why || [])[0] || 'Good: measured in both directions, and no number is over its limit.');
     else if (r.g === 'n') wy2.textContent = ((r.why || [])[0] || 'no data');
     else { wy2.textContent = cap + (r.now && r.now !== r.g ? ' because (reasons from when the color was set; the numbers above are the latest reading):' : ' because:'); ((r.why || []).length ? r.why : ['an earlier reading was worse']).forEach(function (t) { var d2 = x.createElement('div'); d2.textContent = '- ' + t; wy2.appendChild(d2); }); }
     if (r.now && r.now !== r.g && LQWORD[r.now]) { var d3 = x.createElement('div'); d3.textContent = 'The latest reading is ' + LQWORD[r.now] + ((r.nw || []).length && r.now !== 'g' && r.now !== 'n' ? ': ' + r.nw.join(' ') : '.') + ' Lost packets, spread and reconnects show at once; the color gets better after 3 better readings in a row.'; wy2.appendChild(d3); }
     wy2.style.color = r.g === 'g' || r.g === 'n' ? '' : C[r.g];
     p.appendChild(wy2);
-    ft.textContent = 'Shaky: 1 % lost (AllStarLink manual: should be zero), 100 ms jitter (Cisco), over 400 ms one way (ITU), 1 reconnect. Bad: 5 % lost (ITU), 3 reconnects. AllStarLink gives no limit for jitter or delay.'; p.appendChild(ft);
+    ft.textContent = 'Shaky: 1 % lost (AllStarLink manual: should be zero; not judged until enough packets have gone by), 100 ms jitter (Cisco), over 400 ms one way (ITU), 4 reconnects within 30 seconds. Bad: 5 % lost (ITU). AllStarLink gives no limit for jitter or delay.'; p.appendChild(ft);
   }
   var lqTm = 0, LQ_STAY = 15000;   // 1.7.27-rc3: the box opens when the mouse is on the dot, stays while the mouse is on the dot or in the box, and closes by itself 15 seconds after the mouse leaves both (1.7.32: 15, was 10)
   function lqHover(){ try { return !!(window.matchMedia && window.matchMedia('(hover: hover)').matches); } catch (e) { return false; } }
@@ -3462,7 +5222,7 @@ function poll(){
     lqCss(d); lqCss(document); lqWire(d, d); lqWire(document, d);
     window.CL_NODE = window.CL_NODE || '@NODE@';
     var h1 = document.querySelector('.hdr h1');
-    if (h1 && !document.getElementById('cl-lq-title')) { var s = document.createElement('span'); s.id = 'cl-lq-title'; s.className = 'lqd n'; s.setAttribute('data-lq', 'own'); s.setAttribute('role', 'button'); s.setAttribute('tabindex', '0'); h1.insertBefore(s, h1.firstChild); }
+    if (h1 && !document.getElementById('cl-lq-title')) { var s = document.createElement('span'); s.id = 'cl-lq-title'; s.className = 'lqd g'; s.setAttribute('data-lq', 'own'); s.setAttribute('role', 'button'); s.setAttribute('tabindex', '0'); h1.insertBefore(s, h1.firstChild); }
     lqPaint(d, d); lqPaint(document, d);
     if (lqOpen) { var po = lqOpen.doc.getElementById('cl-lq-pop'); if (po) { var sg = po.className + '|' + JSON.stringify(lqRec(d, lqOpen.key)); if (po._sig !== sg) { po._sig = sg; lqFill(po, d, lqOpen.key); } } }   // 1.7.30-rc1: the box is redrawn only when its content changed (it was redrawn 10 times a second)
   }
@@ -3565,7 +5325,7 @@ function poll(){
       r = rows[i];
       if (!t) { if (r.hidden) r.hidden = false; continue; }
       if (r.cells.length < 5) { r.hidden = false; continue; }
-      c = (r.cells[3].textContent + ' ' + r.cells[4].textContent).toLowerCase();
+      c = (r.cells[3].textContent + ' ' + r.cells[4].textContent).replace(/\u2060/g, '').toLowerCase();
       m = c.indexOf(t) !== -1 || (t2 !== '' && c.indexOf(t2) !== -1);   // an EchoLink node is shown without its leading 3
       if (r.hidden === m) r.hidden = !m;
     }
@@ -3834,6 +5594,18 @@ CL_EOF_INDEX
 }
 
 # put MODE TARGET EMITTER : write one file (old copy is saved first)
+# what the hand-installed trials of 1.7.35 left behind
+remove_trials() {
+  if [ -e "$UNITDIR/stumpy-announce.service" ]; then systemctl disable --now stumpy-announce.service >/dev/null 2>&1; rm -f "$UNITDIR/stumpy-announce.service"; fi
+  rm -rf /usr/local/lib/stumpy-announce /usr/local/src/announce-trial
+  rm -f "$CARDDIR/live.sh.before-speed"
+}
+remove_keyed() {
+  local s   # one at a time: when one of them is not on the node, a single command for both would stop neither
+  for s in connect-lookup-keyed.service connect-lookup-announce.service; do systemctl disable --now "$s" >/dev/null 2>&1; done
+  rm -f "$UNITDIR/connect-lookup-keyed.service" "$UNITDIR/connect-lookup-announce.service" "$CUSTOM/whokeyed.py" "$CUSTOM/announce.py" "$CARDDIR/keyed-switch" "$RUNDIR/talker.txt" "$RUNDIR/recent.txt" "$RUNDIR/others.txt" "$RUNDIR/spoken.txt"
+  note "\"who is keyed\" removed (this version no longer has it)"
+}
 put() {
   local mode=$1 target=$2 fn=$3
   if [ -e "$target" ]; then
@@ -4564,7 +6336,8 @@ emit_panel_macros() { cat <<'CL_EOF_PANEL_MACROS'
         '.cl-ov .cl-f{display:grid;grid-template-columns:4.5em minmax(0,1fr);gap:8px;align-items:center}' +
         '.cl-ov .cl-f input,.cl-ov .cl-f select,.cl-ov .cl-pw input{box-sizing:border-box;width:100%;min-width:0;padding:6px 8px;font-size:15px;border-radius:6px}' +
         '.cl-ov .cl-pw{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:6px 0 10px}' +
-        '.cl-ov .cl-pw input{flex:1 1 10em;width:auto}' +
+        '.cl-ov .cl-pw input{flex:1 1 10em;width:auto;border:2px solid #ffd400 !important}' +
+        '.cl-ov .cl-pw .cl-small{flex-basis:100%;color:#1b1b1b;background:#ffd400;font-weight:700;font-size:15px;padding:4px 8px;border-radius:6px;margin:0}' +
         '@media (max-width:600px){#cl-mac{width:100%;margin-left:0;margin-right:0}}';
       doc.head.appendChild(cs);
     }
@@ -5507,7 +7280,7 @@ else {
   }
   function state(t){ if (t !== lastState) { lastState = t; say(t); } }
   // 1.7.27: the link quality dot (colored by the page's own script, from window.clLQ); it holds no text, so the node number cell still reads as the number
-  function LQD(k){ return '<span class="lqd n" data-lq="' + esc(k) + '"></span>'; }
+  function LQD(k){ return '<span class="lqd g" data-lq="' + esc(k) + '"></span>'; }
   function modeText(m){ return m === 'R' ? 'Receive only' : m === 'T' ? 'Transceive' : m === 'C' ? 'Connecting' : String(m); }
   function draw(d){
     var L = Array.isArray(d.links) ? d.links : [];
@@ -6093,10 +7866,12 @@ function put_status(string $run, array $o): void {
 //  The other end's numbers come back with each ping answer; it sends zeros when it has measured nothing. Loss and spread stand still when nobody talks: the pop-up shows how old they are.
 const LQ_EVERY = 21;          // seconds between two netstats reads: the ping pace of Asterisk, so one ping is not counted twice
 const LQ_LOSS_O = 1; const LQ_LOSS_R = 5;       // percent lost, as shown: this much or more = shaky / bad
+// 1.7.35: that percent is only judged with enough behind it: this many thousand packets received, or this many packets missing (a few missing out of a few hundred is not a shaky link)
+const LQ_PCT_K = 2; const LQ_PCT_N = 25;
 const LQ_MISS_O = 0.5; const LQ_MISS_K = 2; const LQ_MISS_N = 10;   // own count: percent lost + dropped over at least this many thousand packets, and at least this many missing = shaky
 const LQ_JIT_O = 100;         // arrival spread ms: this much or more = shaky
 const LQ_DLY_O = 400;         // estimated one-way delay ms: over = shaky
-const LQ_RC_WIN = 1800;       // reconnects counted in the last 30 minutes: 1 or 2 = shaky, 3 or more = bad (the count is real, the cut-offs are our judgment)
+const LQ_RC_WIN = 1800;       // reconnects counted in the last 30 minutes: only 4 or more within 30 seconds = shaky (the count is real, the cut-off is the owner's choice)
 const LQ_HOLD = 3;            // a dot changes color only after the same new reading three reads in a row (about a minute)
 
 function lq_netstats($fp) {
@@ -6204,6 +7979,8 @@ function lq_match(array $links, array $rows, ?array &$why = null): array {
     }
     return $out;
 }
+// 1.7.35: the most reconnects seen inside any 30 seconds; only 4 or more of those count against a link
+function lq_burst(array $ts): int { sort($ts); $best = 0; for ($i = 0, $j = 0; $i < count($ts); $i++) { while ($ts[$i] - $ts[$j] > 30) $j++; $best = max($best, $i - $j + 1); } return $best; }
 function lq_rank($g) { return $g === 'r' ? 3 : ($g === 'o' ? 2 : ($g === 'g' ? 1 : 0)); }
 
 // the raw reading of one link: [grade g/o/r/n, reasons]
@@ -6225,8 +8002,8 @@ function lq_grade(?array $m, bool $connecting, int $rcRecent, string $nomatch = 
     $up = function (string $to, string $t) use (&$g, &$why) { $why[] = $t; if (lq_rank($to) > lq_rank($g)) $g = $to; };
     $c = lq_cause($ownG);
     if ($connecting) $up('r', 'the link is still connecting: there is no audio path yet.');
-    $rt = function ($n) { return 'reconnected ' . $n . ($n === 1 ? ' time' : ' times') . ' in the last 30 minutes: the link dropped and came back, and audio was cut off each time. The node cannot say which side caused it.'; };
-    if ($rcRecent >= 3) $up('r', $rt($rcRecent)); elseif ($rcRecent >= 1) $up('o', $rt($rcRecent));
+    $rt = function ($n) { return 'reconnected ' . $n . ($n === 1 ? ' time' : ' times') . ' within 30 seconds: the link dropped and came back, and audio was cut off each time. The node cannot say which side caused it.'; };
+    if ($rcRecent >= 4) $up('o', $rt($rcRecent));
     if ($m === null) { if ($g === 'g') return ['n', [$nomatch !== '' ? 'no network numbers: ' . $nomatch : 'no network numbers for this link (not matched, or the jitter buffer is off)']]; return [$g, $why]; }
     $un = []; $fresh = lq_fresh($m);
     if ($m['rtt'] >= 0 && !$fresh) {
@@ -6237,15 +8014,15 @@ function lq_grade(?array $m, bool $connecting, int $rcRecent, string $nomatch = 
         if (!lq_heard($m, $d)) { $un[] = $d; continue; }
         $v = $m['l' . $d]; $miss = $m['m' . $d] ?? null;
         $t = function ($lim) use ($v, $q, $c) { return 'lost packets ' . $v . ' % is at or over ' . $lim . ' % (' . $q[0] . '): ' . $q[1] . $c; };
-        if ($v >= LQ_LOSS_R) $up('r', $t(LQ_LOSS_R)); elseif ($v >= LQ_LOSS_O) $up('o', $t(LQ_LOSS_O));
+        $enough = $m['k' . $d] >= LQ_PCT_K || ($m['x' . $d] ?? 0) >= LQ_PCT_N;
+        if ($enough && $v >= LQ_LOSS_R) $up('r', $t(LQ_LOSS_R)); elseif ($enough && $v >= LQ_LOSS_O) $up('o', $t(LQ_LOSS_O));
         elseif ($miss !== null && $miss >= LQ_MISS_O) $up('o', 'lost packets ' . $miss . ' % is at or over ' . LQ_MISS_O . ' % (' . $q[0] . ', counted by this node over the last few thousand packets): ' . $q[1] . $c);
         $j = $m['j' . $d];
         if ($j >= LQ_JIT_O) $up('o', 'jitter (arrival spread) ' . $j . ' ms is at or over ' . LQ_JIT_O . ' ms (' . $q[2] . '): the packets arrive so unevenly that some can come too late to be played, so the audio may break up or sound pixelated now and then, even when the loss still shows 0.' . $c); }
-    if ($fresh && $g === 'g') return ['n', ['just connected: the round trip is not measured yet (the 1000 ms Asterisk shows at the start is a placeholder, not a measurement); the dot is graded after a few readings, about a minute']];
-    if ($g === 'g' && $m['rtt'] < 0) return ['n', ['the round trip is not measured, so this link cannot be called good']];
-    if ($g === 'g' && $un) return ['n', [count($un) === 2 ? 'not measured yet: no audio has been counted in either direction since the link was made (or the jitter buffer is off), so nothing says if it is good'
-        : ($un[0] === 'l' ? 'only half measured: this node has not counted any audio from them yet (or its jitter buffer is off). What we send reaches them clean. The dot gets its color after they talk for about 20 seconds'
-        : 'only half measured: they have not reported any audio from us yet (nothing sent, or their jitter buffer is off). What we receive from them is clean. The dot gets its color after about 20 seconds of audio went to them')]];
+    if ($fresh && $g === 'g') return ['g', ['No reading yet, so it starts green: the link was just made and has not been checked. It is graded after a few readings, about a minute.']];
+    if ($g === 'g' && $m['rtt'] < 0) return ['g', ['No reading yet, so it starts green: the round trip has not been measured, so this link has not been checked.']];
+    if ($g === 'g' && $un) return ['g', [count($un) === 2 ? 'Good connection: it answers in good time. The audio is not graded yet, because none has gone either way since the link was made.'
+        : 'Good connection: it answers in good time. The audio is graded in one direction so far; the other has had no audio yet.']];
     return [$g, $why];
 }
 
@@ -6343,7 +8120,7 @@ function lq_update($fp, array $links, ?string $ownG = null): array {
         $LQ['rc'][$n] = $h;
         $m = $match[$n] ?? null;
         if ($m !== null) { if (!isset($LQ['au'][$n])) $LQ['au'][$n] = []; $m = lq_age($LQ['au'][$n], $m, $L, $now); }   // 1.7.34
-        [$raw, $why] = $ok ? lq_grade($m, !empty($L['c']), count($h['ts']), (string)($mwhy[$n] ?? ''), $ownG) : ['n', ['the node did not answer the network-numbers command (it may still be starting); trying again in a few seconds']];
+        [$raw, $why] = $ok ? lq_grade($m, !empty($L['c']), lq_burst($h['ts']), (string)($mwhy[$n] ?? ''), $ownG) : ['n', ['the node did not answer the network-numbers command (it may still be starting); trying again in a few seconds']];
         $s = lq_hold($LQ['st'][$n] ?? null, $raw, $why, lq_fact($raw, $why));
         $LQ['st'][$n] = $s;
         $o = ['g' => $s['shown'], 'why' => lq_shown_why($s, $raw, $why), 'now' => $raw, 'nw' => ($raw === $s['shown'] ? [] : $why), 'rc' => $rc, 'rcr' => count($h['ts']), 'dir' => (string)($L['dir'] ?? ''), 'el' => (string)($L['el'] ?? '')];
@@ -6702,23 +8479,17 @@ set_panel_access() {
 PW_HASH=""
 # Asks for the switch password twice, hidden. Sets PW_HASH to its bcrypt hash. Returns 1 if skipped or it could not be made.
 ask_switch_password() {
-  local p1 p2 h tries=0 re='^\$2y\$[0-9]{2}\$[./A-Za-z0-9]{53}$'
+  local p1 p2 h tries=0 re='^\$2y\$[0-9]{2}\$[./A-Za-z0-9]{53}$' y="" o=""
+  [ -t 1 ] && { y=$'\033[1;33m'; o=$'\033[0m'; }   # 1.7.36: only the password question itself is yellow
   PW_HASH=""
   say ""
-  say "Panel switch password"
-  say "  At the top of the panel there is a switch: Full control (visitors can connect,"
-  say "  disconnect, monitor and use favorites) or Read-only (they can only look)."
-  say "  Only someone who knows this password can turn Full control on. It is kept on this node only as"
-  say "  a scrambled hash, never as readable text, and is never sent anywhere."
-  say "  Use at least 6 characters, or just press Enter to skip. If you skip, the switch"
-  say "  stays locked on Read-only (visitors can only look); you can set a password later with:"
-  say "    sudo bash $0 $NODE --password"
+  say "Password for Full control (6 characters or more). Later: sudo bash $0 $NODE --password"
   while [ "$tries" -lt 3 ]; do
-    read -r -s -p "  Password (Enter to skip): " p1 </dev/tty || { printf '\n'; return 1; }
+    read -r -s -p "${y}  Type a password (Enter to skip): ${o}" p1 </dev/tty || { printf '\n'; return 1; }
     printf '\n'
     [ -n "$p1" ] || return 1
     if [ "${#p1}" -lt 6 ]; then say "  That is too short - use at least 6 characters."; tries=$((tries + 1)); continue; fi
-    read -r -s -p "  Type it again: " p2 </dev/tty || { printf '\n'; return 1; }
+    read -r -s -p "${y}  Type it again: ${o}" p2 </dev/tty || { printf '\n'; return 1; }
     printf '\n'
     if [ "$p1" != "$p2" ]; then say "  The two did not match."; tries=$((tries + 1)); continue; fi
     h=$(printf '%s' "$p1" | php -r 'echo password_hash(stream_get_contents(STDIN), PASSWORD_BCRYPT);' 2>/dev/null)
@@ -6741,6 +8512,7 @@ write_access_file() {
     grep -q "'asked'[[:space:]]*=>[[:space:]]*1" "$f" && asked=1
   fi
   [[ "$hash" =~ $re ]] || hash=""
+  if [ -z "$hash" ] && [ -s "$KEPT/switch-hash" ]; then hash=$(head -n1 "$KEPT/switch-hash"); if [[ "$hash" =~ $re ]]; then asked=1; else hash=""; fi; fi
   if [ -n "$new" ]; then hash=$new; asked=1; fi
   # 1.7.2: the connect app's visitor level, set by the switch too (MI_SET=1: decided by this run; otherwise kept from the file)
   if [ "$MI_SET" != 1 ] && [ -r "$f" ] && command -v php >/dev/null 2>&1; then
@@ -6765,14 +8537,17 @@ write_access_file() {
     } > "$tmp"
   ) || return 1
   if id www-data >/dev/null 2>&1; then chown root:www-data "$tmp" && chmod 640 "$tmp"; else chmod 644 "$tmp"; fi
-  mv -f "$tmp" "$f"
+  mv -f "$tmp" "$f" || return 1
+  rm -f "$KEPT/switch-hash"; rmdir "$KEPT" 2>/dev/null
+  return 0
 }
 
 # On install/update: writes the switch's settings and, the first time, offers to set its password.
 # An existing password and the current Full/Read-only choice are never touched here.
 setup_switch() {
-  local f="$WEB/$ACCESS" had=0
+  local f="$WEB/$ACCESS" had=0 back=0
   [ -e "$f" ] && had=1
+  [ "$had" = 0 ] && [ -s "$KEPT/switch-hash" ] && back=1
   if [ -z "$PA_RO" ] || [ -z "$PA_DB" ]; then
     [ "$had" = 1 ] || note "Full control / Read-only switch: not available (this version of the app has no read-only level or its settings file was not found)"
     return 0
@@ -6784,6 +8559,8 @@ setup_switch() {
   write_access_file "" || { warn "could not write the switch settings - the switch stays hidden"; return 0; }
   if [ "$had" = 1 ]; then
     note "Full control / Read-only switch: settings refreshed; your password and current choice were left as they are"
+  elif [ "$back" = 1 ] && grep -q "'hash' => '.2y" "$f"; then
+    note "Full control / Read-only switch: your password from before the removal is used again (the switch starts on Read-only)"
   elif [ "$YES" = 1 ] || [ ! -r /dev/tty ]; then
     note "Full control / Read-only switch: set up, locked (no password yet). Set one with:  sudo bash $0 $NODE --password"
   else
@@ -7329,14 +9106,13 @@ StumpyWare needs those two settings. Combine them by hand (or ask the person who
 #  Optional QRZ login (stored only for the asterisk user)
 # ----------------------------------------------------------------------
 setup_qrz() {
-  local u p
+  local u p g="" o=""
+  [ -t 1 ] && { g=$'\033[1;33m'; o=$'\033[0m'; }   # 1.7.36: only the two questions are yellow
   say ""
-  say "QRZ login (optional). It is used only to look up names of callsigns that"
-  say "the free US lookup cannot find. It is saved in $CUSTOM/qrz.conf, readable"
-  say "only by the asterisk user, and goes nowhere except qrz.com."
-  read -r -p "QRZ username (just press Enter to skip): " u </dev/tty || return 0
+  say "QRZ.com login (optional, free): finds names outside the US."
+read -r -p "${g}QRZ username (just press Enter to skip): ${o}" u </dev/tty || return 0
   [ -n "$u" ] || { note "QRZ skipped"; return 0; }
-  read -r -s -p "QRZ password: " p </dev/tty || return 0
+  read -r -s -p "${g}QRZ password (nothing shows while you type): ${o}" p </dev/tty || return 0
   echo
   [ -n "$p" ] || { note "QRZ skipped (no password)"; return 0; }
   (
@@ -7392,19 +9168,27 @@ do_install() {
   install -d -m 755 "$CUSTOM" || die "Could not create $CUSTOM"
   put 755 "$CUSTOM/conlog.sh" emit_conlog
   put 755 "$CUSTOM/live.sh"   emit_live
+put 755 "$CUSTOM/keyed-watch.py" emit_keyedwatch
+remove_trials
   put 755 "$CUSTOM/track.sh"  emit_track
   put 755 "$CUSTOM/names.sh"  emit_names
   rm -f "$LOGDIR/peoplemiss.txt" "$LOGDIR/elmiss.txt" "$LOGDIR/aslmiss.txt" "$LOGDIR/peoplelocmiss.txt"   # names an earlier version could not find are looked up again
   put 755 "$CUSTOM/topology.php" emit_topology
   put 755 "$CUSTOM/checkver.sh" emit_checkver
   put 755 "$CUSTOM/macro.sh" emit_macro
-  note "$CUSTOM/conlog.sh, live.sh, track.sh, names.sh, topology.php, checkver.sh, macro.sh"
+  if [ "$KEYED_FEATURE" = yes ]; then put 755 "$CUSTOM/whokeyed.py" emit_whokeyed; put 755 "$CUSTOM/announce.py" emit_announce; else remove_keyed; fi
+  note "$CUSTOM/conlog.sh, live.sh, track.sh, names.sh, topology.php, checkver.sh, macro.sh, whokeyed.py, announce.py, keyed-watch.py"
   note "names an earlier version could not find are looked up again"
+  if [ -s "$KEPT/qrz.conf" ]; then
+    [ -e "$CUSTOM/qrz.conf" ] || { install -o asterisk -g asterisk -m 600 "$KEPT/qrz.conf" "$CUSTOM/qrz.conf" && note "your QRZ login from before the removal is used again"; }
+    [ -e "$CUSTOM/qrz.conf" ] && rm -f "$KEPT/qrz.conf"
+  fi
   [ "$QRZ" = 1 ] && setup_qrz
 
   say "[3/6] Web page"
   install -d -m 755 "$WEB" || die "Could not create $WEB"
   put 644 "$WEB/index.php" emit_index
+  [ "$KEYED_FEATURE" = yes ] || sed -i 's/<label><input type="checkbox" id="behindBox">/<label style="display:none"><input type="checkbox" id="behindBox">/' "$WEB/index.php"
   note "$WEB/index.php"
   setup_panel
 
@@ -7415,6 +9199,7 @@ do_install() {
   put 644 "$UNITDIR/connect-lookup-checkver.service" emit_unit_ver_service
   put 644 "$UNITDIR/connect-lookup-checkver.timer"   emit_unit_ver_timer
   put 644 "$UNITDIR/connect-lookup-macro.service" emit_unit_macro
+  if [ "$KEYED_FEATURE" = yes ]; then put 644 "$UNITDIR/connect-lookup-keyed.service" emit_unit_who; put 644 "$UNITDIR/connect-lookup-announce.service" emit_unit_announce; fi
   install -d -m 755 "$(dirname "$TMPF")" && put 644 "$TMPF" emit_tmpfiles
   systemd-tmpfiles --create "$TMPF" >/dev/null 2>&1
   if [ -d "$RUNDIR" ] && runuser -u asterisk -- test -w "$RUNDIR"; then
@@ -7455,6 +9240,19 @@ do_install() {
   else
     warn "could not start the Quick actions service (see: journalctl -u connect-lookup-macro.service); the rest of StumpyWare is not affected"
   fi
+if [ "$KEYED_FEATURE" = yes ]; then
+  if command -v python3 >/dev/null 2>&1 && systemctl enable connect-lookup-announce.service >/dev/null 2>&1 && systemctl restart connect-lookup-announce.service; then
+    note "connect-lookup-announce.service running (tells linked nodes who is talking into this one)"
+  else
+    warn "could not start the announce service (see: journalctl -u connect-lookup-announce.service); the rest of StumpyWare is not affected"
+  fi
+fi
+  if [ "$KEYED_FEATURE" != yes ]; then :
+  elif command -v python3 >/dev/null 2>&1 && systemctl enable connect-lookup-keyed.service >/dev/null 2>&1 && systemctl restart connect-lookup-keyed.service; then
+    note "connect-lookup-keyed.service running (who is keyed; off until the box on the page is ticked)"
+  else
+    warn "could not start the who-is-keyed service (see: journalctl -u connect-lookup-keyed.service); the rest of StumpyWare is not affected"
+  fi
   if runuser -u asterisk -- "$CUSTOM/checkver.sh" 2>&1 | grep -q '^Newest published version' && [ -s "$LOGDIR/latest-version.txt" ]; then
     note "newest published version: $(head -n1 "$LOGDIR/latest-version.txt")"
   else
@@ -7490,6 +9288,12 @@ do_install() {
     note "quick actions service: running"
   else
     warn "quick actions service is not running. See: journalctl -u connect-lookup-macro.service"
+  fi
+  if [ "$KEYED_FEATURE" != yes ]; then :
+  elif systemctl is-active --quiet connect-lookup-keyed.service; then
+    note "who-is-keyed service: running"
+  else
+    warn "the who-is-keyed service is not running. See: journalctl -u connect-lookup-keyed.service"
   fi
   if [ -e "$UNITDIR/connect-lookup-panel.service" ]; then
     if systemctl is-active --quiet connect-lookup-panel.service; then note "built-in panel service: running"; else warn "built-in panel service is not running. See: journalctl -u connect-lookup-panel.service"; fi
@@ -7536,9 +9340,13 @@ do_install() {
     say "    more of them:  sudo bash $0 $NODE --qrz"
   fi
   say "  - Your original rpt.conf was saved next to it (rpt.conf.bak-connect-lookup-*)."
-  say "  - Optional: at the top of the page there is a checkbox, \"Outline the stations"
-  say "    behind a link while that link is transmitting\". It is off until you tick it;"
-  say "    each browser remembers its own choice."
+  if [ "$KEYED_FEATURE" = yes ]; then
+  say "  - Optional: at the top of the page there is a checkbox, \"Show who is keyed behind"
+  say "    a link\". It is off until ticked; one switch for the node."
+  say "    On, the station talking behind a link gets an orange line (it asks over AllStar, silently;"
+  say "    nothing goes on the air and no sound is recorded). EchoLink and phone users are"
+  say "    named when the node they are on runs this version too, with its box ticked."
+  fi
   say "  - The panel beside this page is StumpyWare's own (a faint 'SW $VERSION' in its bottom corner)."
   say "    A few default favorites are added once if you have none. Change or delete them freely;"
   say "    they are never put back, and updating this installer never touches your favorites."
@@ -7578,8 +9386,20 @@ do_install() {
 # ----------------------------------------------------------------------
 do_uninstall() {
   say "Removing StumpyWare..."
+  # already removed, and now asked to clear what that removal kept
+  if [ ! -e "$CUSTOM/live.sh" ] && [ "$DELHIST" = 1 ] && { [ -d "$HIST" ] || [ -d "$BK" ] || [ -d "$KEPT" ] || [ -e "$CARDDIR/keyed-switch" ] || [ -f "$CARDDIR/.favorites-seeded" ]; }; then
+    ask "StumpyWare is already removed. Delete what that removal kept? This cannot be undone." || cancelled
+    CHANGED=1
+    rm -rf "$LOGDIR" "$HIST"
+    if [ "$DELALL" = 1 ]; then rm -rf "$KEPT" "$CARDDIR/keyed-switch" "$CARDDIR/stats-rate.txt" "$MACRODIR" "$FBDATA" "$BK" /var/backups/stumpyware-rollback /var/lib/systemd/timers/stamp-connect-lookup-*.timer; rm -f "$RPT".bak-connect-lookup-*; fi
+    rm -f "$CARDDIR/.favorites-seeded"; rmdir "$CARDDIR" 2>/dev/null
+    if [ "$DELALL" = 1 ] && [ -e "$CARDDIR" ]; then warn "$CARDDIR still holds files this installer does not know; look at them by hand:"; ls -A "$CARDDIR" >&2; fi
+    say "Done. What was kept has been deleted."
+    return 0
+  fi
   [ -f "$CUSTOM/live.sh" ] && grep -q "$MARK" "$CUSTOM/live.sh" \
     || die "StumpyWare was not installed by this installer on this node (no marker found), so I will not remove anything."
+  [ "$DELALL" = 1 ] && warn "--everything also deletes StumpyWare's history, Quick actions buttons, its own favorites and every saved backup. This cannot be undone."
   ask "Remove StumpyWare from this node?" || cancelled
   CHANGED=1
 
@@ -7594,15 +9414,28 @@ do_uninstall() {
   fi
 
   # 2. services
-  systemctl disable --now connect-lookup-live.service connect-lookup-clean.timer connect-lookup-checkver.timer connect-lookup-macro.service >/dev/null 2>&1
+  local s   # one at a time: when one of them is not on the node (an older install), a single command for all would stop none
+  for s in connect-lookup-live.service connect-lookup-clean.timer connect-lookup-checkver.timer connect-lookup-macro.service; do systemctl disable --now "$s" >/dev/null 2>&1; done
+  if [ -e "$UNITDIR/connect-lookup-keyed.service" ]; then systemctl disable --now connect-lookup-keyed.service >/dev/null 2>&1; rm -f "$UNITDIR/connect-lookup-keyed.service"; fi
+  if [ -e "$UNITDIR/connect-lookup-announce.service" ]; then systemctl disable --now connect-lookup-announce.service >/dev/null 2>&1; rm -f "$UNITDIR/connect-lookup-announce.service"; fi
+  remove_trials
   rm -f "$UNITDIR/connect-lookup-live.service" "$UNITDIR/connect-lookup-clean.service" "$UNITDIR/connect-lookup-clean.timer" \
         "$UNITDIR/connect-lookup-checkver.service" "$UNITDIR/connect-lookup-checkver.timer" "$UNITDIR/connect-lookup-macro.service"
   if [ -e "$UNITDIR/connect-lookup-panel.service" ]; then systemctl disable --now connect-lookup-panel.service >/dev/null 2>&1; rm -f "$UNITDIR/connect-lookup-panel.service"; fi
   systemctl daemon-reload
   note "services removed"
 
-  # 3. scripts and page
-  rm -f "$CUSTOM/conlog.sh" "$CUSTOM/live.sh" "$CUSTOM/track.sh" "$CUSTOM/names.sh" "$CUSTOM/topology.php" "$CUSTOM/checkver.sh" "$CUSTOM/macro.sh" "$CUSTOM/qrz.conf"
+  # 3. scripts and page; first put aside what a reinstall uses again
+  if [ "$DELALL" != 1 ]; then
+    local oldhash
+    oldhash=$(sed -n "s/^[[:space:]]*'hash'[[:space:]]*=>[[:space:]]*'\([^']*\)'.*/\1/p" "$WEB/$ACCESS" 2>/dev/null | head -n1)
+    if [ -n "$oldhash" ] || [ -s "$CUSTOM/qrz.conf" ]; then
+      install -d -o root -g root -m 700 "$KEPT" || warn "could not make $KEPT; the switch password and QRZ login must be set again after a reinstall"
+      [ -n "$oldhash" ] && ( umask 077; printf '%s\n' "$oldhash" > "$KEPT/switch-hash" )
+      [ -s "$CUSTOM/qrz.conf" ] && install -o root -g root -m 600 "$CUSTOM/qrz.conf" "$KEPT/qrz.conf"
+    fi
+  fi
+  rm -f "$CUSTOM/conlog.sh" "$CUSTOM/live.sh" "$CUSTOM/track.sh" "$CUSTOM/names.sh" "$CUSTOM/topology.php" "$CUSTOM/checkver.sh" "$CUSTOM/macro.sh" "$CUSTOM/whokeyed.py" "$CUSTOM/announce.py" "$CUSTOM/keyed-watch.py" "$CUSTOM/qrz.conf"
   rm -f "$CUSTOM/panel-ami.php"
   rmdir "$CUSTOM" 2>/dev/null
   # the Full control / Read-only switch goes away with the page: leave the panel on Read-only, never on Full control with no switch
@@ -7633,6 +9466,7 @@ do_uninstall() {
   rm -rf "$LOGDIR/stats-cache" "$LOGDIR/topology.json" "$LOGDIR/topology.lock" "$LOGDIR/keyed.txt" "$LOGDIR/keyed.tmp" "$LOGDIR/links.txt" "$LOGDIR/links.tmp" "$LOGDIR/monitor.txt" "$LOGDIR/monitor.tmp" "$LOGDIR/latest-version.txt" "$LOGDIR/latest-version.txt.tmp" 2>/dev/null
 
   rm -rf "$CARDDIR/names"
+  [ "$DELALL" = 1 ] && rm -f "$CARDDIR/keyed-switch"
   # 4. history is only deleted when asked (the daily logs are in $HIST; older versions, or a node that could not write there, kept them in $LOGDIR)
   if [ -d "$LOGDIR" ] || [ -d "$HIST" ]; then
     if [ "$DELHIST" = 1 ]; then
@@ -7642,8 +9476,21 @@ do_uninstall() {
     fi
   fi
 
+  # 5. with --everything nothing of ours stays, not even what a reinstall would use again
+  if [ "$DELALL" = 1 ]; then
+    rm -rf "$KEPT" "$CARDDIR/keyed-switch" "$CARDDIR/stats-rate.txt" "$MACRODIR" "$FBDATA" "$BK" /var/backups/stumpyware-rollback /var/lib/systemd/timers/stamp-connect-lookup-*.timer
+    rm -f "$CARDDIR/.favorites-seeded" "$RPT".bak-connect-lookup-*
+    rmdir "$CARDDIR" 2>/dev/null
+    if [ -e "$CARDDIR" ]; then warn "$CARDDIR still holds files this installer does not know; look at them by hand:"; ls -A "$CARDDIR" >&2; fi
+    say ""
+    say "StumpyWare has been removed completely: history, buttons, its own favorites and settings, and all saved copies."
+    say "Check:  sudo grep -n conlog $RPT   (no output is correct)"
+    return 0
+  fi
+
   say ""
   say "StumpyWare has been removed. Other pages on this node, and your favorites, were not touched."
+  [ -d "$KEPT" ] && say "Your Full control password (scrambled) and QRZ login, if you had them, were put aside for a reinstall. To delete them too: --uninstall --everything"
   compgen -G "$MACROS*.txt" >/dev/null && say "Your Quick actions button list was kept in $MACRODIR (it is used again if you reinstall)."
   if [ "$adb" = "$FBDB" ]; then
     [ "$ro_set" = 1 ] && say "The built-in panel was left on Read-only. Its settings file stays in $FBDATA."
@@ -7668,6 +9515,7 @@ for a in "$@"; do
     --check)           MODE=check ;;
     --uninstall)       MODE=uninstall ;;
     --delete-history)  DELHIST=1 ;;
+    --everything)      DELHIST=1; DELALL=1 ;;
     -h|--help)         usage; exit 0 ;;
     [0-9]*)            NODE="$a" ;;
     *)                 usage; die "Unknown option: $a" ;;

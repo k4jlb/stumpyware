@@ -3,6 +3,16 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-25 (version 1.7.36)
+- **Added: "Show who is keyed behind a link"** (a box at the top of the page, off until you tick it; one switch for the node). The station talking behind a link gets an orange line. It asks over AllStar silently: nothing goes on the air and no sound is recorded. With the box on, your node also tells linked StumpyWare nodes who is talking into it, so EchoLink and phone users can be named when their node runs this version with the box ticked.
+- **Added:** "-H" after a callsign marks a HamVoIP node, when an answer already received shows it. No extra questions to the AllStar stats site.
+- **Changed:** link dots start green while there is no reading yet; gray only if none arrives within 90 seconds.
+- **Changed:** password prompts in the installer and on the page stand out in yellow, with fewer words.
+- **Version 1.7.35 was never released;** its changes are all in 1.7.36.
+- **Proven:** install, update, uninstall and reinstall with reboots on two nodes (Raspberry Pi 5 and Arduino UNO Q); password, favorites, history and rpt.conf unchanged by an update.
+- **Not proven:** how fast names appear on a very busy hub or during a net; very large groups behind one link are named slowly or not at all unless their node runs this version.
+- **Known limit:** `stumpyware-rollback.sh` does not yet remove the two new who-is-keyed services. Untick the box before rolling back to 1.7.34.
+
 ## 2026-12-23 (version 1.7.34)
 - **Changed (# Links and stations behind a link, server side only):**
 - The Favorites page and the node each have their own limit on questions to the AllStarLink stats site (10 and 5 a minute; live.sh lookups come out of the node's 5). A higher limit is a per-node setting, off by default: `/var/lib/connect-lookup/stats-rate.txt` (for example `20 6`, at most 28 together; only for a node with its own internet address). When the stats site says "slow down" (429) both sides wait, and the page retries the same row instead of skipping it. Saved answers are used for 5 minutes. live.sh stops its lookups only when topology.php says no question is left (exit code 1).

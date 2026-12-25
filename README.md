@@ -154,7 +154,7 @@ curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connec
 ```
 
 Check the download is intact. It should print exactly this:
-`4fe2742671859ed55b83be6546ab8a77e7af733bbc76446b19ea738dadebd035`
+`10617c765b1498825db9cf12b860bd1a5edb692e9992a5f47a7c8d89a246effa`
 
 ```
 sha256sum install-connect-lookup.sh
@@ -179,6 +179,17 @@ stations connect.
 You can read the whole script in any text editor before running it. It
 contains no passwords and nothing that belongs to anyone else's node; your
 node number is the only thing that is filled in.
+
+## New in 1.7.36
+
+- **Added: "Show who is keyed behind a link"** (a box at the top of the page, off until you tick it; one switch for the node). The station talking behind a link gets an orange line. It asks over AllStar silently: nothing goes on the air and no sound is recorded. With the box on, your node also tells linked StumpyWare nodes who is talking into it, so EchoLink and phone users can be named when their node runs this version with the box ticked.
+- **Added:** "-H" after a callsign marks a HamVoIP node, when an answer already received shows it. No extra questions to the AllStar stats site.
+- **Changed:** link dots start green while there is no reading yet; gray only if none arrives within 90 seconds.
+- **Changed:** password prompts in the installer and on the page stand out in yellow, with fewer words.
+- **Version 1.7.35 was never released;** its changes are all in 1.7.36.
+- **Proven:** install, update, uninstall and reinstall with reboots on two nodes (Raspberry Pi 5 and Arduino UNO Q); password, favorites, history and rpt.conf unchanged by an update.
+- **Not proven:** how fast names appear on a very busy hub or during a net; very large groups behind one link are named slowly or not at all unless their node runs this version.
+- **Known limit:** `stumpyware-rollback.sh` does not yet remove the two new who-is-keyed services. Untick the box before rolling back to 1.7.34.
 
 ## New in 1.7.34
 
