@@ -428,6 +428,19 @@ LINK QUALITY DOTS AND YOUR OWN INTERNET CHECK (1.7.27, reasons added in 1.7.28)
   "Connected through" now also uses the node's own list of the stations behind each
   link, so stations the stats site does not know are placed too.
 
+WHO IS KEYED BEHIND A LINK (new in 1.7.36)
+  A box at the top of the page, "Show who is keyed behind a link". It is off until
+  you tick it; one switch for the whole node. When a station behind one of your
+  links talks, it gets an orange line, and it is also shown beside "Connected
+  now". The node asks over AllStar silently: nothing goes on the air and no sound
+  is recorded.
+  - One name is shown for each of your direct links. If several people talk on top
+    of each other behind the same link, you normally see only one of them.
+  - With the box on, your node also tells linked StumpyWare nodes who is talking
+    into it. That is how EchoLink and phone users can be named: their node has to
+    run this version with the box ticked.
+  - How fast names appear on a very busy hub has not been proven.
+
 USE AT YOUR OWN RISK
   StumpyWare is provided "as is", with no warranty of any kind, as the GPL-3.0 license
   says (see the LICENSE file). The authors are not liable for any damage, loss or
@@ -437,5 +450,5 @@ VERIFY YOUR COPY (optional)
   On the node:
     sha256sum install-connect-lookup.sh
   should print:
-    4fe2742671859ed55b83be6546ab8a77e7af733bbc76446b19ea738dadebd035
+    10617c765b1498825db9cf12b860bd1a5edb692e9992a5f47a7c8d89a246effa
   You can also read the whole script in any text editor before running it.

@@ -1,9 +1,9 @@
-# Maintainer notes (for K4JLB) - StumpyWare 1.7.30
+# Maintainer notes (for K4JLB) - StumpyWare 1.7.36
 
 Two parts: (A) how the program is built, (B) how to publish an update.
 Friends just download the new installer and run it again; it updates in place.
 
-## A. How StumpyWare 1.7.30 is put together
+## A. How StumpyWare 1.7.36 is put together
 
 **One file does everything.** `install-connect-lookup.sh` contains the web page, the
 background scripts and the service files. Running it writes them to the node. It keeps
@@ -13,6 +13,11 @@ so updates replace old installs cleanly. The product name is StumpyWare.
 **Standalone.** The page is StumpyWare's own built-in panel and shows on every node,
 with or without AllScan. AllScan is never changed. If it is there, the favorites list is
 shared; the typed Description is not. AllScan is only credited (README) and optional.
+
+**Who is keyed (1.7.36).** Scripts `whokeyed.py`, `keyed-watch.py` and `announce.py` in
+`/etc/asterisk/custom/`; services `connect-lookup-keyed` and `connect-lookup-announce`; the box
+setting is `/var/lib/connect-lookup/keyed-switch`. The installer's `--uninstall` and the rollback
+helper both handle them.
 
 **Where things live on a node**
 - Web page: `/var/www/html/connect-lookup/` (Apache + PHP; the installer adds them if missing).

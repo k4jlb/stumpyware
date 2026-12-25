@@ -43,6 +43,11 @@ $CUSTOM/topology.php
 $CUSTOM/checkver.sh
 $CUSTOM/macro.sh
 $CUSTOM/panel-ami.php
+$CUSTOM/whokeyed.py
+$CUSTOM/keyed-watch.py
+$CUSTOM/announce.py
+$UNITDIR/connect-lookup-keyed.service
+$UNITDIR/connect-lookup-announce.service
 $UNITDIR/connect-lookup-live.service
 $UNITDIR/connect-lookup-clean.service
 $UNITDIR/connect-lookup-clean.timer
@@ -52,7 +57,7 @@ $UNITDIR/connect-lookup-macro.service
 $UNITDIR/connect-lookup-panel.service
 $TMPF
 "
-SERVICES="connect-lookup-live.service connect-lookup-macro.service connect-lookup-panel.service"
+SERVICES="connect-lookup-live.service connect-lookup-macro.service connect-lookup-panel.service connect-lookup-keyed.service connect-lookup-announce.service"
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
@@ -130,6 +135,11 @@ do_restore() {
     install -d "$(dirname "$f")" && cp -p -- "$SAVE/files$f" "$f.rb.tmp" && mv -f -- "$f.rb.tmp" "$f" || die "could not put back $f"
     n=$((n + 1))
   done < "$SAVE/LIST"
+  # who-is-keyed came with 1.7.35: going back to anything older has to take its two services off again
+  if [ "$(printf '%s\n' "$kept" 1.7.35 | sort -V | head -n1)" != "1.7.35" ]; then
+    for s in connect-lookup-keyed.service connect-lookup-announce.service; do systemctl disable --now "$s" >/dev/null 2>&1; done
+    rm -f "$UNITDIR/connect-lookup-keyed.service" "$UNITDIR/connect-lookup-announce.service" "$CUSTOM/whokeyed.py" "$CUSTOM/keyed-watch.py" "$CUSTOM/announce.py" /run/connect-lookup/talker.txt
+  fi
   command -v systemd-tmpfiles >/dev/null 2>&1 && systemd-tmpfiles --create "$TMPF" >/dev/null 2>&1
   systemctl daemon-reload >/dev/null 2>&1
   for s in $SERVICES; do systemctl list-unit-files "$s" >/dev/null 2>&1 && systemctl restart "$s" >/dev/null 2>&1; done
