@@ -1,9 +1,9 @@
-# Maintainer notes (for K4JLB) - StumpyWare 1.7.37
+# Maintainer notes (for K4JLB) - StumpyWare 1.7.38
 
 Two parts: (A) how the program is built, (B) how to publish an update.
 Friends just download the new installer and run it again; it updates in place.
 
-## A. How StumpyWare 1.7.37 is put together
+## A. How StumpyWare 1.7.38 is put together
 
 **One file does everything.** `install-connect-lookup.sh` contains the web page, the
 background scripts and the service files. Running it writes them to the node. It keeps
@@ -17,7 +17,9 @@ shared; the typed Description is not. AllScan is only credited (README) and opti
 **Who is keyed (1.7.36).** Scripts `whokeyed.py`, `keyed-watch.py` and `announce.py` in
 `/etc/asterisk/custom/`; services `connect-lookup-keyed` and `connect-lookup-announce`; the box
 setting is `/var/lib/connect-lookup/keyed-switch`. The installer's `--uninstall` and the rollback
-helper both handle them.
+helper both handle them. Since 1.7.38 the box is ticked by default (tmpfiles: `1` when the file is made, `w!` at every boot; an empty
+file becomes `1` at install), `Full control` counts only with the signed `cl_perm` cookie (`macro_full()`, the panel's `full_on()`), and
+`hamvoip()` in `whokeyed.py` reads `soft` from `topology.json` to stop asking HamVoIP stations after `MUTE` unanswered questions.
 
 **Where things live on a node**
 - Web page: `/var/www/html/connect-lookup/` (Apache + PHP; the installer adds them if missing).

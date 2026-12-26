@@ -27,9 +27,9 @@ right now, and who connected during the last 24 hours:
     after the name in their own blue. Neither is written in the description any more
   - a red box around a station's row while it is transmitting (for stations
     linked directly to your node; it stays on for about two seconds)
-  - an OPTIONAL checkbox at the top of the page that also outlines, faintly,
-    the stations behind that link while it is transmitting (off until you tick
-    it - see "THE OPTIONAL OUTLINE CHECKBOX" below)
+  - a checkbox at the top of the page, "Show who is keyed behind a link", that
+    also marks the station talking behind a link (ticked by default - see
+    "WHO IS KEYED BEHIND A LINK" below)
   - a panel on the right where you connect, disconnect, monitor and keep
     favorites (always shown: StumpyWare's own built-in panel, on every
     node - see "THE PANEL ON THE RIGHT")
@@ -257,10 +257,10 @@ THE FULL CONTROL / READ-ONLY SWITCH
   switch that shows either "Full control: ON" or "Full control: OFF (read-only)".
 
   - READ-ONLY: visitors can only look. A first install starts this way.
-  - FULL CONTROL: visitors can connect, disconnect, monitor and use favorites.
-    Only the node owner can turn it on, with the password. This changes the
-    setting on the node, so it applies to everyone who opens the page, not just
-    you, and it stays that way, through reboots and updates, until you turn it off.
+  - FULL CONTROL: connect, disconnect, monitor, block and use favorites, only in a
+    browser where the switch password was typed, for 8 hours. Everybody else can
+    only look.
+    Anybody can turn it off, and that turns it off for everybody.
   - Clicking the switch asks for the password you chose at install. A browser
     that gave the right password stays unlocked for up to 8 hours, or until you
     turn Full control OFF. Turning it OFF never asks for the password and locks
@@ -308,7 +308,7 @@ CLEAR HISTORY, THE LIGHT BACKGROUND ICON, AND GOING BACK
     node number or call sign and only the matching rows stay visible. It also works
     in Read-only.
 
-  THE ROUND ICON. Under the page title, beside the outline checkbox, a small round icon
+  THE ROUND ICON. Under the page title, beside the "who is keyed" checkbox, a small round icon
   switches the page and the panel between the black background and a soft light gray.
   Each browser remembers its own choice.
 
@@ -318,25 +318,6 @@ CLEAR HISTORY, THE LIGHT BACKGROUND ICON, AND GOING BACK
       sudo bash stumpyware-rollback.sh --restore    (puts the kept version back)
       sudo bash stumpyware-rollback.sh --status     (shows what is installed and kept)
   Your favorites, buttons, history and password are never touched.
-==========================================================================
-THE OPTIONAL OUTLINE CHECKBOX
-==========================================================================
-  There is nothing to choose when you install. At the top of the page there is
-  a checkbox (it starts unticked):
-
-      [ ] Outline the stations behind a link while that link is transmitting
-
-  - UNTICKED (the normal setting): the station you are linked to directly gets
-    a red box while it transmits.
-  - TICKED: that station still gets the red box, and the stations that come
-    through that link also get a faint outline while it transmits. Handy to see
-    who is behind the station that is talking, but on a busy node many rows can
-    be outlined at once.
-
-  Tick it or untick it any time; the page changes right away. Each person's
-  browser remembers its own choice, so it does not change the page for anyone
-  else.
-
 ==========================================================================
 TO REMOVE IT COMPLETELY
 ==========================================================================
@@ -429,8 +410,8 @@ LINK QUALITY DOTS AND YOUR OWN INTERNET CHECK (1.7.27, reasons added in 1.7.28)
   link, so stations the stats site does not know are placed too.
 
 WHO IS KEYED BEHIND A LINK (new in 1.7.36)
-  A box at the top of the page, "Show who is keyed behind a link". It is off until
-  you tick it; one switch for the whole node. When a station behind one of your
+  A box at the top of the page, "Show who is keyed behind a link". It comes
+  ticked; one switch for the whole node, and a reboot ticks it again. When a station behind one of your
   links talks, it gets an orange line, and it is also shown beside "Connected
   now". The node asks over AllStar silently: nothing goes on the air and no sound
   is recorded.
@@ -452,5 +433,5 @@ VERIFY YOUR COPY (optional)
   On the node:
     sha256sum install-connect-lookup.sh
   should print:
-    a45ae5fcd67f404707822404fed3ffd1ab77b17e55860256fed81bf38bdee33e
+    2908995cd7deb5f30b8352c209380e02a452b178968e7f7ece78816e31d449b1
   You can also read the whole script in any text editor before running it.
