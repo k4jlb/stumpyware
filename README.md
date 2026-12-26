@@ -16,7 +16,7 @@ with one command.
 > read -rp "Node number: " N; cd /tmp && curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connect-lookup.sh && sha256sum install-connect-lookup.sh && sudo bash install-connect-lookup.sh $N --check && read -rp "Install on node $N? [y/N] " a && [[ $a =~ ^[Yy]$ ]] && sudo bash install-connect-lookup.sh $N
 > ```
 
-This is the BubbaWare one-line install. (Prefer to type each step by hand? See
+This is the one-line install. (Prefer to type each step by hand? See
 **Install by hand** further down. Both end in the same place.)
 
 What it does, in order:
@@ -117,8 +117,8 @@ list is shared.
   link keeps the normal text color; it underlines when you point at it)
 - A "Network map for node ..." link at the top, and the version number in faint
   letters above the title
-- An optional checkbox at the top of the page that also outlines, faintly, the
-  stations behind that link while it is transmitting (off until you tick it)
+- A checkbox at the top of the page, "Show who is keyed behind a link", that also marks
+  the station talking behind a link (ticked by default)
 - A panel on the right where you connect, disconnect, monitor and keep
   favorites, so you can do all of it on one page (always shown). It is
   StumpyWare's own built-in panel on every node; if your node also has the
@@ -154,7 +154,7 @@ curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connec
 ```
 
 Check the download is intact. It should print exactly this:
-`a45ae5fcd67f404707822404fed3ffd1ab77b17e55860256fed81bf38bdee33e`
+`2908995cd7deb5f30b8352c209380e02a452b178968e7f7ece78816e31d449b1`
 
 ```
 sha256sum install-connect-lookup.sh
@@ -179,6 +179,15 @@ stations connect.
 You can read the whole script in any text editor before running it. It
 contains no passwords and nothing that belongs to anyone else's node; your
 node number is the only thing that is filled in.
+
+## New in 1.7.38
+
+- **Fixed:** a web, phone or EchoLink user could be named although somebody else was talking, for example when a hub played an announcement. If the node they are connected to runs StumpyWare and has announced them in the last hour, no name is guessed any more. When another station takes over from such a user, the right name now shows after about 1 second in testing (it was about 2.5 seconds).
+- **Changed:** Full control now works only in a browser where the switch password was typed, for 8 hours. Before, one person turning it on opened the controls to everybody who had the page.
+- **Changed:** "Show who is keyed behind a link" comes ticked, and is ticked again after a reboot. If you update from 1.7.36 or 1.7.37 and never touched the box, it becomes ticked.
+- **Changed:** a station known to run HamVoIP that leaves three questions unanswered is not asked again until the who-is-keyed service restarts. A HamVoIP hub gets 10 questions instead of 40.
+- **Added:** a new install asks once for your optional QRZ.com login. Press Enter to skip. Updates do not ask.
+- **Known limit:** on a hub without StumpyWare, a web, phone or EchoLink user can still be named while the hub itself plays an announcement, if they are the only such user behind that link. AllStar gives nothing to tell the two apart.
 
 ## New in 1.7.37
 
@@ -488,17 +497,17 @@ At the very top of the panel there is a
 switch: **Full control: ON** or **Full control: OFF (read-only)**.
 
 - **Read-only:** visitors can only look. This is how a first install starts.
-- **Full control:** visitors can connect, disconnect, monitor and use favorites.
-  Only the node owner can turn it on, with the switch password. The switch changes
-  the app's visitor level on the node, so it applies to everyone who opens the page,
-  and it stays that way, through reboots and updates, until the owner turns it off.
+- **Full control:** connect, disconnect, monitor, block and use favorites. Since 1.7.38
+  it works only in a browser where the switch password was typed, for 8 hours. Everybody
+  else who opens the page sees Read-only and can only look, also while you have it on.
 - **The node owner's password.** The installer asks once: *Panel switch password*
   (type it twice; it is not shown; press Enter to skip). Only someone who knows it
   can flip the switch; the box asks for it when you click. A browser that gave the
   right password stays unlocked for up to 8 hours, or until you turn Full control OFF.
   Turning it OFF never asks for the password and locks the browser again, so turning
   it back ON asks for the password. After 5 wrong tries in 10 minutes,
-  further tries are held back (one per 5 minutes).
+  further tries are held back (one per 5 minutes). Anybody can turn it OFF, and that
+  turns it off for everybody.
 - **Skipped it?** The switch is greyed out and the panel stays on Read-only.
   Set a password later (or change it):
 
@@ -552,7 +561,7 @@ in Read-only). Type part of a node number or call sign and only the matching row
 
 ## Light background (the round icon)
 
-Under the title, beside the outline checkbox, there is a small round icon. Click it to
+Under the title, beside the "who is keyed" checkbox, there is a small round icon. Click it to
 switch the page and the panel between the black background and a soft light gray (not glaring
 white). Each browser remembers its own choice.
 
@@ -575,22 +584,21 @@ sudo bash stumpyware-rollback.sh --save
 > sudo bash stumpyware-rollback.sh --restore
 > ```
 
-## The optional outline checkbox
+## The "who is keyed" checkbox
 
 There is nothing to choose when you install. At the top of the page there is a
-checkbox (it starts unticked):
+checkbox, and it comes ticked:
 
-**[ ] Outline the stations behind a link while that link is transmitting**
+**[x] Show who is keyed behind a link**
 
-- **Unticked (the normal setting):** the station you are linked to directly gets
-  a red box while it transmits.
-- **Ticked:** that station still gets the red box, and the stations that come
-  through that link also get a faint outline while it transmits. Handy to see who
-  is behind the station that is talking, but on a busy node many rows can be
-  outlined at once.
+- **Ticked (the normal setting):** the station you are linked to directly gets a red
+  box while it transmits, and the station talking behind that link gets an orange line.
+- **Unticked:** only the stations linked directly to your node are marked, and your
+  node asks no questions about who is talking.
 
-Tick it or untick it any time; the page changes right away. Each person's
-browser remembers its own choice, so it does not change the page for anyone else.
+It is one switch for the whole node, and anybody who opens the page can change it.
+Unticked stays unticked, also through an update, until somebody ticks it or the node
+is rebooted: a reboot ticks it again.
 
 ## Update
 
@@ -656,7 +664,7 @@ Names come from callook.info (free US FCC records) and EchoLink's public node
 lookup page; no login is needed. Callsigns outside the US (and US ones callook
 does not know) are looked up on HamDB and RadioID, also without a login; they
 give the name and the town / country. For callsigns none of these know you can
-optionally add your own free QRZ.com login with `--qrz`; it is stored readable
+optionally add your own free QRZ.com login (a new install asks once; later with `--qrz`); it is stored readable
 only by the asterisk user. With a QRZ login the name is shown exactly as QRZ gives it (one, two or
 more words) and the town and state are added (never a street address; "United States" is left off).
 

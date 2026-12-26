@@ -3,6 +3,16 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-26 (version 1.7.38)
+- **Fixed:** a web, phone or EchoLink user could be named although somebody else was talking, for example when a hub played an announcement. If the node they are connected to runs StumpyWare and has announced them in the last hour, no name is guessed any more. When another station takes over from such a user, the right name now shows after about 1 second in testing (it was about 2.5 seconds).
+- **Changed:** Full control now works only in a browser where the switch password was typed, for 8 hours. Before, one person turning it on opened the controls to everybody who had the page.
+- **Changed:** "Show who is keyed behind a link" comes ticked, and is ticked again after a reboot. If you update from 1.7.36 or 1.7.37 and never touched the box, it becomes ticked.
+- **Changed:** a station known to run HamVoIP that leaves three questions unanswered is not asked again until the who-is-keyed service restarts. A HamVoIP hub gets 10 questions instead of 40.
+- **Added:** a new install asks once for your optional QRZ.com login. Press Enter to skip. Updates do not ask.
+- **Known limit:** on a hub without StumpyWare, a web, phone or EchoLink user can still be named while the hub itself plays an announcement, if they are the only such user behind that link. AllStar gives nothing to tell the two apart.
+- **Proven:** fresh install, updates from 1.7.11, 1.7.34 and 1.7.37, going back to 1.7.34 and removal on practice machines with this file. On a real node (Arduino UNO Q) the same code with a test label: update, reboot, settings unchanged, and a browser without the password refused.
+- **Not proven:** the HamVoIP change with a real HamVoIP station, the controls in an unlocked browser on a real node (they worked on a practice machine), and more than 40 stations with the page open behind one hub.
+
 ## 2026-12-25 (version 1.7.37)
 - **Changed:** a web, phone or EchoLink user talking behind a link is now named even when the node they are on does not run StumpyWare, as long as they are the only such user behind that link and every node behind it has answered "not me". This is worked out, not reported by the user's node. With two or more such users behind one link no name is shown.
 - **Changed:** that name appears in well under a second in testing (it took about 4 seconds), and the word "probably" is no longer shown; the row keeps a faint orange edge.

@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.7.37"
+VERSION="1.7.38"
 KEYED_FEATURE=yes   # "who is keyed": set to no (and raise VERSION) to take it off every node that installs that version
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
@@ -1471,6 +1471,7 @@ import re
 import select
 import socket
 import struct
+import json
 import subprocess
 import sys
 import time
@@ -1496,6 +1497,7 @@ SETTLE = 0.25    # audio this soon after an "unkey" is the tail of the same over
 BLIP = 0.6       # a name stays this long after an "unkey": a weak signal flickers off and on many times a second
 LINGER = 2.0     # a link that stops talking is still remembered this long, so a late answer to our question counts
 QUICK = 0.4      # everybody else has said "not keyed" this long after the last question: name the one left
+RECHECK = 0.5    # a name we only worked out: ask the others again after this long, somebody may have taken over (small groups only)
 LISTEN = 2.2     # answers to a question are all in after this long (under RETRY)
 TOOMANY = 60     # stations behind a link: above this, ask recent talkers first
 BIG = 500         # above this, never ask everybody
@@ -1507,6 +1509,9 @@ TOP = 12         # at most this many of the likely ones first
 LATELY = 3600    # talked this short ago: asked first
 SURVEY = 0.5     # nobody talks: ask those we know nothing about this often when they last talked, one at a time
 NOBODY = 40      # this many questions without one answer: the hub does not pass them on
+MUTE = 3         # a station known to run HamVoIP that left this many questions unanswered is not asked any more
+HUBMUTE = 10     # ... and a HamVoIP hub gets only this many before we take it that it does not pass questions on (others: NOBODY)
+TOPO = "/var/log/asterisk/node-history/topology.json"      # its "soft" list says who runs HamVoIP (from the stats site, never asked for here)
 SPILL = 12       # a question to a station behind a second hub goes out over every link of the first one: when so many of them come by in a second, all pages together ask no faster than this
 CROWDED = 6      # this many announcements within a second: ask and tell nothing just now
 SHARE = 0.6      # tell the others whom we found within this
@@ -1836,6 +1841,12 @@ def quick(st, stations, link, mine, now):
     return probable(stations, link, st["answered"])
 
 
+def guessable(spoke, station, link, now):
+    """May this name be worked out? Not when its own node has announced it over this link lately: then we would have been told."""
+    t, n = spoke.get(station, (-1e9, None))
+    return n != link or now - t > LATELY
+
+
 def whom(st, pool, link, size, keyed_at, deaf, now, turn=(), silent=(), far=()):
     """Whom to ask behind one link: never everybody (all would answer in the same instant, and just after linking we may not
     know yet how many they are), one station by number at a time, so only one answer ever comes back per question. Best guess first: every answer also says how long
@@ -1912,6 +1923,24 @@ def numbered(name):
     return bool(re.fullmatch(r"\d{4,7}", name)) and not re.fullmatch(ECHOLINK, name)
 
 
+_hv = [0.0, 0.0, frozenset()]
+
+
+def hamvoip(now):
+    """The stations known to run HamVoIP. Looked at once a minute, and read only when the file has changed."""
+    if now - _hv[0] >= 60 or not _hv[0]:
+        _hv[0] = now
+        try:
+            at = os.stat(TOPO).st_mtime
+            if at != _hv[1]:
+                with open(TOPO) as f:
+                    soft = json.load(f).get("soft")
+                _hv[1], _hv[2] = at, frozenset(k for k, v in soft.items() if v[0] == 1) if isinstance(soft, dict) else frozenset()
+        except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError):
+            pass                    # no list: everybody is asked, as before
+    return _hv[2]
+
+
 def write(names):
     tmp = OUT + ".tmp"
     try:
@@ -1960,6 +1989,7 @@ def main():
     ami = Ami()
     lines = Lines()
     names = {}                      # station -> (when it last said "keyed", the link it is behind)
+    spoke = {}                      # EchoLink, phone or web station -> (when its own node last announced it, link): it is never guessed
     maybe = {}                      # EchoLink station -> (when it was last the only one left, link)
     links = {}                      # talking link -> what we know about this over
     stations = {}                   # talking link -> the stations behind it
@@ -2079,6 +2109,7 @@ def main():
                 for k, (t, n) in list(d.items()):
                     if n not in links or now - t > HOLD:
                         del d[k]
+            hv = hamvoip(now)
             for n, st in sorted(links.items(), key=lambda x: x[1]["asked"]):      # busy links take turns
                 if st["check"] and now - st["asked"] >= LISTEN:      # "still keyed?" not confirmed: drop, ask everybody
                     for k in st["check"]:
@@ -2092,6 +2123,8 @@ def main():
                 if mine:
                     st["known"] = True
                 who = quick(st, stations[n], n, mine, now)
+                if who and not guessable(spoke, who, n, now):
+                    who = None                  # its node says so itself whenever it talks: silence means somebody else, or a recording
                 if who:
                     st["judged"], st["empty"], st["who"] = True, 2, who
                     if who not in maybe:
@@ -2100,6 +2133,8 @@ def main():
                 if not st["judged"] and now - st["asked"] >= LISTEN:
                     st["judged"] = True
                     who = None if mine else probable(stations[n], n, st["answered"])
+                    if who and not guessable(spoke, who, n, now):
+                        who = None
                     st["empty"] = st["empty"] + 1 if who and who == st["who"] else (1 if who else 0)
                     st["who"] = who
                     if st["empty"] >= 2:
@@ -2116,7 +2151,7 @@ def main():
                     continue                # it says so itself: no need to ask
                 here = [n] + [x for x in stations[n] if x != n]     # the linked station's own radio counts too
                 size = sum(1 for x in here if numbered(x))         # how many would answer a question to everybody
-                if unheard.get(n, 0) >= NOBODY and now - last_ask < 20:
+                if unheard.get(n, 0) >= (HUBMUTE if n in hv else NOBODY) and now - last_ask < (300 if n in hv else 20):
                     continue                                # this hub does not pass questions on (HamVoIP): do not bother it
                 if len(spill) >= SPILL + 3:
                     if now - st["asked"] >= 0.3:
@@ -2142,18 +2177,18 @@ def main():
                             st["hold"], st["no"] = now + first_wait(askers, now, size), {}
                         if now < st["hold"]:
                             continue
-                    pool = [x for x in here if numbered(x)]
+                    pool = [x for x in here if numbered(x) and not (x in hv and deaf.get(x, 0) >= MUTE)]
                     if st["round"] < 1:                     # one at a time; slower while many others ask too
                         wait = max(ONEGAP, others(askers, now) / (SPILL if len(far) >= 3 else TOGETHER)) if st["tries"] else 0
                     elif not st["done"]:
-                        wait = RETRY                        # once round and nobody said "keyed": a pause, then slower
+                        wait = RECHECK if size <= BIGGROUP and not far and not others(askers, now) and any(v[1] == n for v in maybe.values()) else RETRY    # once round and nobody said "keyed": a pause, then slower
                     else:
                         wait = BIGGAP if size > TOOMANY else max(0.3, others(askers, now) / (SPILL if len(far) >= 3 else TOGETHER))
                     if now - st["asked"] < wait:
                         continue
                     silent = {x for x, t in st["no"].items() if now - t < 2}    # just told somebody else "not keyed"
                     targets = whom(st, pool, n, size, keyed_at, deaf, now, turn_of(askers, now), silent, far)
-                    if unheard.get(n, 0) >= NOBODY:
+                    if unheard.get(n, 0) >= (HUBMUTE if n in hv else NOBODY):
                         targets = [n]                       # now and then one question to the hub itself: does it answer now?
                     elif targets and len(st["done"]) == 1 and size <= 50 and not far and not others(askers, now):
                         for _ in range(FIRST - 1):          # the first question goes to the likeliest few together
@@ -2169,7 +2204,7 @@ def main():
                 if any([ami.ask(chan, "K? %s %s 0 0" % (t, OWN)) for t in targets]):
                     last_ask = now
                     unheard[n] = unheard.get(n, 0) + len(targets)
-                    if unheard[n] >= NOBODY and unheard[n] - len(targets) < NOBODY:
+                    if unheard[n] >= (HUBMUTE if n in hv else NOBODY) > unheard[n] - len(targets):
                         log("nobody behind", n, "answers: asking stopped")
                     for t in targets:
                         deaf[t] = deaf.get(t, 0) + 1
@@ -2223,7 +2258,7 @@ def main():
                 lt = links_now()
                 for n, chan in lines.chans.items():
                     pool = [x for x in [n] + list(behind(lt, n)) if numbered(x)]
-                    if not SMALL < len(pool) <= BIG or unheard.get(n, 0) >= NOBODY:
+                    if not SMALL < len(pool) <= BIG or unheard.get(n, 0) >= (HUBMUTE if n in hv else NOBODY):
                         continue
                     ask = [x for x in pool if x not in keyed_at and deaf.get(x, 0) < 2]
                     if n in hunt:
@@ -2354,6 +2389,10 @@ def main():
                 continue
             if f[3] == "0" or now - own_word.get(station, 0) > 2 * REPEAT_WAIT:    # the repeats are not logged (spares the SD card)
                 log("announced:", station, "talking" if f[3] == "1" else "stopped", "via", link)
+            if re.fullmatch(NOAPP, station):
+                spoke[station] = (now, link)
+                if len(spoke) > 500:
+                    del spoke[min(spoke, key=lambda k: spoke[k][0])]
             own_word[station] = now if f[3] == "1" else 0
             keyed_at[station] = now
             news[station] = (now, f[3])
@@ -3131,8 +3170,11 @@ d /var/log/asterisk/node-history 0755 asterisk asterisk -
 # by this file (the daily cleanup job deletes logs older than 30 days). The web page (www-data) can read it.
 d /var/lib/connect-lookup 0755 root root -
 d /var/lib/connect-lookup/history 0755 asterisk asterisk -
-# the "Show who is keyed" box at the top of the page (1 = on); the page writes it, the who-is-keyed service reads it
-f /var/lib/connect-lookup/keyed-switch 0664 asterisk www-data -
+# the "Show who is keyed" box at the top of the page (1 = on, the default since 1.7.38; 0 = somebody unticked it); the page writes it,
+# the who-is-keyed service reads it
+f /var/lib/connect-lookup/keyed-switch 0664 asterisk www-data - 1
+# ... and ticked again at every boot ("!" = only at boot, not when a service restarts)
+w! /var/lib/connect-lookup/keyed-switch - - - - 1
 # Quick actions: a button press from the page (www-data) waits here until the quick-actions service (asterisk) runs it
 d /run/connect-lookup/macro-q 0770 asterisk www-data -
 CL_EOF_TMPF
@@ -3901,7 +3943,7 @@ if (isset($_GET['perm'])) {
         }
     }
     $cur = perm_get($c);
-    $o = ['enabled' => true, 'full' => $cur === (int)$c['full'], 'canChange' => $can, 'unlocked' => !$lock && ($unl || perm_unlocked($c))];
+    $o = ['enabled' => true, 'full' => $cur === (int)$c['full'] && !$lock && ($unl || perm_unlocked($c)), 'canChange' => $can, 'unlocked' => !$lock && ($unl || perm_unlocked($c))];
     if ($err !== '') $o['error'] = $err;
     echo json_encode($o); exit;
 }
@@ -3937,7 +3979,8 @@ function macro_list(&$skipped = null) {
     }
     return $out;
 }
-function macro_full() { $c = perm_cfg(); return $c !== null && perm_get($c) === (int)$c['full']; }
+// 1.7.38: Full control counts only for a browser that gave the switch password itself in the last 8 hours; everybody else sees and gets Read-only
+function macro_full() { $c = perm_cfg(); return $c !== null && perm_get($c) === (int)$c['full'] && perm_unlocked($c); }
 if (isset($_GET['macro'])) {
     header('Content-Type: application/json'); header('Cache-Control: no-store');
     if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
@@ -6673,6 +6716,10 @@ if (isset($_GET['st'])) {
 function full_on() {
     $c = @include dirname(__DIR__) . '/panel-access.php';
     if (!is_array($c) || ($c['db'] ?? '') !== FBDB || !isset($c['id'], $c['full'])) return false;
+    // 1.7.38: only for a browser that gave the switch password itself in the last 8 hours (the same signed cookie as the page beside this panel)
+    $k = explode('.', (string)($_COOKIE['cl_perm'] ?? ''), 2);
+    if ((string)($c['hash'] ?? '') === '' || count($k) !== 2 || !ctype_digit($k[0]) || (int)$k[0] < time()
+        || !hash_equals(hash_hmac('sha256', 'cl-perm|' . $k[0], (string)$c['hash']), $k[1])) return false;
     try {
         $p = new PDO('sqlite:' . FBDB, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
         $p->exec('PRAGMA busy_timeout=2000');
@@ -9123,7 +9170,8 @@ setup_qrz() {
   local u p g="" o=""
   [ -t 1 ] && { g=$'\033[1;33m'; o=$'\033[0m'; }   # 1.7.36: only the two questions are yellow
   say ""
-  say "QRZ.com login (optional, free): finds names outside the US."
+  say "QRZ.com login (optional, free). You do not need it; StumpyWare works fine without."
+  say "It is only good for pulling up the names of callsigns outside the US."
 read -r -p "${g}QRZ username (just press Enter to skip): ${o}" u </dev/tty || return 0
   [ -n "$u" ] || { note "QRZ skipped"; return 0; }
   read -r -s -p "${g}QRZ password (nothing shows while you type): ${o}" p </dev/tty || return 0
@@ -9157,6 +9205,9 @@ print_addresses() {
 
 do_install() {
   CHANGED=1
+  # 1.7.38: a brand-new install (no earlier StumpyWare files) is asked once for the optional QRZ login; an update never asks again
+  NEWINST=0
+  [ -e "$CUSTOM/conlog.sh" ] || NEWINST=1
 
   say ""
   say "[1/6] Log folder"
@@ -9198,6 +9249,8 @@ remove_trials
     [ -e "$CUSTOM/qrz.conf" ] && rm -f "$KEPT/qrz.conf"
   fi
   [ "$QRZ" = 1 ] && setup_qrz
+  # 1.7.38: first install, no saved QRZ login, someone at the keyboard (not --yes, not a script): offer it once; Enter skips
+  if [ "$QRZ" != 1 ] && [ "$NEWINST" = 1 ] && [ "$YES" != 1 ] && [ ! -e "$CUSTOM/qrz.conf" ] && { : </dev/tty; } 2>/dev/null; then setup_qrz; fi
 
   say "[3/6] Web page"
   install -d -m 755 "$WEB" || die "Could not create $WEB"
@@ -9216,6 +9269,8 @@ remove_trials
   if [ "$KEYED_FEATURE" = yes ]; then put 644 "$UNITDIR/connect-lookup-keyed.service" emit_unit_who; put 644 "$UNITDIR/connect-lookup-announce.service" emit_unit_announce; fi
   install -d -m 755 "$(dirname "$TMPF")" && put 644 "$TMPF" emit_tmpfiles
   systemd-tmpfiles --create "$TMPF" >/dev/null 2>&1
+  # 1.7.38: "who is keyed" is ticked by default. An empty file = nobody ever touched the box (1.7.36 and 1.7.37 made it empty); "0" = unticked by somebody, kept until the next boot
+  if [ "$KEYED_FEATURE" = yes ] && [ -f "$CARDDIR/keyed-switch" ] && [ ! -s "$CARDDIR/keyed-switch" ]; then echo 1 > "$CARDDIR/keyed-switch"; fi
   if [ -d "$RUNDIR" ] && runuser -u asterisk -- test -w "$RUNDIR"; then
     note "RAM folder $RUNDIR ready (made again at every boot)"
     if [ ! -f "$RUNDIR/viewed" ]; then warn "the page-open marker could not be made; the node keeps its fast keyed check all the time (as before)"
@@ -9263,7 +9318,7 @@ if [ "$KEYED_FEATURE" = yes ]; then
 fi
   if [ "$KEYED_FEATURE" != yes ]; then :
   elif command -v python3 >/dev/null 2>&1 && systemctl enable connect-lookup-keyed.service >/dev/null 2>&1 && systemctl restart connect-lookup-keyed.service; then
-    note "connect-lookup-keyed.service running (who is keyed; off until the box on the page is ticked)"
+    note "connect-lookup-keyed.service running (who is keyed; the box at the top of the page switches it on and off)"
   else
     warn "could not start the who-is-keyed service (see: journalctl -u connect-lookup-keyed.service); the rest of StumpyWare is not affected"
   fi
@@ -9356,7 +9411,7 @@ fi
   say "  - Your original rpt.conf was saved next to it (rpt.conf.bak-connect-lookup-*)."
   if [ "$KEYED_FEATURE" = yes ]; then
   say "  - Optional: at the top of the page there is a checkbox, \"Show who is keyed behind"
-  say "    a link\". It is off until ticked; one switch for the node."
+  say "    a link\". It comes ticked; one switch for the node."
   say "    On, the station talking behind a link gets an orange line (it asks over AllStar, silently;"
   say "    nothing goes on the air and no sound is recorded). EchoLink and phone users are"
   say "    named when the node they are on runs this version too, with its box ticked."
@@ -9371,9 +9426,9 @@ fi
   fi
   if [ -e "$WEB/$ACCESS" ]; then
     say "  - At the top of the panel is a Full control / Read-only"
-    say "    switch. Full control lets visitors connect, disconnect, monitor and use favorites;"
-    say "    Read-only lets them only look. It starts on Read-only. Turning Full control on asks for the"
-    say "    switch password; turning it off does not, and locks it again."
+    say "    switch. Full control is for whoever types the switch password, in that browser, for 8 hours: connect,"
+    say "    disconnect, monitor, block and favorites. Everybody else can only look. It starts on Read-only."
+    say "    Turning it off needs no password and turns it off for everybody."
     say "    To set or change that password:  sudo bash $0 $NODE --password"
   fi
   say "  - Quick actions: a box of saved buttons below the panel's Favorites list. Each node has its own"
