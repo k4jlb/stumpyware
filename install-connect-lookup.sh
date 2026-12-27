@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.8.2"
+VERSION="1.8.3"
 KEYED_FEATURE=yes   # "who is keyed": set to no (and raise VERSION) to take it off every node that installs that version
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
@@ -977,10 +977,10 @@ $REMEMBER_MAX = 100;  // ... for at most this many stations
 
 // 1.7.34: the stats site allows about 30 questions a minute from one internet address, for every node behind it together. Each side of StumpyWare keeps its own
 // count of the last minute (the page: asks-fav, written by the web user; topology.php and live.sh: asks-topo, written by the asterisk user) and its own limit.
-// Limits: 10 for the page and 5 for the rest, or the two numbers in /var/lib/connect-lookup/stats-rate.txt (for example "20 6") on a node that has an internet
+// Limits: 6 for the page and 4 for the rest (rc13; were 10 and 5), or the two numbers in /var/lib/connect-lookup/stats-rate.txt (for example "20 6") on a node that has an internet
 // address to itself. If the count file cannot be used, the question is allowed, as before 1.7.34 (a refusal from the site still pauses everything for a minute).
 function stats_rate(int $which): int {
-    $r = [10, 5];
+    $r = [6, 4];   // rc13: was 10 and 5 (several nodes can share one home address)
     if (preg_match('/^\s*(\d{1,2})[\s,]+(\d{1,2})\s*$/', (string)@file_get_contents(getenv('CL_STATSRATE') ?: '/var/lib/connect-lookup/stats-rate.txt', false, null, 0, 40), $m)
         && $m[1] >= 1 && $m[2] >= 1 && $m[1] + $m[2] <= 28) $r = [(int)$m[1], (int)$m[2]];
     return $r[$which];
@@ -5509,6 +5509,8 @@ function poll(){
     if (d.documentElement.hasAttribute('data-cl-cls') !== cs) { if (cs) d.documentElement.setAttribute('data-cl-cls', '1'); else d.documentElement.removeAttribute('data-cl-cls'); }
     // 1.7.20-rc4: the Favorites table sits in its own box (#cl-favscroll) so only that list scrolls (on a PC; a phone keeps its layout, the box is then a plain wrapper); the Quick actions box is kept below the wrapper
     try { var ftw = d.querySelector('table.favs'); if (ftw && ftw.parentNode && ftw.parentNode.id !== 'cl-favscroll') { var fw = d.createElement('div'); fw.id = 'cl-favscroll'; ftw.parentNode.insertBefore(fw, ftw); fw.appendChild(ftw); } var fw2 = d.getElementById('cl-favscroll'), mb2 = d.getElementById('cl-mac'); if (fw2 && !fw2.__sh) { fw2.__sh = 1; fw2.addEventListener('scroll', function () { fw2.classList.toggle('sc', fw2.scrollTop > 0); }, { passive: true }); } if (fw2 && mb2 && mb2.parentNode === fw2) fw2.parentNode.insertBefore(mb2, fw2.nextSibling); } catch (e) {}
+    // 1.8.1-rc14 (PC): the Favorites list shows up to 25 rows in full with no scroll bar; from the 26th row on, its box stops at the height of the heading plus 25 rows and scrolls. The rest of the panel (Quick actions and so on) sits below it.
+    try { var fw3 = d.getElementById('cl-favscroll'); if (fw3 && !ph) { var rws = fw3.querySelectorAll('table.favs tbody tr'), mh = ''; if (rws.length > 25) { var hd3 = fw3.querySelector('thead'), sum3 = hd3 ? hd3.offsetHeight : 0; for (var ri = 0; ri < 25; ri++) sum3 += rws[ri].offsetHeight; mh = (sum3 + 2) + 'px'; } if ((fw3.style.getPropertyValue('--cl-fmax') || '') !== mh) { if (mh) fw3.style.setProperty('--cl-fmax', mh); else fw3.style.removeProperty('--cl-fmax'); } } } catch (e) {}
     // 1.7.21-rc3 (phone): the panel box grows to the panel's own height so the whole Favorites list shows and the page scrolls as one (a PC keeps its fixed box)
     try { if (ph) { var ph_h = Math.ceil(d.body.getBoundingClientRect().height + (parseFloat(d.defaultView.getComputedStyle(d.body).marginTop) || 0) + (parseFloat(d.defaultView.getComputedStyle(d.body).marginBottom) || 0)); if (ph_h > 200 && Math.abs(ph_h - (parseInt(f.style.height, 10) || 0)) > 2) f.style.height = ph_h + 'px'; } else if (f.style.height) f.style.height = ''; } catch (e) {}
     // 1.7.21-rc3 (PC): the Mode column of the connection table is hidden (cells are only marked cl-mc, never changed or removed; the tint logic still reads them)
@@ -6061,7 +6063,7 @@ html:not([data-cl-ph]) body #nodeForm#nodeForm :is([data-a="monitor"],input[type
 /* 1.7.20-rc4: only the Favorites list scrolls (its heading row stays in view); the top part (connection table, buttons) stays in place and grows; the Quick actions box stays below */
 html:not([data-cl-ph]) body{display:flex !important;flex-direction:column;height:100vh !important;overflow-y:auto !important;overflow-x:hidden !important;box-sizing:border-box !important}
 html:not([data-cl-ph]) body>*{flex:0 0 auto}
-html:not([data-cl-ph]) body>#cl-favscroll{flex:1 1 auto;min-height:150px;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;background:var(--cl-card);border:1px solid var(--cl-line);border-top:0;border-radius:0 0 12px 12px}
+html:not([data-cl-ph]) body>#cl-favscroll{flex:0 0 auto;min-height:0;max-height:var(--cl-fmax,none);overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;background:var(--cl-card);border:1px solid var(--cl-line);border-top:0;border-radius:0 0 12px 12px}
 html:not([data-cl-ph]) body>#cl-favscroll table.favs thead th{position:sticky;top:0;z-index:2;background:var(--cl-card) !important;box-shadow:0 1px 0 var(--cl-line)}
 html:not([data-cl-ph]) body>input.small{align-self:flex-start;margin:8px 16px 0}
 html:not([data-cl-ph]) body>#cl-mac{margin-bottom:8px !important}
@@ -6219,7 +6221,7 @@ html[data-cl-day] table.favs tbody td:nth-child(7)[style*="rgb"]{color:#fff !imp
 html[data-cl-day] td.nodeNum[data-cl-fm]{color:#fff !important}
 html[data-cl-day] table.grid tr.lColor td,html[data-cl-day] table.grid tr.bColor td,html[data-cl-day] table.grid tr.cColor td.nodeNum{color:#fff !important}
 html:not([data-cl-day]):not([data-cl-cls]) body>#cl-favscroll,html:not([data-cl-day]):not([data-cl-cls]),html:not([data-cl-day]):not([data-cl-cls]) body{scrollbar-color:#2e3b4d #10161e !important}
-html[data-cl-cls]:not([data-cl-ph]) body>#cl-favscroll{flex:none;min-height:0;overflow:visible}
+html[data-cl-cls]:not([data-cl-ph]) body>#cl-favscroll{flex:none;min-height:0;max-height:none;overflow:visible}
 html[data-cl-cls]:not([data-cl-day]){--cl-card:#111;--cl-line:#2a2a2a;--cl-bg:#111;--cl-hov:#1c1c1c;--cl-btnbg:#222;--cl-btnbd:#333;--cl-txt:#e6e6e6;--cl-inp:#1c1c1c}
 html[data-cl-cls]:not([data-cl-day]),html[data-cl-cls]:not([data-cl-day]) body{background:#111 !important;color:#e6e6e6 !important;scrollbar-color:#555 #111 !important}
 html[data-cl-cls]:not([data-cl-day]) ::-webkit-scrollbar{background:#111 !important}
@@ -7319,10 +7321,10 @@ function same_site() {
 
 // 1.7.34: the stats site allows about 30 questions a minute from one internet address, for every node behind it together. Each side of StumpyWare keeps its own
 // count of the last minute (the page: asks-fav, written by the web user; topology.php and live.sh: asks-topo, written by the asterisk user) and its own limit.
-// Limits: 10 for the page and 5 for the rest, or the two numbers in /var/lib/connect-lookup/stats-rate.txt (for example "20 6") on a node that has an internet
+// Limits: 6 for the page and 4 for the rest (rc13; were 10 and 5), or the two numbers in /var/lib/connect-lookup/stats-rate.txt (for example "20 6") on a node that has an internet
 // address to itself. If the count file cannot be used, the question is allowed, as before 1.7.34 (a refusal from the site still pauses everything for a minute).
 function stats_rate(int $which): int {
-    $r = [10, 5];
+    $r = [6, 4];   // rc13: was 10 and 5 (several nodes can share one home address)
     if (preg_match('/^\s*(\d{1,2})[\s,]+(\d{1,2})\s*$/', (string)@file_get_contents(getenv('CL_STATSRATE') ?: '/var/lib/connect-lookup/stats-rate.txt', false, null, 0, 40), $m)
         && $m[1] >= 1 && $m[2] >= 1 && $m[1] + $m[2] <= 28) $r = [(int)$m[1], (int)$m[2]];
     return $r[$which];
@@ -7361,6 +7363,12 @@ function fav_track(array $out, int $now): array {
         if (!empty($e['off'])) continue;
         $u = (int)@strtotime((string)($e['u'] ?? '')); if ($u <= 0 || $u > $now + 60) $u = $now;
         $p = $trk[$k] ?? null; $last = is_array($p) ? (int)($p['last'] ?? 0) : 0;
+        // 1.8.1-rc10: the stats site's keytime (seconds since the node's own radio last keyed, as of its post) is back (Dec 27). On a node with a radio it dates the last key exactly (post time minus keytime),
+        // with no wait: it is not moved by IDs or by network traffic (measured). A node with no radio shows a keytime about as large as its uptime (never keyed): that is ignored.
+        $kt = isset($e['kt']) ? (int)$e['kt'] : -1; $upt = (int)($e['up'] ?? 0);
+        // rc12: a keytime of 0 may also mean "this node reports none" (AllScan reads it so), so 0 counts only when something else backs it: the keyed flag, a lastkeyup within 2 minutes of the post, or a counter rise since our last answer
+        $bk = !empty($e['k']) || (!empty($e['lk']) && abs($u - (int)$e['lk']) <= 120) || (is_array($p) && isset($p['ku'], $p['tt']) && ($e['ku'] > $p['ku'] || $e['tt'] > $p['tt']));
+        if ($kt >= 0 && ($kt > 0 || $bk) && $upt > 0 && $kt < $upt - 60) { $kl = $u - $kt; if ($kl > 0 && $kl <= $now + 60) $last = max($last, min($kl, $now)); }
         // 1.8.1-rc6: the stats site's keyed flag and lastkeyup time say nothing about how long a key was down (an ID of 3 seconds looks the same as talking), so they are not used here;
         // only a rise in the node's counters counts, and only when the transmit time that rose is at least 6 seconds per key-up that rose (talking, not IDs)
         if (is_array($p) && isset($p['ku'], $p['tt'], $p['u'], $p['t']) && $e['ku'] >= $p['ku'] && $e['tt'] >= $p['tt'] && ($e['ku'] > $p['ku'] || $e['tt'] > $p['tt'])) {
@@ -7374,7 +7382,7 @@ function fav_track(array $out, int $now): array {
     return $out;
 }
 // 1.7.39: ONE question for all favorites (api.allstarlink.org/v1/stats/multi-nodes: keyed, # Links, key-ups, transmit time, uptime for every node asked about, not cached by
-// the site). The favorites the page has asked about in the last 15 minutes are asked together, at most every 30 seconds and at most 4 times a minute (the site allows 3600 an hour per internet address, shared by every node behind it), and never for 5 minutes
+// the site). The favorites the page has asked about in the last 15 minutes are asked together, at most every 15 seconds (rc12) and at most 5 times a minute (the site allows 3600 an hour per internet address, shared by every node behind it), and never for 5 minutes
 // after a refusal (429). It replaces the one-question-per-favorite traffic. It has no registration time, so a favorite counts as "up" (the dark color kept for the phone view)
 // when it posted its stats in the last 10 minutes; a node that has not (the site sends null) is shown as off, as the old answer did. If the batch does not work, every
 // favorite is asked for as before (the node's own question).
@@ -7392,8 +7400,8 @@ function fav_batch(string $n): ?array {
     $age = (is_array($b) && isset($b['t'])) ? $now - (int)$b['t'] : 99999;
     $has = is_array($b) && isset($b['nodes'][$n]);
     $lastTry = $now - (int)@filemtime(RUN . '/fbatch-try');
-    if (($age >= 30 || (!$has && $lastTry >= 4)) && $now - (int)@filemtime($pz) >= max(300, (int)@file_get_contents($pz))
-        && !($now - (int)@filemtime(RUN . '/fstats-pause') < 300) && !($now - (int)@filemtime('/run/connect-lookup/stats-429') < 300) && stats_slot(RUN . '/asks-batch', 4)) {
+    if (($age >= 15 || (!$has && $lastTry >= 4)) && $now - (int)@filemtime($pz) >= max(300, (int)@file_get_contents($pz))
+        && !($now - (int)@filemtime(RUN . '/fstats-pause') < 300) && !($now - (int)@filemtime('/run/connect-lookup/stats-429') < 300) && stats_slot(RUN . '/asks-batch', 5)) {
         @touch(RUN . '/fbatch-try');
         $ctx = stream_context_create(['http' => ['method' => 'POST', 'timeout' => 8, 'ignore_errors' => true,
             'header' => "User-Agent: StumpyWare\r\nContent-Type: application/json\r\nAccept: application/json\r\nAccept-Encoding: " . (function_exists('gzdecode') ? 'gzip' : 'identity') . "\r\n",
@@ -7417,7 +7425,7 @@ function fav_batch(string $n): ?array {
                     if (is_array($e) && $st === null && array_key_exists('stats', $e)) { $out[(string)$k] = ['off' => 1, 'wt' => !empty($e['webtransceiver']) ? 1 : 0]; continue; }   // the node exists but has not posted stats lately
                     if (!is_array($st) || !array_key_exists('keyed', $st) || !isset($st['link_count'])) continue;
                     $out[(string)$k] = ['k' => !empty($st['keyed']) ? 1 : 0, 'l' => (int)$st['link_count'], 'ku' => (int)($st['totalkeyups'] ?? 0), 'tt' => (int)($st['totaltxtime'] ?? 0),
-                        'up' => (int)($st['apprptuptime'] ?? 0), 'wt' => !empty($e['webtransceiver']) ? 1 : 0, 'u' => (string)($st['updated_at'] ?? ''),
+                        'up' => (int)($st['apprptuptime'] ?? 0), 'kt' => (isset($st['keytime']) && is_numeric($st['keytime'])) ? (int)$st['keytime'] : -1, 'wt' => !empty($e['webtransceiver']) ? 1 : 0, 'u' => (string)($st['updated_at'] ?? ''),
                         'lk' => (is_int($st['lastkeyup'] ?? null) && $st['lastkeyup'] > 0 && $st['lastkeyup'] <= $now + 60) ? (int)$st['lastkeyup'] : 0];
                 }
                 $out = fav_track($out, $now);
@@ -7987,7 +7995,7 @@ else {
   // 1.8.1-rc4: a favorite that the left list shows keyed right now (red = a direct link that is transmitting, orange = a station the page names behind a link) or this node itself
   // transmitting gets the same color on its row, twice a second, and loses it the moment the left list does. Only what the left list shows is used (no stats numbers, no minimum time);
   // a favorite that is not in the left list keeps only the faint amber bar above.
-  var liveK = {}, liveSig = '', selfTx = false, liveSeen = {}, KEYMIN = 0, GAP = 3;
+  var liveK = {}, liveSig = '', selfTx = false, liveSeen = {}, KEYMIN = 5, GAP = 3;
   // the key timing is kept in the main page (it survives a reload of this panel), else here
   var KS; try { KS = parent.__clKS = parent.__clKS || { keyAt: {}, lastOn: {}, lastKind: {} }; } catch (e) { KS = { keyAt: {}, lastOn: {}, lastKind: {} }; }
   var keyAt = KS.keyAt, lastOn = KS.lastOn, lastKind = KS.lastKind;
@@ -8007,7 +8015,7 @@ else {
     // 1.8.1-rc7: a short gap in the key (up to 3 s: a pause in speech, or the node's keyed report dropping for a moment) does not restart the 6 second count and does not switch a lit row off;
     // only a gap longer than 3 seconds ends the key
     for (var n in k) { lastOn[n] = nowS; lastKind[n] = k[n]; if (!keyAt[n]) keyAt[n] = nowS; }
-    for (var m in keyAt) { if (!k[m] && nowS - lastOn[m] > GAP) { delete keyAt[m]; delete lastOn[m]; delete lastKind[m]; continue; } if (lastOn[m] - keyAt[m] >= KEYMIN) { lit[m] = lastKind[m]; recent[m] = lastOn[m]; } }
+    for (var m in keyAt) { if (!k[m] && nowS - lastOn[m] > GAP) { delete keyAt[m]; delete lastOn[m]; delete lastKind[m]; continue; } if (lastOn[m] - keyAt[m] >= (m === String(NODE) ? 0 : KEYMIN)) { lit[m] = lastKind[m]; recent[m] = lastOn[m]; } }
     var sig = JSON.stringify(lit);
     if (sig !== liveSig) { liveSig = sig; liveK = lit; favTxPaint(); }
   }
@@ -8051,7 +8059,7 @@ else {
       sIdx++;
       paint(j.stats, j.status);
       var t = gap(list.length);
-      if (t * list.length < 30000 && sCnt >= 2 * list.length) t = 30000 / list.length;
+      if (t * list.length < 15000 && sCnt >= 2 * list.length) t = 15000 / list.length;
       nextStats(t);
     }).catch(function(e){ say('The stats site did not answer (' + e + '); asking again in 15 s.'); nextStats(15000); });
   }
