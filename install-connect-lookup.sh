@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.8.1"
+VERSION="1.8.2"
 KEYED_FEATURE=yes   # "who is keyed": set to no (and raise VERSION) to take it off every node that installs that version
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
@@ -7362,10 +7362,10 @@ function fav_track(array $out, int $now): array {
         $u = (int)@strtotime((string)($e['u'] ?? '')); if ($u <= 0 || $u > $now + 60) $u = $now;
         $p = $trk[$k] ?? null; $last = is_array($p) ? (int)($p['last'] ?? 0) : 0;
         // 1.8.1-rc6: the stats site's keyed flag and lastkeyup time say nothing about how long a key was down (an ID of 3 seconds looks the same as talking), so they are not used here;
-        // only a rise in the node's counters counts, and only when the transmit time that rose is at least 10 seconds per key-up that rose (talking, not IDs)
+        // only a rise in the node's counters counts, and only when the transmit time that rose is at least 6 seconds per key-up that rose (talking, not IDs)
         if (is_array($p) && isset($p['ku'], $p['tt'], $p['u'], $p['t']) && $e['ku'] >= $p['ku'] && $e['tt'] >= $p['tt'] && ($e['ku'] > $p['ku'] || $e['tt'] > $p['tt'])) {
             $dt = $u - (int)$p['u'];
-            if ($dt > 0 && !($e['tt'] - $p['tt'] > 2 * $dt || ($e['ku'] - $p['ku']) > $dt / 3) && ($e['tt'] - $p['tt']) >= 10 * max(1, $e['ku'] - $p['ku'])) $last = max($last, ($now - (int)$p['t'] > 600) ? (int)$p['t'] : $u);
+            if ($dt > 0 && !($e['tt'] - $p['tt'] > 2 * $dt || ($e['ku'] - $p['ku']) > $dt / 3) && ($e['tt'] - $p['tt']) >= 6 * max(1, $e['ku'] - $p['ku'])) $last = max($last, ($now - (int)$p['t'] > 600) ? (int)$p['t'] : $u);
         }
         $new[$k] = ['ku' => $e['ku'], 'tt' => $e['tt'], 'u' => $u, 't' => $now, 'last' => $last];
         $out[$k]['last'] = $last;
@@ -7987,7 +7987,10 @@ else {
   // 1.8.1-rc4: a favorite that the left list shows keyed right now (red = a direct link that is transmitting, orange = a station the page names behind a link) or this node itself
   // transmitting gets the same color on its row, twice a second, and loses it the moment the left list does. Only what the left list shows is used (no stats numbers, no minimum time);
   // a favorite that is not in the left list keeps only the faint amber bar above.
-  var liveK = {}, liveSig = '', selfTx = false, liveSeen = {}, keyAt = {}, KEYMIN = 10;
+  var liveK = {}, liveSig = '', selfTx = false, liveSeen = {}, KEYMIN = 0, GAP = 3;
+  // the key timing is kept in the main page (it survives a reload of this panel), else here
+  var KS; try { KS = parent.__clKS = parent.__clKS || { keyAt: {}, lastOn: {}, lastKind: {} }; } catch (e) { KS = { keyAt: {}, lastOn: {}, lastKind: {} }; }
+  var keyAt = KS.keyAt, lastOn = KS.lastOn, lastKind = KS.lastKind;
   // a station must be keyed 10 seconds before its row lights (so IDs of a few seconds never show); it clears the instant the left list clears it. The same 10 seconds decide the
   // thin line for a favorite the left list shows: it is dated by the last moment its row was lit, never by the stats numbers (they cannot tell an ID from talking).
   function liveTick(){
@@ -8001,8 +8004,10 @@ else {
     if (selfTx) k[NODE] = 'k';
     liveSeen = rs ? seen : {};
     var lit = {};
-    for (var n in k) { if (!keyAt[n]) keyAt[n] = nowS; if (nowS - keyAt[n] >= KEYMIN) { lit[n] = k[n]; recent[n] = nowS; } }
-    for (var m in keyAt) if (!k[m]) delete keyAt[m];
+    // 1.8.1-rc7: a short gap in the key (up to 3 s: a pause in speech, or the node's keyed report dropping for a moment) does not restart the 6 second count and does not switch a lit row off;
+    // only a gap longer than 3 seconds ends the key
+    for (var n in k) { lastOn[n] = nowS; lastKind[n] = k[n]; if (!keyAt[n]) keyAt[n] = nowS; }
+    for (var m in keyAt) { if (!k[m] && nowS - lastOn[m] > GAP) { delete keyAt[m]; delete lastOn[m]; delete lastKind[m]; continue; } if (lastOn[m] - keyAt[m] >= KEYMIN) { lit[m] = lastKind[m]; recent[m] = lastOn[m]; } }
     var sig = JSON.stringify(lit);
     if (sig !== liveSig) { liveSig = sig; liveK = lit; favTxPaint(); }
   }

@@ -3,6 +3,14 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-27 (version 1.8.2)
+- **Changed (Favorites, keyed now):** a favorite's row turns red (orange for a station named behind a link, red for this node's own transmit) the moment the left list shows it keyed, with no wait. 1.8.1 waited 10 seconds first; in real use that was too long, and the row lit late and only briefly. The cost: a short key such as a node ID lights the row for those few seconds.
+- **Fixed:** a short break in the key (up to 3 seconds: a pause in speech, or the keyed report dropping for a moment) no longer ends the lit row or restarts its count. A lit row clears up to 3 seconds after the key really ends. The key timing is kept in the main page, so a reload of the Favorites panel does not reset it.
+- **Unchanged:** the thin line after a talk (orange fading over 3 minutes, then blue fading out by 5). For a favorite that is not on the left list it still comes only from the stats counters, and only when the transmit time that rose is at least 6 seconds per key-up. For a favorite on the left list it is dated by the lit row, so a short key now also starts that line.
+- **Proven:** on the test node (Arduino UNO Q) the row turned red at once and stayed red until the key was released (key held about 20 seconds; the node's keyed signal showed no gaps). On practice machines: fresh install (with and without AllScan present), updates from 1.7.11, 1.7.26, 1.7.38, 1.8 and 1.8.1, the repository's uninstall tests (30 and 38 checks), and a real Chromium run of a key with gaps.
+- **Not proven:** a node ID on a real node (whether it lights a row and for how long); the orange behind-a-link row and this node's own transmit row on a real node.
+- **Added / Taken away:** nothing else.
+
 ## 2026-12-27 (version 1.8.1)
 - **Added (Favorites, keyed now):** a favorite that the left list shows keyed gets a red number cell and a red bar on its row (orange for a station the page names behind a link, and for this node's own transmit red). It lights only after the station has been keyed for 10 seconds, so IDs never show, and it clears the moment the left list does. Nothing comes from the stats site for this.
 - **Added (Favorites, recent transmit line):** a thin line on the left of a favorite that talked recently: orange fading over the first 3 minutes, then blue fading out over 2 more, gone after 5 minutes. For a favorite on the left list it is dated by the lit row above. For any other favorite it comes only from the stats counters, and only when the transmit time that rose is at least 10 seconds per key-up that rose; the stats site's keyed flag and lastkeyup time are not used because they say nothing about how long a key was down. Where the stats give no counters, or on the first answer after the page opens, there is no line.
