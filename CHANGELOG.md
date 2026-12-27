@@ -3,6 +3,15 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-27 (version 1.8.3)
+- **Changed (Favorites, unlinked favorites):** the stats site's `keytime` field (seconds since a node's own radio last keyed) is back, and the Favorites thin line now uses it for a favorite that is not on the left list: the key is dated at the stats post time minus keytime, so a radio node that talked is shown at the right time. A node with no radio shows a keytime about as large as its uptime; that is ignored, and a keytime of 0 counts only when the keyed flag, a fresh lastkeyup or a counter rise agrees. IDs and network traffic do not move keytime (measured).
+- **Changed (Favorites, linked favorites):** a favorite the left list shows keyed lights after 5 seconds, so a short ID does not light it. This node's own transmit still lights at once.
+- **Changed (asks the stats site):** one question for all favorites about every 15 seconds while a page is open (was 30), at most 5 a minute. The single-node limits are lowered from 10 and 5 a minute to 6 and 4, so several nodes behind one home address stay under the site's limit. After any refusal (429) nothing asks for 5 minutes, as before.
+- **Changed (page layout, right side):** the Favorites list shows up to 25 rows in full, with no scroll bar; from the 26th row it scrolls. Quick actions and the rest sit below it. The phone order is unchanged: Connected now, the panel with Favorites and Quick actions, Last 24 hours.
+- **Proven:** practice machines: fresh install (with and without AllScan present), updates from 1.7.11, 1.7.38 and 1.8.1 (each with and without AllScan), the repository's uninstall tests (30 and 38 checks), a real Chromium run with 20, 25, 26 and 30 favorites (day, night, terminal, phone; no sideways scroll), and a check of the keytime rules with sample answers. Measured on the real stats site: keytime is not moved by IDs or by network traffic.
+- **Not proven:** how soon a real key shows for an unlinked favorite on a real node (the stats site's own posts come about once a minute); a keytime of 0 with a real key-up on a real node.
+- **Added / Taken away:** nothing else.
+
 ## 2026-12-27 (version 1.8.2)
 - **Changed (Favorites, keyed now):** a favorite's row turns red (orange for a station named behind a link, red for this node's own transmit) the moment the left list shows it keyed, with no wait. 1.8.1 waited 10 seconds first; in real use that was too long, and the row lit late and only briefly. The cost: a short key such as a node ID lights the row for those few seconds.
 - **Fixed:** a short break in the key (up to 3 seconds: a pause in speech, or the keyed report dropping for a moment) no longer ends the lit row or restarts its count. A lit row clears up to 3 seconds after the key really ends. The key timing is kept in the main page, so a reload of the Favorites panel does not reset it.
