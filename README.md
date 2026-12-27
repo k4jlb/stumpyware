@@ -1,13 +1,14 @@
 # StumpyWare for AllStarLink 3 (ASL3) nodes
 
-A web page on your own node that shows, live, **who is connected to your node right now**,
-and who connected during the last 24 hours. It also has a panel to connect, disconnect,
-monitor and keep favorites. Works on a Raspberry Pi or a VPS. Built by K4JLB.
+A web page on your own node that shows, live, **who is connected to your node right now**
+and who connected in the last 24 hours, with a panel to connect, disconnect, monitor and keep
+favorites. Works on a Raspberry Pi or a VPS. Built by K4JLB.
 
-**To install, you type one thing: your own node number.** You can remove it completely
-with one command.
+StumpyWare is a standalone program. It is free (GPL-3.0), and you use it at your own risk (see License below).
 
-## Install (one line)
+## Install
+
+Log in to your node with SSH and paste this one line:
 
 > [!TIP]
 > **Install: copy this one line.** Log in to your node with SSH, paste it, and press Enter.
@@ -16,8 +17,82 @@ with one command.
 > read -rp "Node number: " N; cd /tmp && curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connect-lookup.sh && sha256sum install-connect-lookup.sh && sudo bash install-connect-lookup.sh $N --check && read -rp "Install on node $N? [y/N] " a && [[ $a =~ ^[Yy]$ ]] && sudo bash install-connect-lookup.sh $N
 > ```
 
+1. Paste the line and press Enter. It asks for **your own node number**; type it.
+2. It downloads the installer and prints a long fingerprint. It then runs a look-only check that changes nothing.
+3. Answer **y** to the two questions (*Install on node ...?* and *Install StumpyWare for node ...?*).
+   On a first install it also asks for a **switch password** (it lets visitors connect and disconnect; press Enter to skip, and the panel stays Read-only)
+   and for an optional QRZ.com login (press Enter to skip).
+4. Open the address it prints in your browser, for example `http://192.168.1.50/connect-lookup/`. The page starts empty and fills in as stations connect.
+
+To **update**, paste the same line again with the same node number. It keeps your history, favorites, buttons and password.
+More about each step (the fingerprint, installing by hand, changing the password) is under **More** below.
+
+## Back up
+
+Before you update or remove anything, you can keep a copy of everything StumpyWare saves on your node
+(your history, favorites, Quick actions buttons and the scrambled switch password):
+
+```
+sudo tar czf ~/stumpyware-backup-$(date +%F).tgz /var/lib/connect-lookup
+```
+
+To keep a copy of the program files too (so you can go back one version), see **Going back to the previous version** under More.
+
+## Remove
+
+Remove needs the installer file. If it is no longer in `/tmp`, download it first:
+
+```
+cd /tmp && curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connect-lookup.sh
+```
+
+> [!CAUTION]
+> **🛑 DO NOT RUN NOW. Only when you want to remove StumpyWare.** It asks you to type **y** first.
+> It removes the page, its scripts and services, and the two lines it added to `rpt.conf`.
+> It **keeps** your history, favorites, buttons and a set-aside copy of the password, so a later install picks them up again.
+>
+> ```
+> sudo bash install-connect-lookup.sh --uninstall
+> ```
+
+> [!CAUTION]
+> **🛑 DO NOT RUN NOW. Removes StumpyWare and also deletes your saved history.**
+>
+> ```
+> sudo bash install-connect-lookup.sh --uninstall --delete-history
+> ```
+
+> [!CAUTION]
+> **🛑 DO NOT RUN NOW. Removes StumpyWare and everything it saved.** Deletes the history, Quick actions buttons, its own favorites, the set-aside password and every saved copy listed below. Cannot be undone.
+>
+> ```
+> sudo bash install-connect-lookup.sh --uninstall --everything
+> ```
+
+What stays after each kind of removal (checked on a practice machine, see CHANGELOG):
+
+| | `--uninstall` | `--uninstall --delete-history` | `--uninstall --everything` |
+|---|---|---|---|
+| Page, scripts, services, `rpt.conf` lines | removed | removed | removed |
+| Connection history | kept | deleted | deleted |
+| Quick actions buttons, panel favorites and settings in `/var/lib/connect-lookup` | kept | kept | deleted |
+| Set-aside password and QRZ login (`/var/lib/connect-lookup/kept`) | kept | kept | deleted |
+| `rpt.conf` backup copies next to `rpt.conf` | kept | kept | deleted |
+| Installer's saved copies of replaced files (`/var/backups/connect-lookup`) | kept | kept | deleted |
+| Rollback copy (`/var/backups/stumpyware-rollback`) | kept | kept | deleted |
+
+Your own AllScan, if you have it, is never touched. When the removal ends, check that nothing is left in `rpt.conf`
+(no output is correct): `sudo grep -n conlog /etc/asterisk/rpt.conf`
+
+## More
+
+Everything below is folded away. Click a title to open it. What changed in each version is in [CHANGELOG.md](CHANGELOG.md).
+
+<details>
+<summary><b>What the one line does, updating, and changing the password</b></summary>
+
 This is the one-line install. (Prefer to type each step by hand? See
-**Install by hand** further down. Both end in the same place.)
+**Install by hand** in this More section. Both end in the same place.)
 
 What it does, in order:
 
@@ -39,18 +114,6 @@ shown. Press Enter to skip it, and the panel stays on Read-only until you set on
 later (see below). On an update it is not asked, because your saved password is kept. The
 password is never part of the one line, on purpose.
 
-To remove it later, see **Remove** below. It is one command (it asks you to type
-**y** first, and keeps your saved history).
-
-> [!CAUTION]
-> **🛑 DO NOT RUN NOW. Only when you want to remove StumpyWare.**
->
-> ```
-> sudo bash install-connect-lookup.sh --uninstall
-> ```
-
-(Run it from the folder that holds the installer, for example `cd /tmp` first
-if you used the one line.)
 
 To update, or to change the connect / disconnect password:
 
@@ -82,7 +145,10 @@ To update, or to change the connect / disconnect password:
   rm -f /tmp/install-connect-lookup.sh
   ```
 
-## Good to know before you install
+</details>
+
+<details>
+<summary><b>Good to know before you install</b></summary>
 
 **Apache and PHP are installed for you if they are missing.** On a brand-new node the installer
 adds the web server and PHP itself, tells you on screen, and asks nothing extra. If they are
@@ -98,7 +164,10 @@ own page still works) and the two share one favorites list. If you install
 AllScan after StumpyWare, run the StumpyWare installer again so the favorites
 list is shared.
 
-## What you see on the page
+</details>
+
+<details>
+<summary><b>What you see on the page</b></summary>
 
 - Node, callsign (click it to open the QRZ page) and the operator's name (names and towns are all shown with normal capitals)
 - "Connected through": Direct, or which node the station comes through
@@ -138,7 +207,10 @@ runs alongside AllScan and Allmon3 without changing them.
 and that address still forwards here. The file names and the web address on your node
 stay the same, so nothing changes for nodes that already have it.)
 
-## Install by hand (step by step)
+</details>
+
+<details>
+<summary><b>Install by hand (step by step)</b></summary>
 
 Run these on your node (log in with SSH first). Replace `123456` with **your**
 node number. Each command goes on its own line; wait for it to finish.
@@ -180,256 +252,10 @@ You can read the whole script in any text editor before running it. It
 contains no passwords and nothing that belongs to anyone else's node; your
 node number is the only thing that is filled in.
 
-## New in 1.8
+</details>
 
-- **Fixed (Favorites after the stats site upgrade):** the AllStarLink stats site was upgraded on 2026-12-26 and no longer sends the online status, so the green mark in Favorites was lost. Favorites now ask the new multi-node stats call once for all favorites (at most 4 questions a minute) and keep the # Links numbers filling. After any "slow down" (429) answer every question to the stats site pauses for 5 minutes. The red activity mark is gone from Favorites for good (the stats site reports too late; stations linked to your node already show keyed on the left).
-- **Changed:** clicking a node number in Favorites opens its page on www.allstarlink.org/stats.
-- **Changed (Quick actions, PC view only):** the title sits in a gold-outlined box centered under Favorites, Restart Asterisk (blue outline, hand pointer, asks "Are you sure?") on its left and EDIT MACROS (red outline) on its right. Macros are uniform-width pills in their own card, as many per row as fit, light blue under the mouse. With no macros only the top line shows. A closing line ends the Favorites list. Phone layout is unchanged.
-- **Fixed:** the right column of the page no longer jumps about 15 pixels sideways for half a second on every reload (the page measured the panel's scroll bar before the panel was styled).
-- **Fixed:** Clear history accepts what the Node column shows (for example 306894, 306894-E, KV4NI, KV4NI-W) and says what was cleared. A callsign that is not in the Node column is refused.
-- **Fixed:** Enter in the Node# box connects without touching favorites.
-- **Fixed:** the login the node's helper services use to talk to Asterisk is now picked more carefully: templates are skipped, `#include` files are followed, and a login with command rights (admin first) is preferred.
-- **Changed (safety):** Favorites changes are refused when the browser sends neither Origin nor Referer unless it says same-origin. rpt.conf is replaced safely with owner and mode kept, and a missing connpgm/discpgm line is put back. The two name-lookup jobs share one lock, the favorites file is backed up before any in-place rewrite, and the who-is-keyed socket timeout now follows the number of links.
-- **Proven:** fresh install and updates from 1.7.11, 1.7.19, 1.7.25 and 1.7.26 on practice machines (with and without AllScan present), and the page layout in a real Chromium on a practice machine. The earlier test builds of this code ran on a real node (Arduino UNO Q).
-- **Not proven:** an accepted Restart on a real node, anything on a node other than the test node, and accented letters in node names (still shown without accents, unchanged).
-- **Added / Taken away:** nothing else.
-
-## New in 1.7.38
-
-- **Fixed:** a web, phone or EchoLink user could be named although somebody else was talking, for example when a hub played an announcement. If the node they are connected to runs StumpyWare and has announced them in the last hour, no name is guessed any more. When another station takes over from such a user, the right name now shows after about 1 second in testing (it was about 2.5 seconds).
-- **Changed:** Full control now works only in a browser where the switch password was typed, for 8 hours. Before, one person turning it on opened the controls to everybody who had the page.
-- **Changed:** "Show who is keyed behind a link" comes ticked, and is ticked again after a reboot. If you update from 1.7.36 or 1.7.37 and never touched the box, it becomes ticked.
-- **Changed:** a station known to run HamVoIP that leaves three questions unanswered is not asked again until the who-is-keyed service restarts. A HamVoIP hub gets 10 questions instead of 40.
-- **Added:** a new install asks once for your optional QRZ.com login. Press Enter to skip. Updates do not ask.
-- **Known limit:** on a hub without StumpyWare, a web, phone or EchoLink user can still be named while the hub itself plays an announcement, if they are the only such user behind that link. AllStar gives nothing to tell the two apart.
-
-## New in 1.7.37
-
-- **Changed:** a web, phone or EchoLink user talking behind a link is now named even when the node they are on does not run StumpyWare, as long as they are the only such user behind that link and every node behind it has answered "not me". This is worked out, not reported by the user's node. With two or more such users behind one link no name is shown.
-- **Changed:** that name appears in well under a second in testing (it took about 4 seconds), and the word "probably" is no longer shown; the row keeps a faint orange edge.
-- **Fixed:** with only one node behind a link, the worked-out name (EchoLink in 1.7.36) could fail to appear at all.
-
-## New in 1.7.36
-
-- **Added: "Show who is keyed behind a link"** (a box at the top of the page, off until you tick it; one switch for the node). The station talking behind a link gets an orange line. It asks over AllStar silently: nothing goes on the air and no sound is recorded. With the box on, your node also tells linked StumpyWare nodes who is talking into it, so EchoLink and phone users can be named when their node runs this version with the box ticked.
-- **Added:** "-H" after a callsign marks a HamVoIP node, when an answer already received shows it. No extra questions to the AllStar stats site.
-- **Changed:** link dots start green while there is no reading yet; gray only if none arrives within 90 seconds.
-- **Changed:** password prompts in the installer and on the page stand out in yellow, with fewer words.
-- **Version 1.7.35 was never released;** its changes are all in 1.7.36.
-- **Proven:** install, update, uninstall and reinstall with reboots on two nodes (Raspberry Pi 5 and Arduino UNO Q); password, favorites, history and rpt.conf unchanged by an update.
-- **Not proven:** how fast names appear on a very busy hub or during a net; very large groups behind one link are named slowly or not at all unless their node runs this version.
-- **Fixed:** the rollback helper `stumpyware-rollback.sh` now handles the two new who-is-keyed services.
-
-## New in 1.7.34
-
-**Changed (# Links and stations behind a link, server side only):**
-- The Favorites page and the node each have their own limit on questions to the AllStarLink stats site (10 and 5 a minute; live.sh lookups come out of the node's 5). A higher limit is a per-node setting, off by default: `/var/lib/connect-lookup/stats-rate.txt` (for example `20 6`, at most 28 together; only for a node with its own internet address). When the stats site says "slow down" (429) both sides wait, and the page retries the same row instead of skipping it. Saved answers are used for 5 minutes. live.sh stops its lookups only when topology.php says no question is left (exit code 1).
-- A new station behind a link is asked about itself first. With exactly one direct link, every station not placed otherwise comes through that link (only when both lists are under 15 s old). EchoLink, app and private stations are never asked about.
-
-**Changed (link dots, panel service and pop-up text):** a color only when the evidence says the audio suffers. Lost audio: 1 % or more is orange, 5 % or more is red (or 0.5 % or more counted by the node itself). Arrival spread (jitter): 100 ms or more is orange, never red by itself. One-way delay estimate over 400 ms is orange, never red. Reconnects in 30 minutes: 1 orange, 3 red (unchanged). Loss older than 10 minutes does not count, and the pop-up shows its age. A link not yet measured in both directions is gray with the reason ("only half measured"). Readings are taken every 21 s (Asterisk pings every 21 s). The own-internet dot is orange over 800 ms round trip or over 30 ms ping spread; lost pings and outages are unchanged. The pop-up names the source of each limit.
-
-**Added / Taken away:** nothing.
-
-**Known limits:** the list of stations behind a link still comes from the node's `RPT_LINKS`, which AllStar refreshes only when a direct link keys, unkeys, connects or disconnects; no AllStar frame names the talker behind a hub. 1 % loss and 100 ms jitter are where trouble can start, not proof the audio is bad; AllStarLink publishes no limits for them. On a node that has not sent about 20 seconds of audio on a link yet, that link's dot can be gray with "only half measured"; that is correct.
-
-## New in 1.7.33
-
-**Changed (link dots):** two links to nodes behind the same internet address (for example two home nodes behind one router) are now told apart, so each gets its own dot instead of both staying gray. When several links or lines share an address, the node is asked read-only which node each line belongs to (`core show channels concise`: the called node on a line this node called, the calling node on a line that called us), then, for links this node called, which port that node is dialed on (`rpt lookup`, kept 10 minutes), then by who called as before. If it is still unclear, the dot stays gray with the reason. Nothing is sent over the air.
-
-**Added / Taken away:** nothing.
-
-**Known limits (not changed):** the list of stations behind a link comes from the node's `RPT_LINKS`, which AllStar refreshes only when a direct link keys, unkeys, connects or disconnects. No AllStar frame names the talker behind a hub. Not proven on a real node yet: the real case needs the two links to one address on a live node (VPS 684972); it is proven only in the sandbox with the two real lines copied from 684972.
-
-## New in 1.7.32
-
-**Changed:** the own-internet ping now runs under `timeout -k 1 11`, so a ping that hangs can never outlive 11 seconds (before, the node stopped the wrapper at 14 s but the ping itself could keep running).
-
-**Changed:** the health-dot pop-up now stays 15 seconds (it was 10): on a computer 15 seconds after the mouse leaves it, on a phone 15 seconds after the tap. On a phone, a tap, drag or scroll inside the box restarts the 15 seconds, so a long text can be read. The dot colors and their 3-reading rule are not changed.
-
-**Added / Taken away:** nothing.
-
-**Known limits (not changed):** the list of stations behind a link comes from the node's `RPT_LINKS`, which AllStar refreshes only when a direct link keys, unkeys, connects or disconnects, so a station that arrived or moved behind a link in a quiet period can lack its link until the next such event. The node gets no talker name behind a hub in any frame (proven on a real node).
-
-## New in 1.7.31
-
-**Changed (link dots)**
-- A brand-new link is no longer red for a moment: the round trip of a brand-new link is not graded: Asterisk shows a placeholder of 1000 ms (no jitter, no packets yet) until the first answer comes back, and that is not a measurement. Such a link is gray with the reason 'just connected: the round trip is not measured yet' and the popup says so; a real 1000 ms after traffic still grades red.
-
-**Added / Taken away:** nothing.
-
-**Includes everything listed under 1.7.30 below (1.7.30 itself was never released).**
-
-## New in 1.7.30
-
-**Changed (link dots)**
-- A dot's shown color changes when 3 of the last 5 real readings are worse (it shows the mildest of those), or the last 3 readings in a row are all better (it shows the worst of those). A gray reading (no data) is neutral for the colors, so a link that alternates red and no-data, or green and orange, no longer stays green. A new link leaves gray after 3 real readings in a row. A single blip or two never change a color.
-- A link that was red only because it was still connecting clears at once when it is up, also when it has no network numbers.
-- The reconnect history is kept when the page is closed; only the counter jump during the gap is not counted as new. After the page has been closed for about 45 seconds the dots and the own-internet check start from fresh readings (no old color).
-- The link box is redrawn only when its content changed (it was redrawn about 10 times a second).
-
-**Changed (your own internet check)**
-- A round where no ping came back is red on its own and is not kept in the loss window, so a one-second drop is no longer remembered for about 75 seconds; a real outage stays red and clears at the first good round.
-- Lost pings are counted over at least 20 pings, so one lost ping right after a reopen is no longer 25 %. **One lost ping in 20 is ignored**: shaky from 2 lost, bad from 4 lost (the popup says so). The links keep their own limits (1 % and 5 %).
-- An on/off outage is not hidden: when nothing came back in at least 3 of the last 10 rounds, in at least 2 separate stretches, the own dot is red with that reason, even on a round where pings came back.
-- When nothing comes back, the node also tries a plain TCP connection to the same server on port 443. If that works, pings are blocked on this network: the own dot is gray with that reason, not red. If it fails too, the dot is red ("the internet looks down").
-
-**Added / Taken away:** nothing.
-
-**Not changed:** the left side, favorites, the dot limits for links, the 15-second reading, the own-internet target (1.1.1.1 over the normal route; the known limitation stays).
-
-**Proven:** a replay of 17 link scenarios and 7 own-internet scenarios against 1.7.29 and 1.7.30 (the behavior table is in the project's test folder), on/off outage replays, a 12,000-reading reason test (no orange, red or gray dot without a reason), the hold tests, and live on 684973. **Not proven:** an outage pattern with dead rounds more than 10 rounds (2.5 minutes) apart is read as separate drops; the limits against real audio, a Wi-Fi to LAN switch, real EchoLink with the module, the TCP check on a network that really blocks pings.
-
-## New in 1.7.29
-
-**Changed**
-- **A dot's color now follows the real trend.** Before, a color changed only after three identical readings in a row, so a link that kept flipping (orange, red, orange, red) stayed green forever, and one that flipped after red stayed red. Now the shown color changes after three readings in a row that are all worse (it shows the mildest of the three) or all better (it shows the worst of the three) than the shown color. A reading equal to the shown color starts the count again. Gray (no data) still needs three identical readings. The reasons shown always come from a reading that had the shown color, and the box text says when the color changes.
-- **When your own internet is fully down, the own dot is red with a plain reason** ("the internet looks down"). Before, the ping program printed only an error, so the dot went gray ("not measured"). A missing or blocked ping program stays gray with its reason.
-
-- A link that was red only because it was still connecting shows its real color at once when it is up (before: about 45 seconds late). After the page has been closed for more than 2 minutes, the old hold state, the old own-internet ping window and the old reconnect counts are dropped, so a reopened page never shows an old color and old reconnects are not counted as new. A link with no network numbers that keeps reconnecting is orange or red with the reconnect reason, not gray.
-- Popup wording: sentences in the own-internet box are joined with a space like the link box; a held color labels its reasons "reasons from when the color was set; the numbers above are the latest reading"; a link on a shared address whose line is missing says "the node lists no IAX line for this link yet (it shares the address X with link Y)".
-
-**Known, not changed:** one lost ping in 20 (5 %) turns the own dot orange for about 75 seconds; a network that blocks ping shows the own dot red; the link box is redrawn 10 times a second; the first reading after a start is shown at once.
-
-**Added / Taken away:** nothing.
-
-**Not changed:** the left side, the limits, the 15-second reading, the own-internet target (1.1.1.1 over the normal route; the known limitation stays).
-
-**Proven:** a simulation of the hold rule over many reading sequences, the 12,000-reading reason test, the dots in a fake node with a real browser, the own-internet test including an "internet down" case, fresh installs and updates from 1.7.28, 1.7.27, 1.7.26, 1.7.25, 1.7.19 and 1.7.11, and live on node 684973. **Not proven:** the limits against real audio, a Wi-Fi to LAN switch, real EchoLink with the module.
-
-## New in 1.7.28
-
-**Added**
-- Every orange, red or gray dot now says **why**, in plain words: the number and its limit, which side measured it (what we receive here, or what the far end reports), what it does to the audio (delayed, choppy, gaps), and where the cause likely is, using your own internet check ("your own internet reads good, so the cause is likely the far node, its connection, or the path to it"). A color is only changed after three readings in a row agree; while it is held, the box keeps the reasons of the reading that set the color and also says what the latest reading is.
-- The gray box says exactly why it is gray: not an IAX link (an EchoLink, web or app link), the address is shared by two links, the node lists no line for that address, or the line has no numbers (jitter buffer off).
-
-**Changed**
-- **The dot beside your own node number now shows only your own internet check.** Before, it showed the worst of all links and the pings, so one weak far-away link turned it red although your own internet was perfect. Each link keeps its own dot. The own dot is gray when the pings are not measured.
-- Two links on the same address (for example two nodes behind one router) are told apart by who called, the link's IN or OUT against the line's first message (Tx:NEW or Rx:NEW), so both get a dot. A link stays gray only if it still cannot be told apart.
-- If the node does not answer the IAX statistics command (for example for a moment right after a start), the dots say so and ask again after 5 seconds, not 15.
-
-**Taken away**
-- Nothing.
-
-**Not changed:** the left side, the limits (round trip 150 / 300 ms, lost packets 1 / 5 %, jitter 30 / 80 ms, reconnects), the three-reading hold, the reading every 15 seconds, and the own-internet ping target (1.1.1.1 over the normal route; the known limitation of 1.7.27 stays).
-
-**Proven:** in a fake node with a real browser (dots, reasons, held colors, gray reasons, phone), a random test of 12,000 readings that fails if any orange, red or gray dot has no reason, the real 684972 data (two links behind one address), fresh installs and updates from 1.7.27, 1.7.26, 1.7.25, 1.7.19 and 1.7.11, and live on node 684973. **Not proven:** the thresholds against real audio, a Wi-Fi to LAN switch, real EchoLink with the module.
-
-## New in 1.7.27
-
-**Added**
-- **Link quality dots** (green / orange / red / gray) in front of each node number in the right-side table, and one beside your own node number at the top. Hover over a dot (or tap it on a phone) for the numbers: round trip, jitter, lost packets, reconnects. A new color shows after three equal readings (about 45 seconds). The limits are a first proposal, not proven against real audio.
-- **Your own node's internet check** behind the own-node dot: four quick pings every 15 seconds, only while a page is open, with the round trip (average and worst), the spread, the lost pings over the last 20, and the whole node's network traffic (all programs, not only AllStar). The own dot is orange or red when those numbers are where audio would break up, or when a link is. No ping program or no internet: it says "Not measured".
-  **Known limitation:** the pings go to 1.1.1.1 (8.8.8.8 after a round with no answer) over the node's normal route. On a node whose AllStar traffic takes a different path (for example a 44Net split-route setup), that can differ from the AllStar path. A follow-up release is planned to ping the AllStar server over the same route, to name the interface in use (Wi-Fi, LAN, VPN) and to show a Wi-Fi-to-LAN switch.
-- **Stations behind each link** are taken from the node's own link list (Asterisk's RPT_LINKS), so "Connected through" is filled for stations the stats site does not know. It is used only for stations connected now; where the node's list is behind, the stats-site answer stays.
-- The node refreshes its AllStarLink node list (astdb.txt) when it is missing or older than 12 hours (at most once an hour).
-- After a "slow down" (429) from the stats site, nothing on the node asks it again for 60 seconds and the last good answer is kept.
-- Connects and disconnects wake the node's 3-second loop at once.
-- The dot boxes open when the mouse is on the dot, stay while the mouse is on the dot or in the box, and close by themselves 10 seconds after the mouse leaves. On a phone a tap opens it and a tap elsewhere, or 10 seconds, closes it.
-
-**Changed**
-- **The red outline on the left (Connected now) and the right link row come on and go off together.**
-- The right-panel tidy-up runs only when something changed and not in a hidden tab; the panel status answer is compressed; the keyed check runs at half rate while the panel feed is fresh (a one-line switch, KEYED_HALF, turns that off).
-- The name of a blank EchoLink row is asked from Asterisk (`echolink dbget nodename N`) instead of the whole list every run; echolink.org stays the fallback (and the only source on a node without the EchoLink module).
-- No false "cannot read astdb.txt" warning on a brand-new node.
-
-**Taken away**
-- The rule that kept the last talking link lit on the left while the node's own transmitter was still keyed (hang time and courtesy tone), and the extra 2.2 second hold for links named with letters (an app client such as K4JLB).
-- A mouse click on a dot no longer closes its box (it used to toggle); moving away for 10 seconds, Esc or a click elsewhere closes it.
-- The old text "Your node cannot measure its own internet alone".
-- The whole-list EchoLink dump (`dbdump`) on each run.
-Nothing else was removed. The left-side display is unchanged.
-
-**What is proven and what is not.** Tested in a fake node with a real headless browser (installs and updates from 1.7.26, 1.7.25, 1.7.19 and 1.7.11, with and without AllScan; red on/off timing for a numbered and a letter-named link; popups on PC and phone; the own-node check with a stand-in ping; EchoLink with a fake Asterisk), and live on node 684973 (the red comes on and goes off at the same instant on both sides, 8 key-ups and 8 un-keys). Not proven: real pings from every kind of node, a Wi-Fi/LAN switch, real EchoLink on a node with the module, a real phone.
-
-## New in 1.7.26
-
-- **Allow incoming** always shows its check mark unless Stop incoming was pressed (never a "?"). The page asks the
-  node (`rpt stats`, which prints "Incoming connections: ENABLED / DISABLED") and falls back to the last
-  command sent; after an Asterisk restart incoming is allowed again. Stop incoming stays red and fading while stopped.
-- **Favorites sorting without a reload:** the headings #, Node, Name, Desc and Location sort the list right in
-  the browser (same order as before; a second click turns it round). The typed Node#, the picked row and the
-  scroll position stay. The choice is remembered in that browser. Nothing is written to the favorites file and
-  nothing re-sorts by itself.
-
-## New in 1.7.25
-
-- **CPU Temp** moved out of the panel box to the right end of the top bar of the page (PC), in the same size
-  as the node description line. White-ish at night and dark in day mode; **orange from 135 F, bright red
-  (bold) from 170 F**. A phone keeps it in the panel. On a narrower window it sits on its own line at the right.
-- **Names for calls with a slash.** `NX3F/L`, `/R`, `/P`, `/M`, `/QRP`, `/7` are looked up and saved under
-  the plain call (NX3F); `VE3/NX3F` under NX3F. A call with two possible readings (`W1AW/VE3`) is not looked
-  up. `-L` / `-R` endings work as before. The call shown in the Callsign column is unchanged.
-- The faint "SW version" mark is no longer drawn in the panel on a PC (it sat on top of the Quick actions
-  row); the version is shown at the top of the page and in the footer line. A phone keeps it.
-- **Block** is the same size as **Unblock** (PC and phone).
-- **Stop incoming / Allow incoming** always show the state: allowed = a check mark on Allow incoming and a normal
-  Stop pill; stopped = the Stop pill turns red and slowly fades in and out. (1.7.26: the "?" state is gone, see above.)
-- The "N nodes linked" text no longer shifts sideways when someone keys or un-keys.
-
-## New in 1.7.24
-
-- **Rows without a real callsign or name are hidden** in Connected now and Last 24 hours (lists and counts).
-  A row stays if it has a callsign-shaped name (also with -W / -L / -R or /L, /R endings) or a real name; a
-  callsign at the start of the description counts. Unknown node numbers, EchoLink conferences without a
-  callsign and web logins that are not callsigns are hidden. A numbered station gets a 10-minute wait
-  (the lookups run about once a minute) before it is hidden; a hidden row comes back as soon as any source
-  learns a callsign or name. Nodes below 2000 are always hidden.
-- **Clear history** is a box again: type `all` or a node number and press Enter (or the button). A callsign
-  or name is refused, because one person can be on several nodes. It asks "Are you sure?" first.
-- **Block / Unblock and Stop incoming / Allow incoming** (Full control only), centered in the top bar of the
-  panel. Block puts the node number from the Node# box on the AllStarLink 3 deny list (the standard
-  `database put denylist/<node>` list); EchoLink numbers go on the same list. Unblock shows the blocked
-  nodes (callsign, name, reason) and a click on one unblocks it. Stop / Allow incoming send the standard
-  `rpt cmd <node> cop 49` / `cop 50` commands. No config file is edited. Not proven on a real node: see
-  CHANGELOG.md.
-- The "N nodes linked (x direct, y adjacent)" text sits on the Node info heading line of the panel's
-  connection table (PC), and now also shows when only one node is linked.
-
-## New in 1.7.23
-
-- The right side of the page (connection table and Favorites) no longer jumps up and down when a station keys
-  up or un-keys. Cause: each time the status changed, the panel redrew its connection table, and for about
-  0.08 seconds the new table was taller than the finished one (the Mode column, the "nodes linked" line and
-  the callsign links were added a moment later). The page now adds them in the same moment as the redraw.
-  Measured in a test setup only; not yet seen on a busy real node.
-- In the night look the scroll bars are a dim blue-gray that matches the dark cards (day and Classic keep
-  theirs).
-
-## New in 1.7.22
-
-- In the panel's connection table (PC) the description in the Node info column starts on one straight
-  line: the callsign has a fixed-width slot, a description that wraps lines up under itself, Node info is
-  wider and Received, Dir and Connected moved a little to the right. A phone is unchanged.
-
-## New in 1.7.21 (looks and small fixes only)
-
-- **Fits one screen on a PC.** On a window at least 1101 wide and 640 high the page does not
-  scroll: "Connected now" keeps the top (it grows, then scrolls in its own box), "Last 24 hours"
-  scrolls in its own box, and the panel on the right fits the window. Smaller windows and phones
-  keep their old scrolling.
-- **Classic button.** A small "Classic" button beside the round day/night icon switches the page
-  to the 1.7.19 colors (plain black, no card tint) and the 1.7.19 scrolling (the left side is one
-  long page that scrolls with the whole window; the right panel scrolls by itself). Only one look
-  is active at a time, nothing extra is loaded, and each browser remembers its choice. Day mode
-  keeps its own soft light gray-blue look.
-- Night mode: the lettering is a little softer and the backgrounds a touch darker (same blue tint).
-  Day mode backgrounds are a soft gray-blue instead of near white.
-- The day/night icon, Outline choice and network map link sit on the summary line. The line "N
-  nodes linked" sits beside the Full control pill. Restart Asterisk and Edit macros are small
-  buttons on the Quick actions heading line; all Quick actions buttons are the same small size.
-- Favorites: a connected favorite's node number is a soft blue tag like the "Direct" pill; the
-  "# Links" count has the same tag; the "#" column shows a thin side bar (red while keyed). CPU
-  Temp is small and gray and turns **red above 120 degrees F**.
-- The connection table in the panel has more room for Node info (the Mode column is hidden).
-- Clear history is **one button** that clears the whole 24-hour list (it still asks "Are you
-  sure?", and only works on Full control).
-- Fixed: the 5 second Connect / Disconnect fade now starts again every time you click the same
-  node (before, a second click later showed nothing). A connected node fades Disconnect and a
-  node that is not connected fades Connect.
-- Phone: the panel now grows to its full height so the whole Favorites list shows, and nothing
-  can scroll sideways.
-
-## The look of the page (new in 1.7.20)
+<details>
+<summary><b>The look of the page (new in 1.7.20)</b></summary>
 
 The page has a cleaner, more professional look. Nothing it shows or does has changed:
 
@@ -454,7 +280,10 @@ The page has a cleaner, more professional look. Nothing it shows or does has cha
 - The yellow flash for a station that has just connected is a little softer.
 - A phone keeps the 1.7.18 layout (Connected now, the panel, then Last 24 hours).
 
-## The panel on the right
+</details>
+
+<details>
+<summary><b>The panel on the right</b></summary>
 
 The page always shows a panel on the right (below the lists on a narrow screen
 or a phone) where you connect, disconnect, monitor and keep favorites.
@@ -505,7 +334,10 @@ or a phone) where you connect, disconnect, monitor and keep favorites.
   and updating this installer never touches your favorites. Removing StumpyWare
   leaves your favorites alone too.
 
-## The Full control / Read-only switch
+</details>
+
+<details>
+<summary><b>The Full control / Read-only switch</b></summary>
 
 At the very top of the panel there is a
 switch: **Full control: ON** or **Full control: OFF (read-only)**.
@@ -536,7 +368,10 @@ switch: **Full control: ON** or **Full control: OFF (read-only)**.
 - Updating the installer keeps your password and the current Full control /
   Read-only setting.
 
-## Quick actions (your own buttons)
+</details>
+
+<details>
+<summary><b>Quick actions (your own buttons)</b></summary>
 
 Below the panel's **Favorites** list there is a box called **Quick actions for node 123456**
 with your own buttons. It starts empty. Each node keeps its own list. The box is under
@@ -557,7 +392,10 @@ Favorites on purpose, so a button is never pressed by accident.
   runs a line from that saved list, after checking it again, never anything typed
   on the page.
 
-## Clear history
+</details>
+
+<details>
+<summary><b>Clear history</b></summary>
 
 At the top of **Last 24 hours** there is a small box: **Clear history:** with a short
 entry field and a **Clear** button. It appears only while the switch is on **Full control**.
@@ -573,17 +411,29 @@ Right of the Clear button there is a small **Search node or call** box (shown to
 in Read-only). Type part of a node number or call sign and only the matching rows of
 **Last 24 hours** stay visible; clear the box to see them all again. It only hides rows.
 
-## Light background (the round icon)
+</details>
+
+<details>
+<summary><b>Light background (the round icon)</b></summary>
 
 Under the title, beside the "who is keyed" checkbox, there is a small round icon. Click it to
 switch the page and the panel between the black background and a soft light gray (not glaring
 white). Each browser remembers its own choice.
 
-## Going back to the previous version (rollback)
+</details>
+
+<details>
+<summary><b>Going back to the previous version (rollback)</b></summary>
 
 `stumpyware-rollback.sh` is a small separate script (it is not part of the installer) that keeps
 **one** previous version and puts it back. Your favorites, buttons, history and password are
 never touched. Full details: [ROLLBACK.md](ROLLBACK.md).
+
+The helper is a separate download:
+
+```
+curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/stumpyware-rollback.sh
+```
 
 **Before** you update, keep a copy of the version you have now:
 
@@ -598,7 +448,10 @@ sudo bash stumpyware-rollback.sh --save
 > sudo bash stumpyware-rollback.sh --restore
 > ```
 
-## The "who is keyed" checkbox
+</details>
+
+<details>
+<summary><b>The "who is keyed" checkbox</b></summary>
 
 There is nothing to choose when you install. At the top of the page there is a
 checkbox, and it comes ticked:
@@ -614,34 +467,24 @@ It is one switch for the whole node, and anybody who opens the page can change i
 Unticked stays unticked, also through an update, until somebody ticks it or the node
 is rebooted: a reboot ticks it again.
 
-## Update
+</details>
+
+<details>
+<summary><b>Update</b></summary>
 
 Run the same download and install commands again with the new file. It finds
 your existing install, updates it in place, and keeps your saved history.
-Check [CHANGELOG.md](CHANGELOG.md) to see what changed. If the checksum above
-does not match your download, get the file again.
+Check [CHANGELOG.md](CHANGELOG.md) to see what changed. If the checksum shown under
+"Install by hand" does not match your download, get the file again.
 
-## Remove
+</details>
 
-> [!CAUTION]
-> **🛑 DO NOT RUN NOW. Only when you want to remove StumpyWare. It puts `rpt.conf` back the way it was and keeps your saved history.**
->
-> ```
-> sudo bash install-connect-lookup.sh --uninstall
-> ```
-
-> [!CAUTION]
-> **🛑 DO NOT RUN NOW. Removes StumpyWare and also deletes your saved history.**
->
-> ```
-> sudo bash install-connect-lookup.sh --uninstall --delete-history
-> ```
-
-## What it changes on your node (and nothing else)
+<details>
+<summary><b>What it changes on your node (and nothing else)</b></summary>
 
 - Adds the page in `/var/www/html/connect-lookup/`
-- Adds eight small scripts in `/etc/asterisk/custom/`
-- Adds a background service, a daily cleanup job (deletes logs over 30 days old) and
+- Adds eleven small scripts in `/etc/asterisk/custom/`
+- Adds background services (`connect-lookup-live`, `-panel`, `-macro`, and the two who-is-keyed ones), a daily cleanup job (deletes logs over 30 days old) and
   a daily version check (reads the one-line `VERSION` file from this repository;
   nothing about your node is sent, and nothing is installed by it)
 - Adds a tiny folder in RAM, `/run/connect-lookup`, for the files that change every
@@ -664,12 +507,16 @@ does not match your download, get the file again.
 - Installs small standard packages only if missing: `curl`, `php-cli`, and on a brand-new node
   the web server and PHP (`apache2`, `libapache2-mod-php`). It says so on screen and asks nothing
   extra; it stops without changing anything if apt would upgrade or remove other software
-- Nothing else is installed: the rollback script above is a separate download you run yourself
+- Keeps saved copies of replaced files in `/var/backups/connect-lookup` on every update
+- Nothing else is installed: the rollback script is a separate download you run yourself
 
 It refuses to continue if your node already uses `connpgm`/`discpgm` for
 something else, or if it finds a hand-made StumpyWare it did not install.
 
-## Requirements
+</details>
+
+<details>
+<summary><b>Requirements</b></summary>
 
 An ASL3 node with Asterisk running, the Apache web server with PHP (added for you if missing), `sudo`, and internet access from the node
 ("Connected through" uses AllStarLink's public stats feed).
@@ -702,7 +549,10 @@ or error answer), and keeps the answers on the node so each callsign is asked
 once. Only the name and the town / state / country are kept; a street address
 is never used.
 
-## Good to know
+</details>
+
+<details>
+<summary><b>Good to know (more)</b></summary>
 
 - Anyone who can reach your node's web server can open the page, like your other
   node pages. It shows who connected, nothing private. Limit access with your
@@ -711,6 +561,8 @@ is never used.
 - Step-by-step instructions for beginners (copying the file from a PC, what each
   prompt means, troubleshooting) are in
   [docs/STEP-BY-STEP-GUIDE.txt](docs/STEP-BY-STEP-GUIDE.txt).
+
+</details>
 
 ## License
 
@@ -721,7 +573,7 @@ later version. It comes with NO WARRANTY. See the LICENSE file.
 > [!WARNING]
 > **⚠️ Use at your own risk. StumpyWare is provided "as is", with no warranty of any kind, as
 > the GPL-3.0 license says. The authors are not liable for any damage, loss or problem that
-> comes from installing or using it. Back up your node first** (the rollback script above, and
+> comes from installing or using it. Back up your node first** (the Back up step and the rollback helper above, and
 > the backup step in [docs/STEP-BY-STEP-GUIDE.txt](docs/STEP-BY-STEP-GUIDE.txt), help with that).
 
 StumpyWare works alongside AllScan (https://github.com/davidgsd/AllScan,
