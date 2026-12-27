@@ -154,7 +154,7 @@ curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connec
 ```
 
 Check the download is intact. It should print exactly this:
-`2908995cd7deb5f30b8352c209380e02a452b178968e7f7ece78816e31d449b1`
+`d2a79ec70062ec0707af37171dd43755e3473b594526b827f0834f19039db34c`
 
 ```
 sha256sum install-connect-lookup.sh
@@ -179,6 +179,20 @@ stations connect.
 You can read the whole script in any text editor before running it. It
 contains no passwords and nothing that belongs to anyone else's node; your
 node number is the only thing that is filled in.
+
+## New in 1.8
+
+- **Fixed (Favorites after the stats site upgrade):** the AllStarLink stats site was upgraded on 2026-12-26 and no longer sends the online status, so the green mark in Favorites was lost. Favorites now ask the new multi-node stats call once for all favorites (at most 4 questions a minute) and keep the # Links numbers filling. After any "slow down" (429) answer every question to the stats site pauses for 5 minutes. The red activity mark is gone from Favorites for good (the stats site reports too late; stations linked to your node already show keyed on the left).
+- **Changed:** clicking a node number in Favorites opens its page on www.allstarlink.org/stats.
+- **Changed (Quick actions, PC view only):** the title sits in a gold-outlined box centered under Favorites, Restart Asterisk (blue outline, hand pointer, asks "Are you sure?") on its left and EDIT MACROS (red outline) on its right. Macros are uniform-width pills in their own card, as many per row as fit, light blue under the mouse. With no macros only the top line shows. A closing line ends the Favorites list. Phone layout is unchanged.
+- **Fixed:** the right column of the page no longer jumps about 15 pixels sideways for half a second on every reload (the page measured the panel's scroll bar before the panel was styled).
+- **Fixed:** Clear history accepts what the Node column shows (for example 306894, 306894-E, KV4NI, KV4NI-W) and says what was cleared. A callsign that is not in the Node column is refused.
+- **Fixed:** Enter in the Node# box connects without touching favorites.
+- **Fixed:** the login the node's helper services use to talk to Asterisk is now picked more carefully: templates are skipped, `#include` files are followed, and a login with command rights (admin first) is preferred.
+- **Changed (safety):** Favorites changes are refused when the browser sends neither Origin nor Referer unless it says same-origin. rpt.conf is replaced safely with owner and mode kept, and a missing connpgm/discpgm line is put back. The two name-lookup jobs share one lock, the favorites file is backed up before any in-place rewrite, and the who-is-keyed socket timeout now follows the number of links.
+- **Proven:** fresh install and updates from 1.7.11, 1.7.19, 1.7.25 and 1.7.26 on practice machines (with and without AllScan present), and the page layout in a real Chromium on a practice machine. The earlier test builds of this code ran on a real node (Arduino UNO Q).
+- **Not proven:** an accepted Restart on a real node, anything on a node other than the test node, and accented letters in node names (still shown without accents, unchanged).
+- **Added / Taken away:** nothing else.
 
 ## New in 1.7.38
 

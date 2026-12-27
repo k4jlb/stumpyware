@@ -3,6 +3,19 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-27 (version 1.8)
+- **Fixed (Favorites after the stats site upgrade):** the AllStarLink stats site was upgraded on 2026-12-26 and no longer sends the online status, so the green mark in Favorites was lost. Favorites now ask the new multi-node stats call once for all favorites (at most 4 questions a minute) and keep the # Links numbers filling. After any "slow down" (429) answer every question to the stats site pauses for 5 minutes. The red activity mark is gone from Favorites for good (the stats site reports too late; stations linked to your node already show keyed on the left).
+- **Changed:** clicking a node number in Favorites opens its page on www.allstarlink.org/stats.
+- **Changed (Quick actions, PC view only):** the title sits in a gold-outlined box centered under Favorites, Restart Asterisk (blue outline, hand pointer, asks "Are you sure?") on its left and EDIT MACROS (red outline) on its right. Macros are uniform-width pills in their own card, as many per row as fit, light blue under the mouse. With no macros only the top line shows. A closing line ends the Favorites list. Phone layout is unchanged.
+- **Fixed:** the right column of the page no longer jumps about 15 pixels sideways for half a second on every reload (the page measured the panel's scroll bar before the panel was styled).
+- **Fixed:** Clear history accepts what the Node column shows (for example 306894, 306894-E, KV4NI, KV4NI-W) and says what was cleared. A callsign that is not in the Node column is refused.
+- **Fixed:** Enter in the Node# box connects without touching favorites.
+- **Fixed:** the login the node's helper services use to talk to Asterisk is now picked more carefully: templates are skipped, `#include` files are followed, and a login with command rights (admin first) is preferred.
+- **Changed (safety):** Favorites changes are refused when the browser sends neither Origin nor Referer unless it says same-origin. rpt.conf is replaced safely with owner and mode kept, and a missing connpgm/discpgm line is put back. The two name-lookup jobs share one lock, the favorites file is backed up before any in-place rewrite, and the who-is-keyed socket timeout now follows the number of links.
+- **Proven:** fresh install and updates from 1.7.11, 1.7.19, 1.7.25 and 1.7.26 on practice machines (with and without AllScan present), and the page layout in a real Chromium on a practice machine. The earlier test builds of this code ran on a real node (Arduino UNO Q).
+- **Not proven:** an accepted Restart on a real node, anything on a node other than the test node, and accented letters in node names (still shown without accents, unchanged).
+- **Added / Taken away:** nothing else.
+
 ## 2026-12-26 (version 1.7.38)
 - **Fixed:** a web, phone or EchoLink user could be named although somebody else was talking, for example when a hub played an announcement. If the node they are connected to runs StumpyWare and has announced them in the last hour, no name is guessed any more. When another station takes over from such a user, the right name now shows after about 1 second in testing (it was about 2.5 seconds).
 - **Changed:** Full control now works only in a browser where the switch password was typed, for 8 hours. Before, one person turning it on opened the controls to everybody who had the page.

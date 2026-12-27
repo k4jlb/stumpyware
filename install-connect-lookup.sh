@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.7.38"
+VERSION="1.8"
 KEYED_FEATURE=yes   # "who is keyed": set to no (and raise VERSION) to take it off every node that installs that version
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
@@ -56,7 +56,7 @@ DELALL=0
 DELHIST=0
 MODE=install
 CHANGED=0
-RPT_DONE=0
+RPT_DONE=0; RPT_NEED_C=1; RPT_NEED_D=1
 
 # ----------------------------------------------------------------------
 #  Small helpers
@@ -430,11 +430,11 @@ while true; do
       [[ $k =~ ^[0-9]+$ ]] || k=0
       wt=3600; [ $k -ge 2 ] && wt=21600; [ $k -ge 3 ] && wt=86400
       if [[ $m =~ ^[0-9]+$ ]] && [ $((now - m)) -lt $wt ]; then continue; fi
-      m429=$(stat -c %Y $R/stats-429 2>/dev/null) || m429=0; [ $((now - m429)) -lt 60 ] && break   # 1.7.27: the stats site said "slow down" a moment ago
+      m429=$(stat -c %Y $R/stats-429 2>/dev/null) || m429=0; [ $((now - m429)) -lt 300 ] && break   # 1.7.27: the stats site said "slow down" a moment ago; 1.7.39: now 5 minutes for every kind of question
       [ $NA -ge 5 ] && break
       /usr/bin/php /etc/asterisk/custom/topology.php --slot; [ $? = 1 ] && break   # 1.7.34: out of questions for this minute; asked again on a later pass
       NA=$((NA + 1)); sleep 1
-      r=$(curl -s -m 8 -A ConnectLookup/1 -H "Accept: application/json" -w '\n%{http_code}' "https://stats.allstarlink.org/api/stats/$n")
+      r=$(curl -s -m 8 --compressed -A ConnectLookup/1 -H "Accept: application/json" -w '\n%{http_code}' "https://stats.allstarlink.org/api/stats/$n")
       hc=${r##*$'\n'}; res=NONE; c=
       [ "$hc" = 429 ] && { : > $R/stats-429 2>/dev/null; break; }   # 1.7.27: one pause of 60 s for everything that asks the stats site; this node is asked again later
       if [ "$hc" = 200 ]; then res=$(printf '%s' "${r%$'\n'*}" | /usr/bin/php -r "$ASJ" "$n" 2>/dev/null)
@@ -462,12 +462,12 @@ while true; do
         echo "$n $now $((k + 1))" >> $D/aslmiss.txt
       fi
     done
-    # 1.7.8: keep a copy of the name lists on the card (only when they changed and are not shorter than the copy)
+    # 1.7.8: keep a copy of the name lists on the card (only when they changed and are not shorter than the copy); 1.7.39: written to a .tmp file first, then renamed, so a power cut cannot leave a half-written list
     PC=/var/lib/connect-lookup/names
     if [ -d $PC ] && [ -w $PC ]; then for f in elnames.txt aslnames.txt people.txt peopleloc.txt; do
-      [ -s $D/$f ] && ! cmp -s $D/$f $PC/$f 2>/dev/null && [ "$(wc -l < $D/$f)" -ge "$(wc -l < $PC/$f 2>/dev/null || echo 0)" ] && cp -p $D/$f $PC/$f 2>/dev/null
+      [ -s $D/$f ] && ! cmp -s $D/$f $PC/$f 2>/dev/null && [ "$(wc -l < $D/$f)" -ge "$(wc -l < $PC/$f 2>/dev/null || echo 0)" ] && cp -p $D/$f $PC/$f.tmp 2>/dev/null && mv -f $PC/$f.tmp $PC/$f 2>/dev/null
     done; fi
- ) 9>$D/el.lock </dev/null >/dev/null 2>&1 &
+ ) 9>$D/names.lock </dev/null >/dev/null 2>&1 &
   fi
   if [ $((now - LASTP)) -ge 3600 ] && [ -f $D/direct-starts.txt ]; then LASTP=$now; awk -v c=$((now - 259200)) '$2 >= c' $D/direct-starts.txt > $D/direct-starts.tmp && mv -f $D/direct-starts.tmp $D/direct-starts.txt; fi
   if [ $((now - LASTN)) -ge 60 ]; then LASTN=$now; /usr/bin/flock -n $D/names.lock /etc/asterisk/custom/names.sh >/dev/null 2>&1 & fi
@@ -935,10 +935,10 @@ for n in $( { printf '%s\n' "$BASEN"; printf '%s\n' "$FAVONLY"; } | awk 'NF && !
     if [ $inc = 0 ]; then echo "$b $now $((nk + 1))"; else echo "$b $((now - nw + 3600)) $nk"; fi >> $D/peoplemiss.txt
   fi
 done
-# 1.7.8: keep a copy of the name lists on the card (only when they changed and are not shorter than the copy)
+# 1.7.8: keep a copy of the name lists on the card (only when they changed and are not shorter than the copy); 1.7.39: written to a .tmp file first, then renamed, so a power cut cannot leave a half-written list
 PC=/var/lib/connect-lookup/names
 if [ -d $PC ] && [ -w $PC ]; then for f in elnames.txt aslnames.txt people.txt peopleloc.txt; do
-  [ -s $D/$f ] && ! cmp -s $D/$f $PC/$f 2>/dev/null && [ "$(wc -l < $D/$f)" -ge "$(wc -l < $PC/$f 2>/dev/null || echo 0)" ] && cp -p $D/$f $PC/$f 2>/dev/null
+  [ -s $D/$f ] && ! cmp -s $D/$f $PC/$f 2>/dev/null && [ "$(wc -l < $D/$f)" -ge "$(wc -l < $PC/$f 2>/dev/null || echo 0)" ] && cp -p $D/$f $PC/$f.tmp 2>/dev/null && mv -f $PC/$f.tmp $PC/$f 2>/dev/null
 done; fi
 CL_EOF_NAMES
 }
@@ -996,7 +996,7 @@ function topo_slot(): bool {
     $R = dirname($CACHE);
     clearstatcache();
     // either side's refusal pauses both (fstats-pause is the page's mark, stats-429 is ours)
-    foreach (["$R/stats-429", getenv('CL_FSPAUSE') ?: '/run/connect-lookup-panel/fstats-pause'] as $p) if (time() - (int)@filemtime($p) < 60) return false;
+    foreach (["$R/stats-429", getenv('CL_FSPAUSE') ?: '/run/connect-lookup-panel/fstats-pause'] as $p) if (time() - (int)@filemtime($p) < 300) return false;   // 1.7.39: 5 minutes
     return stats_slot("$R/asks-topo", stats_rate(1));
 }
 // live.sh asks this before each of its own lookups, so they come out of the same limit: exit code 0 = go ahead
@@ -1096,7 +1096,7 @@ function get_stats1(string $node, int $ttl): ?array {
     // 1.7.27: when the stats site has said "slow down" (429), nothing on this node asks it for 60 seconds (one pause, instead of trying again every 45 seconds); the older good answer is used meanwhile
     $p429 = dirname($CACHE) . '/stats-429';
     clearstatcache(true, $p429);
-    if (time() - (int)@filemtime($p429) < 60) return is_array($c) && !empty($c['ok']) ? $c : null;
+    if (time() - (int)@filemtime($p429) < 300) return is_array($c) && !empty($c['ok']) ? $c : null;
     if ($fetches >= $MAX_FETCH) return is_array($c) && !empty($c['ok']) ? $c : null;  // out of budget: use older answer if any
     if (!topo_slot()) return is_array($c) && !empty($c['ok']) ? $c : null;            // 1.7.34: out of questions for this minute
     if ($fetches > 0) usleep($PAUSE_US);
@@ -1109,7 +1109,7 @@ function get_stats1(string $node, int $ttl): ?array {
     $code = 0; $body = '';
     for ($try = 0; $try < 2; $try++) {
         $t1 = microtime(true);
-        $cmd = 'curl -s -m ' . ($t12 ? 8 : 6) . ($t12 ? ' --tls-max 1.2' : '') . ' -A ConnectLookup/1 -H "Accept: application/json" -w "\n%{http_code}" '
+        $cmd = 'curl -s -m ' . ($t12 ? 8 : 6) . ($t12 ? ' --tls-max 1.2' : '') . ' --compressed -A ConnectLookup/1 -H "Accept: application/json" -w "\n%{http_code}" '
              . escapeshellarg($BASE . rawurlencode($node)) . ' 2>/dev/null';
         $raw = (string)shell_exec($cmd);
         $i = strrpos($raw, "\n");
@@ -1558,26 +1558,83 @@ def page_open():
 
 
 def ami_login():
-    """(host, port, user, secret) from manager.conf, or None."""
-    section, host, port = None, "127.0.0.1", 5038
-    with open("/etc/asterisk/manager.conf", errors="replace") as f:
-        for line in f:
+    """(host, port, user, secret) from manager.conf (and its #include files), or None.
+    1.8: skips templates ([name](!)), follows #include and template inheritance, and prefers a login that may run
+    commands (admin first); if none lists such rights it falls back to the first login with a secret, as before."""
+    import glob, os
+    host, port = "127.0.0.1", 5038
+    secs, order, state = {}, [], {"sec": None}
+
+    def read(path, depth):
+        try:
+            with open(path, errors="replace") as f:
+                lines = f.read().splitlines()
+        except OSError:
+            return
+        for line in lines:
             line = line.split(";")[0].strip()
-            m = re.match(r"\[(\w[\w-]*)\]", line)
+            if line.startswith("#"):
+                m = re.match(r"#(?:try)?include\s+(.+)$", line)
+                if m and depth < 4:
+                    arg = m.group(1).strip().strip('"<>')
+                    if not os.path.isabs(arg):
+                        arg = os.path.join("/etc/asterisk", arg)
+                    for p in sorted(glob.glob(arg)):
+                        read(p, depth + 1)
+                continue
+            m = re.match(r"\[([^\]]+)\]\s*(?:\(([^)]*)\))?", line)
             if m:
-                section = m.group(1)
+                name, mods = m.group(1).strip(), (m.group(2) or "")
+                s = secs.get(name)
+                if s is None:
+                    s = secs[name] = {"tmpl": False, "uses": [], "v": {}}
+                    order.append(name)
+                for t in [x.strip() for x in mods.split(",") if x.strip()]:
+                    if t == "!":
+                        s["tmpl"] = True
+                    elif t != "+":
+                        s["uses"].append(t)
+                state["sec"] = name
                 continue
             key, eq, value = line.partition("=")
-            key, value = key.strip(), value.lstrip(">").strip()
-            if not eq:
+            if not eq or state["sec"] is None:
                 continue
-            if section == "general" and key == "port" and value.isdigit():
-                port = int(value)
-            elif section == "general" and key == "bindaddr" and value not in ("", "0.0.0.0", "::"):
-                host = value
-            elif section and section != "general" and key == "secret":
-                return host, port, section, value
-    return None
+            key, value = key.strip().lower(), value.lstrip(">").strip()
+            secs[state["sec"]]["v"][key] = value
+
+    read("/etc/asterisk/manager.conf", 0)
+
+    def val(name, key, depth=0):
+        s = secs.get(name)
+        if s is None or depth > 5:
+            return ""
+        if key in s["v"]:
+            return s["v"][key]
+        for t in reversed(s["uses"]):
+            r = val(t, key, depth + 1)
+            if r:
+                return r
+        return ""
+
+    g = secs.get("general", {"v": {}})["v"]
+    if g.get("port", "").isdigit():
+        port = int(g["port"])
+    if g.get("bindaddr", "") not in ("", "0.0.0.0", "::"):
+        host = g["bindaddr"]
+    cands = []
+    for i, name in enumerate(order):
+        if name == "general" or secs[name]["tmpl"]:
+            continue
+        sec = val(name, "secret")
+        if not sec:
+            continue
+        rights = [x.strip().lower() for x in val(name, "write").split(",")]
+        ok = "all" in rights or "command" in rights
+        cands.append((0 if ok else 1, 0 if name == "admin" else 1, i, name, sec))
+    if not cands:
+        return None
+    best = sorted(cands)[0]
+    return host, port, best[3], best[4]
 
 
 class Ami:
@@ -1982,6 +2039,7 @@ def new_over(st, now):
 def main():
     sock = socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(0x0003))
     sock.settimeout(0.2)
+    to_now = 0.2                      # the wait of one recvfrom; follows the link state below (1.7.39: it used to be set only right after links.clear(), so it was always 0.2)
     try:
         udp_only(sock)
     except OSError as e:
@@ -2041,6 +2099,10 @@ def main():
         looked = now - last_look >= (0.02 if links else 0.2)
         if looked:
             last_look = now
+            want = 0.05 if links else 0.2      # a short wait while there are links to watch, the long one while there are none
+            if want != to_now:
+                sock.settimeout(want)
+                to_now = want
             state = switched_on()
             if state != on:
                 on = state
@@ -2059,7 +2121,8 @@ def main():
                             sock.recvfrom(4096)
                     except OSError:
                         pass
-                    sock.settimeout(0.05 if links else 0.2)
+                    sock.settimeout(0.2)
+                    to_now = 0.2
         if not on:
             time.sleep(0.5)
             continue
@@ -2557,25 +2620,83 @@ def log(*a):
 
 
 def ami_login():
-    section, host, port = None, "127.0.0.1", 5038
-    with open("/etc/asterisk/manager.conf", errors="replace") as f:
-        for line in f:
+    """(host, port, user, secret) from manager.conf (and its #include files), or None.
+    1.8: skips templates ([name](!)), follows #include and template inheritance, and prefers a login that may run
+    commands (admin first); if none lists such rights it falls back to the first login with a secret, as before."""
+    import glob, os
+    host, port = "127.0.0.1", 5038
+    secs, order, state = {}, [], {"sec": None}
+
+    def read(path, depth):
+        try:
+            with open(path, errors="replace") as f:
+                lines = f.read().splitlines()
+        except OSError:
+            return
+        for line in lines:
             line = line.split(";")[0].strip()
-            m = re.match(r"\[(\w[\w-]*)\]", line)
+            if line.startswith("#"):
+                m = re.match(r"#(?:try)?include\s+(.+)$", line)
+                if m and depth < 4:
+                    arg = m.group(1).strip().strip('"<>')
+                    if not os.path.isabs(arg):
+                        arg = os.path.join("/etc/asterisk", arg)
+                    for p in sorted(glob.glob(arg)):
+                        read(p, depth + 1)
+                continue
+            m = re.match(r"\[([^\]]+)\]\s*(?:\(([^)]*)\))?", line)
             if m:
-                section = m.group(1)
+                name, mods = m.group(1).strip(), (m.group(2) or "")
+                s = secs.get(name)
+                if s is None:
+                    s = secs[name] = {"tmpl": False, "uses": [], "v": {}}
+                    order.append(name)
+                for t in [x.strip() for x in mods.split(",") if x.strip()]:
+                    if t == "!":
+                        s["tmpl"] = True
+                    elif t != "+":
+                        s["uses"].append(t)
+                state["sec"] = name
                 continue
             key, eq, value = line.partition("=")
-            key, value = key.strip(), value.lstrip(">").strip()
-            if not eq:
+            if not eq or state["sec"] is None:
                 continue
-            if section == "general" and key == "port" and value.isdigit():
-                port = int(value)
-            elif section == "general" and key == "bindaddr" and value not in ("", "0.0.0.0", "::"):
-                host = value
-            elif section and section != "general" and key == "secret":
-                return host, port, section, value
-    return None
+            key, value = key.strip().lower(), value.lstrip(">").strip()
+            secs[state["sec"]]["v"][key] = value
+
+    read("/etc/asterisk/manager.conf", 0)
+
+    def val(name, key, depth=0):
+        s = secs.get(name)
+        if s is None or depth > 5:
+            return ""
+        if key in s["v"]:
+            return s["v"][key]
+        for t in reversed(s["uses"]):
+            r = val(t, key, depth + 1)
+            if r:
+                return r
+        return ""
+
+    g = secs.get("general", {"v": {}})["v"]
+    if g.get("port", "").isdigit():
+        port = int(g["port"])
+    if g.get("bindaddr", "") not in ("", "0.0.0.0", "::"):
+        host = g["bindaddr"]
+    cands = []
+    for i, name in enumerate(order):
+        if name == "general" or secs[name]["tmpl"]:
+            continue
+        sec = val(name, "secret")
+        if not sec:
+            continue
+        rights = [x.strip().lower() for x in val(name, "write").split(",")]
+        ok = "all" in rights or "command" in rights
+        cands.append((0 if ok else 1, 0 if name == "admin" else 1, i, name, sec))
+    if not cands:
+        return None
+    best = sorted(cands)[0]
+    return host, port, best[3], best[4]
 
 
 def cli(command):
@@ -2959,25 +3080,83 @@ FAST, IDLE = 0.2, 3.0
 
 
 def ami_login():
-    section, host, port = None, "127.0.0.1", 5038
-    with open("/etc/asterisk/manager.conf", errors="replace") as f:
-        for line in f:
+    """(host, port, user, secret) from manager.conf (and its #include files), or None.
+    1.8: skips templates ([name](!)), follows #include and template inheritance, and prefers a login that may run
+    commands (admin first); if none lists such rights it falls back to the first login with a secret, as before."""
+    import glob, os
+    host, port = "127.0.0.1", 5038
+    secs, order, state = {}, [], {"sec": None}
+
+    def read(path, depth):
+        try:
+            with open(path, errors="replace") as f:
+                lines = f.read().splitlines()
+        except OSError:
+            return
+        for line in lines:
             line = line.split(";")[0].strip()
-            m = re.match(r"\[(\w[\w-]*)\]", line)
+            if line.startswith("#"):
+                m = re.match(r"#(?:try)?include\s+(.+)$", line)
+                if m and depth < 4:
+                    arg = m.group(1).strip().strip('"<>')
+                    if not os.path.isabs(arg):
+                        arg = os.path.join("/etc/asterisk", arg)
+                    for p in sorted(glob.glob(arg)):
+                        read(p, depth + 1)
+                continue
+            m = re.match(r"\[([^\]]+)\]\s*(?:\(([^)]*)\))?", line)
             if m:
-                section = m.group(1)
+                name, mods = m.group(1).strip(), (m.group(2) or "")
+                s = secs.get(name)
+                if s is None:
+                    s = secs[name] = {"tmpl": False, "uses": [], "v": {}}
+                    order.append(name)
+                for t in [x.strip() for x in mods.split(",") if x.strip()]:
+                    if t == "!":
+                        s["tmpl"] = True
+                    elif t != "+":
+                        s["uses"].append(t)
+                state["sec"] = name
                 continue
             key, eq, value = line.partition("=")
-            key, value = key.strip(), value.lstrip(">").strip()
-            if not eq:
+            if not eq or state["sec"] is None:
                 continue
-            if section == "general" and key == "port" and value.isdigit():
-                port = int(value)
-            elif section == "general" and key == "bindaddr" and value not in ("", "0.0.0.0", "::"):
-                host = value
-            elif section and section != "general" and key == "secret":
-                return host, port, section, value
-    return None
+            key, value = key.strip().lower(), value.lstrip(">").strip()
+            secs[state["sec"]]["v"][key] = value
+
+    read("/etc/asterisk/manager.conf", 0)
+
+    def val(name, key, depth=0):
+        s = secs.get(name)
+        if s is None or depth > 5:
+            return ""
+        if key in s["v"]:
+            return s["v"][key]
+        for t in reversed(s["uses"]):
+            r = val(t, key, depth + 1)
+            if r:
+                return r
+        return ""
+
+    g = secs.get("general", {"v": {}})["v"]
+    if g.get("port", "").isdigit():
+        port = int(g["port"])
+    if g.get("bindaddr", "") not in ("", "0.0.0.0", "::"):
+        host = g["bindaddr"]
+    cands = []
+    for i, name in enumerate(order):
+        if name == "general" or secs[name]["tmpl"]:
+            continue
+        sec = val(name, "secret")
+        if not sec:
+            continue
+        rights = [x.strip().lower() for x in val(name, "write").split(",")]
+        ok = "all" in rights or "command" in rights
+        cands.append((0 if ok else 1, 0 if name == "admin" else 1, i, name, sec))
+    if not cands:
+        return None
+    best = sorted(cands)[0]
+    return host, port, best[3], best[4]
 
 
 def files_from(text, previous_links):
@@ -4315,6 +4494,10 @@ body.wp #panel{display:flex;flex-direction:column;position:sticky;top:16px;heigh
 #permMsg{color:#e0b45f;font-size:12px}
 #permMsg:empty{display:none}
 #panelf{flex:1;width:100%;border:0;background:#111}
+/* 1.8: the panel is hidden until the page has dressed it (its own plain look flashed for a moment on every refresh, with the lists far to the right, then jumped into place) */
+#panelf.cl-hold{opacity:0}
+/* 1.8: the page's own vertical scrollbar space is kept from the first paint, so the page no longer loads about 1/8 inch too far right and slides back when the lists fill and the scrollbar appears */
+html{scrollbar-gutter:stable}
 @media (min-width:1500px){body.wp #wrap{grid-template-columns:minmax(0,1fr) minmax(380px,min(38%,760px))}body.wp #main table{max-width:none}#nowBody td:nth-child(3),#histBody td:nth-child(6){min-width:15em}}  /* 1.7.12: on wide windows (24, 27, 32 inch screens) the left tables run out to the edge of the left side (no 1100 px limit) and the panel stops growing at 760 px, so names stay on one line */
 @media (max-width:1100px){body.wp #wrap{grid-template-columns:1fr}body.wp #panel{position:static;height:85vh}}
 .opt{margin:10px 0 0;font-size:13px;color:#aaa}
@@ -4717,7 +4900,7 @@ body.day #cl-cpu{color:#1b1b1b}
 <?php if ($PANEL !== null): $pe = htmlspecialchars($PANEL, ENT_QUOTES); ?>
 <aside id="panel">
 <div id="panelbar"><button type="button" id="permBtn" hidden></button><form id="permForm" hidden><input type="password" id="permPw" placeholder="Switch password" autocomplete="off" maxlength="200"><button type="submit">OK</button><button type="button" id="permCancel">Cancel</button></form><span id="permMsg"></span><span id="blkrow" hidden><button type="button" id="blkAdd" title="Block the node typed in the Node# box">Block</button><button type="button" id="blkDel" title="Show the blocked nodes; click one to unblock it">Unblock &#9662;</button><span class="blksep"></span><button type="button" id="blkStop" title="Stop all incoming connections to this node (until you press Allow incoming)">Stop incoming</button><button type="button" id="blkAllow" title="Allow incoming connections to this node again">Allow incoming</button><div id="blkPop" hidden role="dialog" aria-label="Blocked nodes"></div></span><button type="button" id="panelReload">Reload</button></div>
-<iframe id="panelf" title="connect panel" src="<?php echo $pe; ?>"></iframe>
+<iframe id="panelf" class="cl-hold" title="connect panel" src="<?php echo $pe; ?>"></iframe>
 </aside>
 <?php endif; ?>
 </div>
@@ -4764,7 +4947,7 @@ function nodeCell(tr, s){
     td.appendChild(a);
   } else if (/^[0-9]+$/.test(n) && !/^3[0-9]{6}$/.test(n)) {
     var b = document.createElement('a');
-    b.href = 'https://stats.allstarlink.org/stats/' + encodeURIComponent(n) + '/networkMap';
+    b.href = 'https://www.allstarlink.org/stats/' + encodeURIComponent(n);
     b.target = '_blank';
     b.rel = 'noopener noreferrer';
     b.className = 'nl';
@@ -5011,7 +5194,7 @@ function relabel(full){
   } catch (e) {}
 }
 // 1.7.20-rc2: the panel's top bar is as wide as the panel's cards: the width of the panel's own scroll bar (Windows draws a wide one) is taken off its right side
-function syncBar(){ try { ['nscroll', 'hscroll'].forEach(function (id) { var e = $(id); if (e && !e.__sh) { e.__sh = 1; e.addEventListener('scroll', function () { e.classList.toggle('sc', e.scrollTop > 0); }, { passive: true }); } }); } catch (e) {} try { var ns = $('nscroll'); if (ns) { var sw = ns.offsetWidth - ns.clientWidth; if (sw >= 0 && sw < 40) ns.style.setProperty('--sbw', sw + 'px'); } } catch (e) {} try { var f = $('panelf'), pb = $('panelbar'); if (!f || !pb || !f.contentDocument || !f.contentDocument.documentElement) return; var sb = Math.max(0, f.clientWidth - f.contentDocument.documentElement.clientWidth); if (window.matchMedia && window.matchMedia('(max-width:700px)').matches) sb = 0; var v = sb + 'px'; if (pb.style.marginRight !== v) pb.style.marginRight = v; var pn = $('panel'); if (pn) { var nv = sb ? '-' + v : ''; if (pn.style.marginRight !== nv) pn.style.marginRight = nv; var hv = ''; if (getComputedStyle(pn).position === 'sticky') { var tp = Math.max(16, pn.getBoundingClientRect().top); hv = Math.max(420, window.innerHeight - tp - 16) + 'px'; } if (pn.style.height !== hv) pn.style.height = hv; } } catch (e) {} }
+function syncBar(){ try { ['nscroll', 'hscroll'].forEach(function (id) { var e = $(id); if (e && !e.__sh) { e.__sh = 1; e.addEventListener('scroll', function () { e.classList.toggle('sc', e.scrollTop > 0); }, { passive: true }); } }); } catch (e) {} try { var ns = $('nscroll'); if (ns) { var sw = ns.offsetWidth - ns.clientWidth; if (sw >= 0 && sw < 40) ns.style.setProperty('--sbw', sw + 'px'); } } catch (e) {} try { var f = $('panelf'), pb = $('panelbar'); if (!f || !pb || !f.contentDocument || !f.contentDocument.documentElement) return; if (!f.contentDocument.getElementById('cl-panel-css') && !f.contentDocument.documentElement.hasAttribute('data-cl-sbok')) return; /* 1.8: not measured while the panel still has its plain look (its own page scroll bar then made the whole panel jump 15 px right and back on every reload) */ var sb = Math.max(0, f.clientWidth - f.contentDocument.documentElement.clientWidth); if (window.matchMedia && window.matchMedia('(max-width:700px)').matches) sb = 0; var v = sb + 'px'; if (pb.style.marginRight !== v) pb.style.marginRight = v; var pn = $('panel'); if (pn) { var nv = sb ? '-' + v : ''; if (pn.style.marginRight !== nv) pn.style.marginRight = nv; var hv = ''; if (getComputedStyle(pn).position === 'sticky') { var tp = Math.max(16, pn.getBoundingClientRect().top); hv = Math.max(420, window.innerHeight - tp - 16) + 'px'; } if (pn.style.height !== hv) pn.style.height = hv; } } catch (e) {} }
 window.addEventListener('resize', syncBar); window.addEventListener('scroll', syncBar, {passive: true}); setInterval(syncBar, 1500); (function(){ var f = document.getElementById('panelf'); if (f) f.addEventListener('load', function(){ syncBar(); setTimeout(syncBar, 600); }); })();
 var wlTimer = 0;
 window.addEventListener('resize', function(){ if (wlTimer) return; wlTimer = setTimeout(function(){ wlTimer = 0; if (!document.hidden) relabel(true); }, 150); });
@@ -5115,7 +5298,7 @@ function poll(){
 (function(){ var b = $('behindBox'); b.checked = BEHIND; b.addEventListener('change', function(){ var v = b.checked; whoBusy++; BEHIND = v; applyKeyed(); fetch('?who=' + (v ? 1 : 0), {method:'POST', cache:'no-store', headers:{'X-CL-Who':'1'}}).then(function(r){ return r.json(); }).then(function(j){ if (!j.ok) throw 0; }).catch(function(){ BEHIND = !v; b.checked = !v; applyKeyed(); }).then(function(){ whoBusy--; }); }); })();
 (function(){
   var r = $('panelReload'), f = $('panelf');
-  if (r && f) r.addEventListener('click', function(){ f.src = f.getAttribute('src'); });
+  if (r && f) r.addEventListener('click', function(){ f.classList.add('cl-hold'); f.src = f.getAttribute('src'); });
   if (!f) return;
   function esc(t){ return t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
   var rx = PANELWORDS.map(function(w){ return [new RegExp(esc(w[0]), 'gi'), w[1]]; });
@@ -5344,7 +5527,9 @@ function poll(){
         } } catch (e) {} } catch (e) {}
     if (rx.length || PANELREMOVE.length || pfn) { swap(d); strip(d); extra(d); if (!d.documentElement.getAttribute('data-cl-w')) { d.documentElement.setAttribute('data-cl-w', '1'); try { new MutationObserver(function(){ swap(d); strip(d); extra(d); }).observe(d.documentElement, {childList:true, subtree:true, characterData:true}); } catch (e) {} } }
   }
-  if (PANELCSS || rx.length || PANELREMOVE.length || pfn) { setInterval(dTick, 100); f.addEventListener('load', function(){ dMark(); dress(); }); }
+  function reveal(){ f.classList.remove('cl-hold'); }
+  setTimeout(reveal, 3000);   // never stays hidden, whatever happens
+  if (PANELCSS || rx.length || PANELREMOVE.length || pfn) { setInterval(dTick, 100); f.addEventListener('load', function(){ dMark(); dress(); setTimeout(reveal, 250); }); } else reveal();
 })();
 // 1.7.4: the small icon beside the outline choice switches the page (and the panel) between a black and a white background; each browser remembers its choice
 (function(){
@@ -5437,9 +5622,28 @@ function poll(){
     var v = inp.value.trim();
     if (!v) { say('Type All, or a node number.'); return; }
     var nodes, what;
+    // 1.8: type what the Node column shows: 306894-E or just 306894 (an EchoLink station, logged as 3306894), 3306894, a web name like KV4NI-W or KV4NI, or any node number.
+    // Only exact matches with a name or number that is really in the Node column of the list below are cleared (a callsign from the Callsign column alone is still refused).
     if (v.toLowerCase() === 'all') { nodes = ['All']; what = 'the whole 24-hour history'; }
-    else if (/^[0-9]{1,7}$/.test(v)) { nodes = [v]; what = 'the history of node ' + v; }
-    else { say('Only All or a node number works here, not a callsign or name. Nothing was cleared.'); return; }
+    else {
+      var toks = {}, cells = document.querySelectorAll('#histBody tr td:nth-child(4)');
+      Array.prototype.forEach.call(cells, function(c){
+        var t = (c.textContent || '').replace(/[\u2060\s]/g, ''), mm = t.match(/^(.+?)-([EW])$/);
+        var tok = mm ? (mm[2] === 'E' ? '3' + mm[1] : mm[1]) : t;
+        if (tok) toks[tok.toLowerCase()] = tok;
+      });
+      var m1 = v.match(/^([0-9A-Za-z\/]+?)(?:-([EeWw]))?$/), base = m1 ? m1[1] : '', sf = m1 && m1[2] ? m1[2].toUpperCase() : '', tok2 = '', pad = function(x){ return ('000000' + x).slice(-6); };
+      if (base && sf === 'E' && /^[0-9]{1,6}$/.test(base)) { tok2 = '3' + pad(base); what = 'the history of EchoLink station ' + base + '-E (logged as node ' + tok2 + ')'; }
+      else if (base && sf === 'W' && /[A-Za-z]/.test(base) && toks[base.toLowerCase()]) { tok2 = toks[base.toLowerCase()]; what = 'the history of ' + tok2 + '-W'; }
+      else if (base && !sf && /^[0-9]{1,7}$/.test(base)) {
+        if (toks[base]) { tok2 = base; what = 'the history of node ' + base; }
+        else if (base.length <= 6 && toks['3' + pad(base)]) { tok2 = '3' + pad(base); what = 'the history of EchoLink station ' + base + '-E (logged as node ' + tok2 + ')'; }
+        else { tok2 = base; what = 'the history of node ' + base; }
+      }
+      else if (base && !sf && /[A-Za-z]/.test(base) && toks[base.toLowerCase()]) { tok2 = toks[base.toLowerCase()]; what = 'the history of ' + tok2 + ' (shown as ' + tok2 + '-W)'; }
+      if (!tok2) { say('Only All, or a name or number shown in the Node column of the list below (like 306894-E, KV4NI-W or 684972) works here, not a callsign or name from other columns. Nothing was cleared.'); return; }
+      nodes = [tok2];
+    }
     pend = nodes;
     q.textContent = 'Are you sure? This clears ' + what + (nodes[0] === 'All' ? ' (stations connected right now stay listed).' : ' (if it is connected right now, it stays listed).');
     say(''); ask.hidden = true; sure.hidden = false;
@@ -5601,7 +5805,7 @@ function poll(){
     return fetch('?perm=1', o).then(function(r){ return r.json(); });
   }
   function load(){ call().then(show).catch(function(){}); }
-  function reloadPanel(){ var f = $('panelf'); if (f) f.src = f.getAttribute('src'); }
+  function reloadPanel(){ var f = $('panelf'); if (f) { f.classList.add('cl-hold'); setTimeout(function(){ f.classList.remove('cl-hold'); }, 3000); f.src = f.getAttribute('src'); } }
   function send(pwd){
     if (!st) return;
     var b = { mode: st.full ? 'ro' : 'full' };
@@ -6012,6 +6216,40 @@ html[data-cl-cls]:not([data-cl-day]) input[type=button],html[data-cl-cls]:not([d
 html[data-cl-cls]:not([data-cl-day]) a.menu{background:#111 !important;border-color:#2a2a2a !important}
 html[data-cl-cls]:not([data-cl-day]) #nodeForm fieldset,html[data-cl-cls]:not([data-cl-day]) body #cl-mac,html[data-cl-cls]:not([data-cl-day]):not([data-cl-ph]) body #cl-mac{border-color:#2a2a2a !important}
 html[data-cl-cls]:not([data-cl-day]) #cl-botrow a.cl-mac-edit,html[data-cl-cls]:not([data-cl-day]) #cl-mac button.cl-mb{background:#222 !important;border-color:#333 !important;color:#e6e6e6 !important}
+/* 1.8: Quick actions (PC). The title and the red-outlined EDIT MACROS button sit centered in the gap under Favorites; the macro buttons are small pills, centered, in their own card below it (it grows taller when many wrap), with Restart Asterisk on its own line. The Favorites box is moved up under the connect buttons (thin gap). The phone keeps its layout. */
+html:not([data-cl-ph]) body>h2:has(+ #cl-favscroll),html:not([data-cl-ph]) body>h2:has(+ table.favs){margin-top:5px !important}
+/* 1.8: a clear closing line under the end of the Favorites list, above the Restart / title / EDIT MACROS row */
+html:not([data-cl-ph]) body>#cl-favscroll{border-bottom:2px solid #3b5068 !important}
+html[data-cl-day]:not([data-cl-ph]) body>#cl-favscroll{border-bottom:2px solid #8fa1b6 !important}
+html:not([data-cl-ph]) body #cl-mac#cl-mac{display:block !important;background:none !important;border:0 !important;padding:0 !important;margin:0 0 8px !important;width:100% !important;height:auto !important;overflow:visible !important;box-sizing:border-box}
+html:not([data-cl-ph]) #cl-mac#cl-mac .cl-mac-lab{display:flex !important;flex:none;align-items:center;justify-content:center;gap:14px !important;margin:9px 0 !important}
+html:not([data-cl-ph]) #cl-mac#cl-mac .cl-mac-ttl{font:500 12px Verdana,Arial,Helvetica,sans-serif !important;color:#8a97a8 !important;border:1px solid #6b5420;background:#171309;border-radius:8px;padding:3px 16px;white-space:nowrap}
+html[data-cl-day]:not([data-cl-ph]) #cl-mac#cl-mac .cl-mac-ttl{color:#5f6b7a !important;border-color:#d9b25c;background:#fff6dd}
+html:not([data-cl-ph]) #cl-mac#cl-mac .cl-mac-edrow{display:none !important}
+html:not([data-cl-ph]) #cl-mac#cl-mac a.cl-mac-edit{display:inline-block !important;margin:0 !important;border:2px solid #b4565a !important;border-radius:999px !important;padding:1px 12px !important;font:600 11px/13.75px Verdana,Arial,Helvetica,sans-serif !important;letter-spacing:.03em;background:transparent !important;color:#d3d8df !important;white-space:nowrap;text-decoration:none}
+html[data-cl-day]:not([data-cl-ph]) #cl-mac#cl-mac a.cl-mac-edit{border-color:#b94a4e !important;color:#1b1b1b !important}
+html:not([data-cl-ph]) #cl-mac#cl-mac a.cl-mac-edit.off{border-color:#8a4a4c !important;color:#777 !important}
+html:not([data-cl-ph]) #cl-mac#cl-mac .cl-mac-card{display:flex;flex-direction:column;align-items:stretch;border:1px solid var(--cl-line);border-radius:12px;background:var(--cl-card);padding:10px 14px}
+html:not([data-cl-ph]) #cl-mac#cl-mac .cl-mac-row{order:1;display:flex;flex:none !important;flex-wrap:wrap;justify-content:center !important;gap:6px 8px !important;margin:0 !important}
+html:not([data-cl-ph]) #cl-mac#cl-mac button.cl-mb{padding:2px 8px !important;font:13px/16px Verdana,Arial,Helvetica,sans-serif !important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center}
+html:not([data-cl-ph]) #cl-mac#cl-mac #cl-botrow{display:inline-flex !important;align-items:center;margin:0 !important;padding:0;border:0}
+html:not([data-cl-ph]) #cl-mac#cl-mac #astrestart{margin:0 !important;border:2px solid #5b88bd !important;border-radius:999px !important;padding:1px 12px !important;cursor:pointer !important;transition:background-color .25s ease}
+html:not([data-cl-ph]) #cl-mac#cl-mac a.cl-mac-edit{transition:background-color .25s ease}
+html:not([data-cl-ph]) #cl-mac#cl-mac #astrestart:hover{background:rgba(91,136,189,.38) !important;color:#fff !important}
+html[data-cl-day]:not([data-cl-ph]) #cl-mac#cl-mac #astrestart:hover{background:rgba(47,106,168,.2) !important;color:#0a2c52 !important}
+html:not([data-cl-ph]) #cl-mac#cl-mac a.cl-mac-edit:not(.off):hover{background:rgba(180,86,90,.38) !important;color:#fff !important}
+html[data-cl-day]:not([data-cl-ph]) #cl-mac#cl-mac a.cl-mac-edit:not(.off):hover{background:rgba(185,74,78,.2) !important;color:#5a0f12 !important}
+html[data-cl-day]:not([data-cl-ph]) #cl-mac#cl-mac #astrestart{border-color:#2f6aa8 !important}
+html:not([data-cl-ph]) #cl-mac#cl-mac .cl-mac-card:has(> .cl-mac-row:empty):not(:has(> .cl-mac-note:not(:empty))){display:none !important}
+html:not([data-cl-ph]) #cl-mac#cl-mac .cl-mac-note{order:3;flex:none !important;text-align:center !important;white-space:normal !important;margin:6px 0 0 !important}
+html[data-cl-ph] #cl-mac .cl-mac-card{display:contents}
+/* 1.8: a macro button turns light blue under the mouse (only where there is a real mouse, so a tap on a phone leaves no sticky color; not on a disabled button) */
+@media (hover:hover){
+html #cl-mac#cl-mac button.cl-mb:hover:not([disabled]){background:#3d70a8 !important;border-color:#7fb0e6 !important;color:#fff !important}
+html[data-cl-day] #cl-mac#cl-mac button.cl-mb:hover:not([disabled]){background:#bcd8f5 !important;border-color:#4f86c0 !important;color:#0a2c52 !important}
+}
+html[data-cl-ph] #cl-mac a.cl-mac-edit{border:2px solid #b4565a !important;border-radius:999px !important;padding:1px 10px !important;font-weight:600 !important;letter-spacing:.03em}
+html[data-cl-day][data-cl-ph] #cl-mac a.cl-mac-edit{border-color:#b94a4e !important}
 html[data-cl-cls]:not([data-cl-day]):not([data-cl-ph]) #cl-mac .cl-mac-lab,html[data-cl-cls]:not([data-cl-day]) #cl-mac .cl-mac-note,html[data-cl-cls]:not([data-cl-day]) header #cl-temp{color:#999 !important}
 /* 1.7.25 (PC): the faint "SW version" mark of the panel (it sat on top of the Quick actions row / under the CPU Temp) is kept in the page but not drawn; the version is shown at the top of the page and in the footer line. A phone keeps it as before. */
 html:not([data-cl-ph]) #sw-mark{position:absolute !important;width:1px !important;height:1px !important;overflow:hidden !important;clip:rect(0 0 0 0) !important;white-space:nowrap !important}
@@ -6200,7 +6438,7 @@ if (need.length && !E.busy) {
     } catch (e) {}
     var nn = (c.parentNode && c.parentNode.cells && c.parentNode.cells[1]) ? c.parentNode.cells[1].textContent.trim() : '';
     if (nn && st === 'k') { F.t[nn] = now; F.dirty = true; }
-    if (st && !(nn && F.t[nn] && now - F.t[nn] < 600000)) { st = ''; col = ''; live = false; }
+    if (st && !(nn && F.t[nn] && now - F.t[nn] < 10000)) { st = ''; col = ''; live = false; }
     var none = painted && st === '';
     if (c.classList.contains('cl-fn') !== none) c.classList.toggle('cl-fn', none);
     if (c.classList.contains('cl-fk') !== (st === 'k')) c.classList.toggle('cl-fk', st === 'k');
@@ -6403,9 +6641,11 @@ emit_panel_macros() { cat <<'CL_EOF_PANEL_MACROS'
     if (!box) {
       box = mk('div'); box.id = 'cl-mac';
       var lab = mk('div', 'cl-mac-lab'); lab.appendChild(mk('span', 'cl-mac-ttl'));
-      var er = mk('div', 'cl-mac-edrow'), ea = mk('a', 'cl-mac-edit', 'Edit macros'); ea.href = '#'; ea.setAttribute('role', 'button'); er.appendChild(ea);
+      var er = mk('div', 'cl-mac-edrow'), ea = mk('a', 'cl-mac-edit', 'EDIT MACROS'); ea.href = '#'; ea.setAttribute('role', 'button'); er.appendChild(ea);
       box.appendChild(lab); box.appendChild(er); box.appendChild(mk('div', 'cl-mac-row')); box.appendChild(mk('div', 'cl-mac-note'));
     }
+    // 1.8: the macro buttons and the note sit in their own bordered card; the title (and, on a PC, the EDIT MACROS button) stay above it, outside the card
+    if (!box.querySelector('.cl-mac-card')) { var card1 = mk('div', 'cl-mac-card'); var row1 = box.querySelector('.cl-mac-row'), note1 = box.querySelector('.cl-mac-note'); if (row1) card1.appendChild(row1); if (note1) card1.appendChild(note1); box.appendChild(card1); }
     // 1.7.4-rc2: the whole Quick actions box (title, Edit macros link and the buttons) is BELOW the Favorites list, so a button is never pressed by accident; nothing of it is above Favorites
     var ft = doc.getElementById('favs') || doc.querySelector('table.favs') || anchor.nextElementSibling;
     if (ft === box) ft = box.previousElementSibling;
@@ -6415,15 +6655,22 @@ emit_panel_macros() { cat <<'CL_EOF_PANEL_MACROS'
     // 1.7.20-rc7: on a PC the small "Edit macros" link sits on the same line as the Restart Asterisk button (phone and read-only keep it in the Quick actions box)
     try {
       var ea0 = doc.querySelector('a.cl-mac-edit'), rb0 = doc.getElementById('astrestart'), br0 = doc.getElementById('cl-botrow'), ph0 = doc.documentElement.hasAttribute('data-cl-ph');
-      if (ea0 && rb0 && !ph0) {
-        if (!br0) { br0 = doc.createElement('div'); br0.id = 'cl-botrow'; rb0.parentNode.insertBefore(br0, rb0); }
-        if (rb0.parentNode !== br0) br0.appendChild(rb0);
-        if (ea0.parentNode !== br0) br0.appendChild(ea0);
-        if (br0.parentNode !== box) box.appendChild(br0);
-      } else if (ea0 && ph0 && br0 && ea0.parentNode === br0) {
-        var er0 = box.querySelector('.cl-mac-edrow'); if (er0) er0.appendChild(ea0);
-        if (rb0 && rb0.parentNode === br0) { box.parentNode.insertBefore(rb0, box.nextSibling); }
-        br0.parentNode.removeChild(br0);
+      var card0 = box.querySelector('.cl-mac-card'), lab0 = box.querySelector('.cl-mac-lab');
+      if (ea0 && !ph0) {
+        // 1.8: Restart Asterisk (left) and EDIT MACROS (right) sit beside the title, above the card
+        if (lab0 && ea0.parentNode !== lab0) lab0.appendChild(ea0);
+        if (rb0 && lab0) {
+          // 1.8: Restart Asterisk sits on the title line, left of the title (its behavior and confirm step are unchanged)
+          if (!br0) { br0 = doc.createElement('div'); br0.id = 'cl-botrow'; rb0.parentNode.insertBefore(br0, rb0); }
+          if (rb0.parentNode !== br0) br0.appendChild(rb0);
+          if (br0.parentNode !== lab0 || lab0.firstChild !== br0) lab0.insertBefore(br0, lab0.firstChild);
+        }
+      } else if (ea0 && ph0) {
+        var er0 = box.querySelector('.cl-mac-edrow'); if (er0 && ea0.parentNode !== er0) er0.appendChild(ea0);
+        if (br0) {
+          if (rb0 && rb0.parentNode === br0) { box.parentNode.insertBefore(rb0, box.nextSibling); }
+          if (br0.parentNode) br0.parentNode.removeChild(br0);
+        }
       }
     } catch (e) {}
     var say = function (t, keep) {
@@ -6586,8 +6833,19 @@ emit_panel_macros() { cat <<'CL_EOF_PANEL_MACROS'
       });
       rw.appendChild(b);
     });
+    // 1.8: on a PC every macro pill gets the same width: that of the longest label, at least 80 and at most 150 px (a longer label is cut with ...; its full text is the tooltip)
+    try {
+      if (!doc.documentElement.hasAttribute('data-cl-ph')) {
+        var bs = rw.querySelectorAll('button.cl-mb'), mw = 0, i0;
+        for (i0 = 0; i0 < bs.length; i0++) bs[i0].style.width = 'auto';
+        for (i0 = 0; i0 < bs.length; i0++) mw = Math.max(mw, Math.ceil(bs[i0].getBoundingClientRect().width));
+        mw = Math.min(150, Math.max(80, mw));
+        for (i0 = 0; i0 < bs.length; i0++) bs[i0].style.width = mw + 'px';
+      }
+    } catch (e) {}
     if (!M.busy) {
-      if (!list.length) say('No quick actions yet. Press Edit macros to add one.', true);
+      // 1.8: no "No quick actions yet" line: with no macros the card shows only Restart Asterisk
+      if (!list.length) { var n1 = box.querySelector('.cl-mac-note'); if (n1) n1.textContent = ''; }
       else if (!st.switch) say('Quick actions need the Full control / Read-only switch, which is not set up on this node.', true);
       else if (!real) say('Read-only: quick actions are switched off. Turn Full control on to use them.', true);
       else { var n0 = box.querySelector('.cl-mac-note'); if (n0 && /^(No quick actions|Quick actions need|Read-only:)/.test(n0.textContent)) n0.textContent = ''; }
@@ -6893,11 +7151,13 @@ function fav_write(array $lines) {
     $good = @file_put_contents($chk, $t) !== false && @parse_ini_file($chk, true) !== false;
     @unlink($chk);
     if (!$good) return false;
-    @copy(FAVS, $bak);
+    // 1.8: the list is emptied only after its copy was saved (a list that is already empty has nothing to lose)
+    if (filesize(FAVS) > 0 && (!@copy(FAVS, $bak) || filesize($bak) !== filesize(FAVS))) return false;
     $fh = @fopen(FAVS, 'c');
     if (!$fh) return false;
     $ok = flock($fh, LOCK_EX) && ftruncate($fh, 0) && fwrite($fh, $t) === strlen($t) && fflush($fh);
     flock($fh, LOCK_UN); fclose($fh);
+    if (!$ok && is_file($bak) && filesize($bak) > 0) @copy($bak, FAVS);   // a failed write puts the old list back
     return $ok;
 }
 function fav_lines() {
@@ -7017,6 +7277,9 @@ function fav_post() {
 }
 // a browser on another site must not be able to change the list: the form must come from this node's own page
 function same_site() {
+    // 1.8: a browser says where the request came from in Sec-Fetch-Site (all current ones); "same-origin" passes, anything else from a browser is refused
+    $sf = strtolower((string)($_SERVER['HTTP_SEC_FETCH_SITE'] ?? ''));
+    if ($sf !== '' && $sf !== 'same-origin') return false;
     foreach (['HTTP_ORIGIN', 'HTTP_REFERER'] as $k) {
         $v = (string)($_SERVER[$k] ?? '');
         if ($v === '' || $v === 'null') continue;
@@ -7025,7 +7288,8 @@ function same_site() {
         // the same host name (and the same port, when the address has one)
         return $h !== '' && (strtolower($h . ($p ? ':' . $p : '')) === $me || strtolower($h) === preg_replace('/:\d+$/', '', $me));
     }
-    return true;
+    // 1.8: no Origin and no Referer (or both "null"): allowed only when the browser itself says same-origin; older programs that say nothing are refused
+    return $sf === 'same-origin';
 }
 
 // 1.7.34: the stats site allows about 30 questions a minute from one internet address, for every node behind it together. Each side of StumpyWare keeps its own
@@ -7048,6 +7312,76 @@ function stats_slot(string $f, int $max): bool {
     fclose($h);
     return $ok;
 }
+// 1.7.39: the stats site (upgraded Dec 26, 2026) gzips its answers when asked, and no longer sends node.Status. A node counts as registered ("active") when its
+// regseconds (the time of its last registration) is not older than 10 minutes (600 s, the stats site's own rule).
+function stats_gunzip($raw) {
+    return (is_string($raw) && strlen($raw) > 18 && $raw[0] === "\x1f" && $raw[1] === "\x8b" && function_exists('gzdecode')) ? (@gzdecode($raw) ?: false) : $raw;
+}
+function stats_active($r): string {
+    if (!isset($r->node)) return '0';
+    if (($r->node->Status ?? '') === 'Active') return '1';
+    $rs = (int)($r->node->regseconds ?? 0);
+    return ($rs > 0 && time() - $rs <= 600 && $rs <= time() + 60) ? '1' : '0';
+}
+// 1.7.39: ONE question for all favorites (api.allstarlink.org/v1/stats/multi-nodes: keyed, # Links, key-ups, transmit time, uptime for every node asked about, not cached by
+// the site). The favorites the page has asked about in the last 15 minutes are asked together, at most every 30 seconds and at most 4 times a minute (the site allows 3600 an hour per internet address, shared by every node behind it), and never for 5 minutes
+// after a refusal (429). It replaces the one-question-per-favorite traffic. It has no registration time, so a favorite counts as "up" (the dark color kept for the phone view)
+// when it posted its stats in the last 10 minutes; a node that has not (the site sends null) is shown as off, as the old answer did. If the batch does not work, every
+// favorite is asked for as before (the node's own question).
+function fav_batch(string $n): ?array {
+    if (!is_dir(RUN) || !is_writable(RUN)) return null;
+    $af = RUN . '/fbatch-asked.json'; $bf = RUN . '/fbatch.json'; $pz = RUN . '/fbatch-pause'; $now = time();
+    clearstatcache();
+    $asked = @json_decode((string)@file_get_contents($af), true);
+    if (!is_array($asked)) $asked = [];
+    $asked = array_filter($asked, fn($t) => is_int($t) && $t > $now - 900);
+    $new = !isset($asked[$n]); $asked[$n] = $now;
+    if (count($asked) > 60) { asort($asked); $asked = array_slice($asked, -60, null, true); }
+    if ($new || $now - (int)@filemtime($af) >= 60) { @file_put_contents("$af." . getmypid(), json_encode($asked)); @rename("$af." . getmypid(), $af); }
+    $b = @json_decode((string)@file_get_contents($bf), true);
+    $age = (is_array($b) && isset($b['t'])) ? $now - (int)$b['t'] : 99999;
+    $has = is_array($b) && isset($b['nodes'][$n]);
+    $lastTry = $now - (int)@filemtime(RUN . '/fbatch-try');
+    if (($age >= 30 || (!$has && $lastTry >= 4)) && $now - (int)@filemtime($pz) >= max(300, (int)@file_get_contents($pz))
+        && !($now - (int)@filemtime(RUN . '/fstats-pause') < 300) && !($now - (int)@filemtime('/run/connect-lookup/stats-429') < 300) && stats_slot(RUN . '/asks-batch', 4)) {
+        @touch(RUN . '/fbatch-try');
+        $ctx = stream_context_create(['http' => ['method' => 'POST', 'timeout' => 8, 'ignore_errors' => true,
+            'header' => "User-Agent: StumpyWare\r\nContent-Type: application/json\r\nAccept: application/json\r\nAccept-Encoding: " . (function_exists('gzdecode') ? 'gzip' : 'identity') . "\r\n",
+            'content' => json_encode(['nodes' => array_map('intval', array_keys($asked))])]]);
+        $http_response_header = [];
+        $raw = @file_get_contents(getenv('CL_BATCHURL') ?: 'https://api.allstarlink.org/v1/stats/multi-nodes', false, $ctx);
+        $code = 0;
+        $ra = 0;
+        foreach ((array)($http_response_header ?? []) as $hl) {
+            if (preg_match('#^HTTP/\S+\s+(\d{3})#', $hl, $m)) $code = (int)$m[1];
+            if (preg_match('#^Retry-After:\s*(\d{1,6})#i', $hl, $m)) $ra = (int)$m[1];
+        }
+        // a refusal (429): nothing here asks the batch again for 5 minutes or for the time the site names (Retry-After), whichever is longer
+        if ($code === 429) { @file_put_contents($pz, (string)max(300, $ra)); @touch($pz); @touch(RUN . '/fstats-pause'); }
+        elseif ($code === 200 && $raw !== false) {
+            $j = json_decode((string)stats_gunzip($raw), true);
+            if (is_array($j) && isset($j['nodes']) && is_array($j['nodes'])) {
+                $out = [];
+                foreach ($j['nodes'] as $k => $e) {
+                    $st = is_array($e) ? ($e['stats'] ?? null) : null;
+                    if (is_array($e) && $st === null && array_key_exists('stats', $e)) { $out[(string)$k] = ['off' => 1, 'wt' => !empty($e['webtransceiver']) ? 1 : 0]; continue; }   // the node exists but has not posted stats lately
+                    if (!is_array($st) || !array_key_exists('keyed', $st) || !isset($st['link_count'])) continue;
+                    $out[(string)$k] = ['k' => !empty($st['keyed']) ? 1 : 0, 'l' => (int)$st['link_count'], 'ku' => (int)($st['totalkeyups'] ?? 0), 'tt' => (int)($st['totaltxtime'] ?? 0),
+                        'up' => (int)($st['apprptuptime'] ?? 0), 'wt' => !empty($e['webtransceiver']) ? 1 : 0, 'u' => (string)($st['updated_at'] ?? '')];
+                }
+                $b = ['t' => $now, 'nodes' => $out];
+                if (@file_put_contents("$bf." . getmypid(), json_encode($b)) !== false) @rename("$bf." . getmypid(), $bf);
+                $age = 0; $has = isset($out[$n]);
+            }
+        }
+    }
+    if (!$has || $age > 90) return null;
+    $e = $b['nodes'][$n];
+    if (empty($e['off'])) {
+        $ts = strtotime((string)($e['u'] ?? '')); $e['act'] = ($ts && $now - $ts <= 600) ? 1 : 0;
+    }
+    return $e;
+}
 if (isset($_GET['fstats'])) {
     // ASL stats for one favorite (the Rx% and # Links columns, and the activity color of the # column), asked by the page one favorite at a time
     header('Content-Type: application/json'); header('Cache-Control: no-store');
@@ -7055,6 +7389,13 @@ if (isset($_GET['fstats'])) {
     if (!preg_match('/^[0-9]{4,7}\z/', $n) || (int)$n < 2000 || (int)$n >= 2000000) { echo json_encode(['status' => "Node $n is not a public node, so the stats site has nothing on it"]); exit; }
     // a good answer is kept for a while in the panel's RAM folder: reused for 60 s (fewer asks of the stats site),
     // and shown for up to an hour when the stats site does not answer, so the columns do not go empty
+    $b = fav_batch($n);
+    if ($b) {
+        $s = !empty($b['off']) ? ['node' => $n, 'active' => '0', 'keyed' => '0', 'keyups' => 0, 'txtime' => 0, 'busyPct' => '-', 'linkCnt' => '-', 'wt' => $b['wt']]
+           : ['node' => $n, 'active' => (string)$b['act'], 'keyed' => (string)$b['k'], 'keyups' => $b['ku'], 'txtime' => $b['tt'],
+              'busyPct' => ($b['up'] > 60 && $b['tt'] > 10) ? round(100 * $b['tt'] / $b['up']) : '-', 'linkCnt' => $b['l'], 'wt' => $b['wt']];
+        echo json_encode(['status' => "$n Rx%=" . $s['busyPct'] . ' LCnt=' . $s['linkCnt'], 'stats' => $s, 'batch' => 1]); exit;
+    }
     $keep = RUN . '/fstats-' . $n . '.json';
     $old = @json_decode((string)@file_get_contents($keep), true);
     $age = is_array($old) ? time() - (int)@filemtime($keep) : 99999;
@@ -7065,19 +7406,20 @@ if (isset($_GET['fstats'])) {
     // for one node no longer stops the others), and a favorite that has to wait is reported as 429, so the page keeps its place in the list instead of skipping it
     $pause = RUN . '/fstats-pause';
     clearstatcache();
-    $p429 = time() - (int)@filemtime($pause) < 60 || time() - (int)@filemtime('/run/connect-lookup/stats-429') < 60;
+    $p429 = time() - (int)@filemtime($pause) < 300 || time() - (int)@filemtime('/run/connect-lookup/stats-429') < 300;   // 1.7.39: 5 minutes after any refusal, for every kind of question
     $held = $p429 || !stats_slot(RUN . '/asks-fav', stats_rate(0));
     $urls = $held ? [] : (getenv('CL_STATSURL') ? [getenv('CL_STATSURL')] : ['https://stats.allstarlink.org/api/stats/', 'http://stats.allstarlink.org/api/stats/']);
     foreach ($urls as $u) {
-        $ctx = stream_context_create(['http' => ['timeout' => 8, 'ignore_errors' => true, 'header' => "User-Agent: StumpyWare\r\n"]]);
+        $ctx = stream_context_create(['http' => ['timeout' => 8, 'ignore_errors' => true, 'header' => "User-Agent: StumpyWare\r\nAccept-Encoding: " . (function_exists('gzdecode') ? 'gzip' : 'identity') . "\r\n"]]);
         $http_response_header = [];
         $raw = @file_get_contents($u . $n, false, $ctx);
+        if ($raw !== false) $raw = stats_gunzip($raw);
         $code = 0;
         foreach ((array)($http_response_header ?? []) as $hl) if (preg_match('#^HTTP/\S+\s+(\d{3})#', $hl, $m)) $code = (int)$m[1];
         if ($code !== 0) break;   // the site answered (good or not): do not ask again the other way
     }
     if ($raw === false || $code !== 200) {
-        $why = !$urls ? ($p429 ? 'site asked us to slow down (asking again within a minute)' : 'waiting its turn (only so many questions a minute)') : ($code ? "HTTP return code $code" : 'Network response timeout');
+        $why = !$urls ? ($p429 ? 'site asked us to slow down (waiting a few minutes before asking again)' : 'waiting its turn (only so many questions a minute)') : ($code ? "HTTP return code $code" : 'Network response timeout');
         if ($code === 404) @unlink($keep);
         if ($code === 429 && is_dir(RUN) && is_writable(RUN)) @touch($pause);
         if (is_array($old) && isset($old['stats']) && $age < 3600 && $code !== 404) {
@@ -7095,7 +7437,7 @@ if (isset($_GET['fstats'])) {
         $s['linkCnt'] = is_countable($d->links ?? null) ? count($d->links) : (is_object($d->links ?? null) ? count((array)$d->links) : 0);
         $s['keyed'] = !empty($d->keyed) ? '1' : '0';
     }
-    if (isset($r->node)) { $s['active'] = (($r->node->Status ?? '') === 'Active') ? '1' : '0'; $s['wt'] = $r->node->access_webtransceiver ?? 0; }
+    if (isset($r->node)) { $s['active'] = stats_active($r); $s['wt'] = $r->node->access_webtransceiver ?? 0; }
     $out = json_encode(['status' => "$n Rx%=" . $s['busyPct'] . ' LCnt=' . $s['linkCnt'], 'stats' => $s]);
     if (is_object($r) && (isset($r->stats->data) || isset($r->node)) && is_dir(RUN) && is_writable(RUN) && @file_put_contents("$keep." . getmypid(), $out) !== false) @rename("$keep." . getmypid(), $keep);
     echo $out;
@@ -7380,7 +7722,7 @@ else {
     fetch('?st=1', {cache: 'no-store'}).then(function(r){ return r.json(); }).then(function(d){
       if (d && d.err) state('Error: ' + d.err);
       else if (d && d.wait) state('Waiting for the panel service on the node...');
-      else if (d && d.node) { state('Live'); window.clLQ = d.lq || null; draw(d); favLinked(Array.isArray(d.lnodes) ? d.lnodes.map(String) : [], Array.isArray(d.links) ? d.links : []); favTxLive(Array.isArray(d.links) ? d.links : []); // 1.7.23: the page's finishing touches (hidden Mode column, callsign links, "nodes linked" line, tags) are applied in this same moment, so the rebuilt table never shows for a split second without them (that made the right side jump on every key / un-key)
+      else if (d && d.node) { state('Live'); window.clLQ = d.lq || null; draw(d); favLinked(Array.isArray(d.lnodes) ? d.lnodes.map(String) : [], Array.isArray(d.links) ? d.links : []); // 1.7.23: the page's finishing touches (hidden Mode column, callsign links, "nodes linked" line, tags) are applied in this same moment, so the rebuilt table never shows for a split second without them (that made the right side jump on every key / un-key)
         try { document.dispatchEvent(new Event('cl-redraw')); } catch (e) {} }
       nowLinks = (d && d.node && !d.err && !d.wait) ? (Array.isArray(d.links) ? d.links : []) : null; showMode();
     }).catch(function(){ state('Could not reach the node.'); nowLinks = null; showMode(); }).then(function(){ busy = false; });
@@ -7410,6 +7752,8 @@ else {
     if ((nf.getAttribute('data-cl-mode') || '') !== md) { if (md) nf.setAttribute('data-cl-mode', md); else nf.removeAttribute('data-cl-mode'); }
   }
   if (rnode) rnode.addEventListener('input', showMode);
+  // 1.7.39: Enter in the Node# box connects that node (like the Connect button); it used to send the form with its first button, Add Favorite. The form is only on Full control.
+  if (rnode) rnode.addEventListener('keydown', function(e){ if (e.key === 'Enter') { e.preventDefault(); press('connect'); } });
   // the buttons (only there on Full control). The answer goes to the message box under the panel, as in the connect app.
   // 1.7.1-rc8: done (optional) is called after the node's answer, with true when the press was taken; a request with no answer
   // after 10 s is given up (counts as an error), so nothing can wait on it for ever
@@ -7456,7 +7800,7 @@ else {
   }
   // Restart Asterisk (under the Favorites list, Full control only): Asterisk restarts and the node's links drop; the status table comes back by itself
   var rst = document.getElementById('astrestart');
-  if (rst) rst.addEventListener('click', function(){ if (switching) { say('Switching mode...'); return; } send('restart', ''); });
+  if (rst) rst.addEventListener('click', function(){ if (switching) { say('Switching mode...'); return; } if (!window.confirm('Restart Asterisk?\n\nAll links on this node will drop for a moment and come back by themselves.')) return; send('restart', ''); });   // 1.8: asks first
   var form = document.getElementById('nodeForm');
   if (form) form.addEventListener('click', function(e){ var t = e.target; if (t && t.getAttribute && t.getAttribute('data-a')) press(t.getAttribute('data-a')); });
   // a node number in the Connection Status table: one click puts it in the Node# box, a double click disconnects it
@@ -7580,35 +7924,15 @@ else {
   // ASL stats for the favorites, one node at a time (the stats site allows about 30 questions a minute from a node):
   // quickly at first, then more slowly the longer the page stays open, and never the same node more than about every 30 seconds
   var sIdx = 0, sCnt = 0, tx = {}, mark = null;
-  // 1.7.3: the # column of a favorite is bright red while it transmits. 1.7.16-rc6: it stays full red for 10 seconds after the station stops (keying up again brings it
-  // back to full red at once), then fades softly into the row's usual color and is gone 30 seconds after the station stopped (before: a slow fade over 10 minutes).
-  // A favorite linked to this node directly is known at once from the node's own status (keyed now, and seconds since it last
-  // transmitted); any other favorite from the stats site (keyed, or its transmit time went up since it was last asked): its 10 and 30 seconds count from the moment this page sees the mark.
-  var lastTx = {}, baseC = {}, TXHOLD = 10, TXFADE = 30, CMIX = false;
-  try { CMIX = !!(window.CSS && CSS.supports && CSS.supports('color', 'color-mix(in srgb, red 50%, blue)')); } catch (e) {}
-  function txColor(n){
-    var t = lastTx[n], a = t ? Math.floor(Date.now() / 1000) - t : TXFADE, b = baseC[n] || 'transparent';
-    if (a < TXHOLD) return hsl(0, 100, 29);
-    if (a < TXFADE) {
-      var f = (TXFADE - a) / (TXFADE - TXHOLD);   // 1 = just starting to fade, 0 = gone
-      return CMIX ? 'color-mix(in srgb, ' + hsl(0, 100, 29) + ' ' + Math.round(f * 100) + '%, ' + b + ')' : hsl(0, 100, shade(100 * f, 15, 27));
-    }
-    return b;
-  }
+  // 1.7.39: the red "active" mark of the # column is gone (Jerry, Dec 26: the stats site's numbers come up to a minute late, and a node already shows keyed on the left if it is linked).
+  // The # column keeps only the row's usual color from the stats answer (baseC).
+  var baseC = {};
+  function txColor(n){ return baseC[n] || 'transparent'; }
   function favTxPaint(){
     for (var i = 0; i < fcells.length; i++) {
       var n = fcells[i].textContent.trim(), c0 = fcells[i].parentNode.cells[0], c = txColor(n);
       if (c0 && c0.getAttribute('data-cl-c') !== c) { c0.style.backgroundColor = c; c0.setAttribute('data-cl-c', c); }
     }
-  }
-  function favTxLive(links){
-    var now = Math.floor(Date.now() / 1000);
-    links.forEach(function(x){
-      if (!x || x.c == 1) return;
-      var n = String(x.n), lk = Number(x.lk), t = x.k == 1 ? now : (lk >= 0 ? now - lk : 0);
-      if (t && !(lastTx[n] >= t)) lastTx[n] = t;
-    });
-    favTxPaint();
   }
   if (ftbl) setInterval(function(){ if (!document.hidden) favTxPaint(); }, 2000);
   function favNodes(){ var a = []; for (var i = 0; i < fcells.length; i++) { var n = Number(fcells[i].textContent.trim()); if (n >= 2000 && n < 3000000) a.push(String(n)); } return a; }
@@ -7651,8 +7975,6 @@ else {
       mark = c0; c0.classList.add('cl-now');
       if (scanBox) scanBox.textContent = c0.textContent + ': ' + status + ((st.keyed != 1 && o.avg) ? ' Tx%=' + o.avg + ' ' + kd + '/' + td : '');
       baseC[n] = st.active != 1 ? 'transparent' : hsl(150, 50, st.wt == 1 ? 20 : 15);
-      // rc7: the fade is counted from when the stats answer was really fetched (an old saved answer showing 'keyed' no longer keeps the red alive)
-      if (st.keyed == 1 || td > 0) { var tt = now - Math.max(0, Math.min(Number(st.age) || 0, 3600)); if (!(lastTx[n] >= tt)) lastTx[n] = tt; }
       favTxPaint();
       var bc = row.cells[5], lc = row.cells[6];
       bc.textContent = st.busyPct; bc.style.backgroundColor = st.busyPct > 2 ? hsl(125, 40, shade(2 * st.busyPct, 10, 30)) : 'transparent';
@@ -7700,26 +8022,62 @@ $FAVS = getenv('CL_FBFAVS') ?: '/var/lib/connect-lookup/panel/favorites.ini';   
 if (!getenv('CL_FBFAVS')) { $fp0 = trim((string)@file_get_contents('/var/lib/connect-lookup/panel/favorites-file.txt', false, null, 0, 600));
     if (preg_match('#^/[A-Za-z0-9._/-]+\.ini$#', $fp0) === 1 && strpos($fp0, '..') === false && is_file($fp0)) $FAVS = $fp0; }
 
-// manager.conf: the port and address from [general], and the first user section that has a secret
-function mgr_cfg(string $f): array {
+// manager.conf: the port and address from [general]; the login: skips templates, follows #include and template inheritance,
+// prefers a login that may run commands (admin first), else the first one with a secret (as before)
+function mgr_read(string $f, array &$secs, array &$order, ?string &$cur, int $depth): bool {
     $t = @file($f, FILE_IGNORE_NEW_LINES);
-    if ($t === false) return ['err' => "Cannot read $f"];
-    $sec = ''; $g = []; $user = ''; $pass = '';
+    if ($t === false) return false;
     foreach ($t as $l) {
         $l = trim(preg_replace('/(?<!\\\\);.*$/', '', $l));
-        if ($l === '' || $l[0] === '#') continue;
-        if (preg_match('/^\[([^\]]+)\]/', $l, $m)) { $sec = trim($m[1]); continue; }
-        if (!preg_match('/^([A-Za-z0-9_]+)\s*=>?\s*(.*)$/', $l, $m)) continue;
-        $k = strtolower($m[1]); $v = trim($m[2]);
-        if ($sec === 'general') $g[$k] = $v;
-        elseif ($sec !== '' && $k === 'secret' && $user === '' && $v !== '') { $user = $sec; $pass = $v; }
+        if ($l === '') continue;
+        if ($l[0] === '#') {
+            if ($depth < 4 && preg_match('/^#(?:try)?include\s+(.+)$/i', $l, $m)) {
+                $a = trim(trim($m[1]), '"<>');
+                if ($a !== '' && $a[0] !== '/') $a = '/etc/asterisk/' . $a;
+                $g = glob($a) ?: [];
+                sort($g);
+                foreach ($g as $p) mgr_read($p, $secs, $order, $cur, $depth + 1);
+            }
+            continue;
+        }
+        if (preg_match('/^\[([^\]]+)\]\s*(?:\(([^)]*)\))?/', $l, $m)) {
+            $n = trim($m[1]);
+            if (!isset($secs[$n])) { $secs[$n] = ['tmpl' => false, 'uses' => [], 'v' => []]; $order[] = $n; }
+            foreach (explode(',', $m[2] ?? '') as $x) { $x = trim($x); if ($x === '!') $secs[$n]['tmpl'] = true; elseif ($x !== '' && $x !== '+') $secs[$n]['uses'][] = $x; }
+            $cur = $n;
+            continue;
+        }
+        if ($cur === null || !preg_match('/^([A-Za-z0-9_]+)\s*=>?\s*(.*)$/', $l, $m)) continue;
+        $secs[$cur]['v'][strtolower($m[1])] = trim($m[2]);
+    }
+    return true;
+}
+function mgr_val(array $secs, string $n, string $k, int $d = 0): string {
+    if (!isset($secs[$n]) || $d > 5) return '';
+    if (isset($secs[$n]['v'][$k])) return $secs[$n]['v'][$k];
+    foreach (array_reverse($secs[$n]['uses']) as $u) { $r = mgr_val($secs, $u, $k, $d + 1); if ($r !== '') return $r; }
+    return '';
+}
+function mgr_cfg(string $f): array {
+    $secs = []; $order = []; $cur = null;
+    if (!mgr_read($f, $secs, $order, $cur, 0)) return ['err' => "Cannot read $f"];
+    $g = $secs['general']['v'] ?? [];
+    $best = null;
+    foreach ($order as $i => $n) {
+        if ($n === 'general' || $secs[$n]['tmpl']) continue;
+        $pw = mgr_val($secs, $n, 'secret');
+        if ($pw === '') continue;
+        $rights = array_map(function ($x) { return strtolower(trim($x)); }, explode(',', mgr_val($secs, $n, 'write')));
+        $ok = in_array('all', $rights, true) || in_array('command', $rights, true);
+        $key = [$ok ? 0 : 1, $n === 'admin' ? 0 : 1, $i];
+        if ($best === null || $key < $best[0]) $best = [$key, $n, $pw];
     }
     if (isset($g['enabled']) && !preg_match('/^(yes|true|y|t|1|on)$/i', $g['enabled'])) return ['err' => 'The Asterisk Manager is turned off in manager.conf'];
     $host = $g['bindaddr'] ?? '127.0.0.1';
     if ($host === '' || $host === '0.0.0.0' || $host === '::') $host = '127.0.0.1';
     $port = (int)($g['port'] ?? 5038);
-    if ($user === '' || $port < 1 || $port > 65535) return ['err' => 'No Asterisk Manager login was found in manager.conf'];
-    return ['host' => $host, 'port' => $port, 'user' => $user, 'pass' => $pass];
+    if ($best === null || $port < 1 || $port > 65535) return ['err' => 'No Asterisk Manager login was found in manager.conf'];
+    return ['host' => $host, 'port' => $port, 'user' => $best[1], 'pass' => $best[2]];
 }
 
 // one request; returns the lines of the answer that carries our ActionID, or false (connection lost or no answer in 5 seconds)
@@ -9151,15 +9509,22 @@ preflight() {
   local stanza other
   stanza=$(awk -v hdr="[$NODE]" 'index($0,hdr)==1{f=1;next} f&&/^\[/{exit} f{print}' "$RPT")
   other=$(printf '%s\n' "$stanza" | grep -E '^[[:space:]]*(connpgm|discpgm)[[:space:]]*=' || true)
-  RPT_DONE=0
+  RPT_DONE=0; RPT_NEED_C=1; RPT_NEED_D=1
   if [ -n "$other" ]; then
     if printf '%s\n' "$other" | grep -qv 'conlog\.sh'; then
       die "The [$NODE] section of $RPT already has its own connpgm/discpgm lines:
 $other
 StumpyWare needs those two settings. Combine them by hand (or ask the person who gave you this installer), then run this again."
     fi
-    RPT_DONE=1
-    note "rpt.conf already has the StumpyWare logging lines"
+    # 1.7.39: if only one of the two lines is there (somebody deleted the other by hand), only the missing one is put back
+    printf '%s\n' "$other" | grep -qE '^[[:space:]]*connpgm[[:space:]]*=.*conlog\.sh' && RPT_NEED_C=0
+    printf '%s\n' "$other" | grep -qE '^[[:space:]]*discpgm[[:space:]]*=.*conlog\.sh' && RPT_NEED_D=0
+    if [ "$RPT_NEED_C$RPT_NEED_D" = 00 ]; then
+      RPT_DONE=1
+      note "rpt.conf already has the StumpyWare logging lines"
+    else
+      note "rpt.conf has only one of the two StumpyWare logging lines; the missing one will be put back"
+    fi
   fi
 }
 
@@ -9334,15 +9699,22 @@ fi
   else
     local new="$RPT.connect-lookup.new" back="$RPT.bak-connect-lookup-$STAMP"
     cp -p "$RPT" "$back" || die "Could not back up $RPT"
-    awk -v hdr="[$NODE]" -v l1="connpgm = $CUSTOM/conlog.sh C" -v l2="discpgm = $CUSTOM/conlog.sh D" '
+    local add=$(( RPT_NEED_C + RPT_NEED_D ))
+    awk -v hdr="[$NODE]" -v l1="connpgm = $CUSTOM/conlog.sh C" -v l2="discpgm = $CUSTOM/conlog.sh D" -v nc="$RPT_NEED_C" -v nd="$RPT_NEED_D" '
       { print }
-      !done && index($0, hdr) == 1 { print l1; print l2; done = 1 }
+      !done && index($0, hdr) == 1 { if (nc == 1) print l1; if (nd == 1) print l2; done = 1 }
     ' "$RPT" > "$new" || die "Could not prepare the new rpt.conf"
-    [ "$(grep -c 'conlog\.sh' "$new")" = 2 ] || { rm -f "$new"; die "Safety check failed: the new rpt.conf does not look right. Your rpt.conf was not changed."; }
-    [ "$(wc -l < "$new")" -eq $(( $(wc -l < "$RPT") + 2 )) ] || { rm -f "$new"; die "Safety check failed: unexpected line count. Your rpt.conf was not changed."; }
-    cat "$new" > "$RPT" || die "Could not write $RPT"
+    [ "$(grep -cE '^[[:space:]]*connpgm[[:space:]]*=.*conlog\.sh' "$new")" = 1 ] && [ "$(grep -cE '^[[:space:]]*discpgm[[:space:]]*=.*conlog\.sh' "$new")" = 1 ] || { rm -f "$new"; die "Safety check failed: the new rpt.conf does not look right. Your rpt.conf was not changed."; }
+    [ "$(wc -l < "$new")" -eq $(( $(wc -l < "$RPT") + add )) ] || { rm -f "$new"; die "Safety check failed: unexpected line count. Your rpt.conf was not changed."; }
+    # 1.8: the new file takes the owner and permissions of the old one and replaces it in one step (a symbolic link is written through, as before)
+    if [ -L "$RPT" ]; then
+      cat "$new" > "$RPT" || die "Could not write $RPT"
+    else
+      chown --reference="$RPT" "$new" 2>/dev/null; chmod --reference="$RPT" "$new" 2>/dev/null
+      mv -f "$new" "$RPT" || die "Could not write $RPT"
+    fi
     rm -f "$new"
-    note "two lines added under [$NODE]; backup: $back"
+    note "$add line(s) added under [$NODE]; backup: $back"
   fi
   /usr/sbin/asterisk -rx "module reload app_rpt.so" >/dev/null 2>&1 || warn "Could not reload app_rpt. Run: sudo asterisk -rx \"module reload app_rpt.so\""
 
