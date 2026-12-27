@@ -134,7 +134,7 @@ Favorites page shows the callsign's town only where the node list gives no locat
    Before installing, make a backup: `sudo tar czf ~/connect-lookup-before-NEW.tgz /var/lib/connect-lookup`.
    Check the page (Ctrl+F5), Connected now, Last 24 hours, a blank EchoLink row, and on a
    Pi image a reboot (names must come back).
-2. **Upload to GitHub by hand** at https://github.com/k4jlb/stumpyware/upload/main
+2. **Publish** by opening a pull request on a branch (Jerry merges it), or upload to GitHub by hand at https://github.com/k4jlb/stumpyware/upload/main
    (main folder) and https://github.com/k4jlb/stumpyware/upload/main/docs (docs folder):
    - main folder: `install-connect-lookup.sh`, `README.md`, `CHANGELOG.md`, `MAINTAINER-NOTES.md`
      (and `ROLLBACK.md`, `stumpyware-rollback.sh` only if they changed).
@@ -162,6 +162,22 @@ installer. `sudo bash stumpyware-rollback.sh --save` keeps the program files tha
 installed now (one copy, in `/var/backups/stumpyware-rollback`); `--restore` puts them
 back; `--status` shows both. It never touches favorites, buttons, history or the
 password. Also keep the data backup from step 1 (`.tgz` of `/var/lib/connect-lookup`).
+
+## C2. What is in this repository
+
+- `install-connect-lookup.sh` - the one installer (also does `--uninstall`, `--check`, `--password`, `--qrz`). Its name stays.
+- `stumpyware-rollback.sh`, `ROLLBACK.md` - the separate rollback helper.
+- `README.md` - short front page (Install, Back up, Remove, then everything else folded under More).
+  `CHANGELOG.md` - what changed in each version (the README no longer repeats it).
+- `docs/STEP-BY-STEP-GUIDE.txt` - guide for beginners. `VERSION` - the number nodes read once a day.
+- `tests/uninstall-test.sh` - installs on a fake node in a throwaway container, then proves what `--uninstall`,
+  `--uninstall --delete-history`, `--uninstall --everything` and the rollback helper remove or leave behind
+  (`STUMPYWARE_TEST_CONTAINER=yes bash tests/uninstall-test.sh [OLD-INSTALLER.sh]`). Run it before a release.
+  Not covered: real systemd, real hardware, real lookup sites.
+
+What each removal leaves (proven by that script): plain `--uninstall` keeps history, Quick actions, panel
+favorites/settings, the set-aside password (`kept/`), the `rpt.conf` backups, `/var/backups/connect-lookup`
+and the rollback copy; `--delete-history` also deletes the history; `--everything` leaves nothing.
 
 ## D. Build notes (for Claude)
 

@@ -6,7 +6,11 @@ if a new version does not suit you.
 
 ## How to use it
 
-Run these on the node (they need `sudo`).
+Run these on the node (they need `sudo`). Download the helper first (it is not part of the installer):
+
+```
+curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/stumpyware-rollback.sh
+```
 
 **1. Before you update**, keep a copy of the version you have now:
 
@@ -44,6 +48,12 @@ password and your node's own settings (`rpt.conf`) are never changed by a rollba
 The kept copy stays after a restore, so you can restore again if you need to.
 
 ## Good to know
+
+- Rollback goes back one version of the program files. It is **not** a reinstall: after `--uninstall` the two lines
+  StumpyWare added to `rpt.conf` are gone, and `--restore` does not put them back, so connections would not be logged.
+  After a removal, install again with the installer instead.
+- The kept copy stays when you run `--uninstall` (or `--uninstall --delete-history`). Only `--uninstall --everything`
+  deletes it.
 
 - If you run `--save` after you already updated, it warns you and keeps the older copy. Only
   if you really want to throw the older kept copy away and keep the new version instead:
