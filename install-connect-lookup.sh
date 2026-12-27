@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.8"
+VERSION="1.8.1"
 KEYED_FEATURE=yes   # "who is keyed": set to no (and raise VERSION) to take it off every node that installs that version
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
@@ -52,6 +52,7 @@ NODE=""
 YES=0
 QRZ=0
 PWSET=0
+VERCHK=
 DELALL=0
 DELHIST=0
 MODE=install
@@ -108,6 +109,9 @@ Options:
                      Read-only switch (the switch is at the top of the panel).
                      Needs StumpyWare to be
                      installed already.
+  --no-version-check install with the daily "is there a newer version" look at
+                     GitHub switched off (stays off through later updates)
+  --version-check    switch that daily look on again
   --yes              do not ask for confirmation
   --uninstall        remove everything this installer added
   --delete-history   with --uninstall: also delete the saved connection history
@@ -1344,6 +1348,13 @@ emit_checkver() { cat <<'CL_EOF_CHECKVER'
 # and save it for the page. Read-only notice: nothing is downloaded or installed.
 OUT="${CL_VEROUT:-/var/log/asterisk/node-history/latest-version.txt}"
 URL="${CL_VERURL:-https://raw.githubusercontent.com/k4jlb/stumpyware/main/VERSION}"
+# 1.8.1: the check can be switched off: while the file /var/lib/connect-lookup/no-version-check exists, nothing is asked from GitHub and no
+# "newer version" notice is shown (an update of StumpyWare never removes that file). Switch it on again by deleting the file.
+if [ -e "${CL_VEROFF:-/var/lib/connect-lookup/no-version-check}" ]; then
+  rm -f "$OUT" 2>/dev/null
+  echo "The daily version check is switched off (no-version-check file)."
+  exit 0
+fi
 # the project's GitHub address before the StumpyWare name; asked only if the new address gives no answer
 OLDURL=""; [ -z "$CL_VERURL" ] && OLDURL="https://raw.githubusercontent.com/k4jlb/connect-lookup/main/VERSION"
 getv() { ${CL_CURL:-curl} -fsSL -m 20 -A ConnectLookup-versioncheck "$1" 2>/dev/null | head -c 64 | head -n 1 | tr -d '\r[:space:]'; }
@@ -3365,7 +3376,7 @@ emit_macro() { cat <<'CL_EOF_MACRO'
 # StumpyWare Quick actions: runs one button from this node's saved list when the page asks for it.
 # The page only names a line of the saved list (its line number and a fingerprint of that line); the command
 # itself is always built here, from the saved list, after the line is checked again. Nothing typed on the page is ever run.
-# Kinds:  connect = connect this node to a node number (3 to 7 digits)   dtmf = send DTMF digits (0-9 * #) on this node
+# Kinds:  connect = connect this node to a node number (3 to 7 digits)   dtmf = send DTMF digits (0-9 A-D * #) on this node
 Q=/run/connect-lookup/macro-q
 M=/var/lib/connect-lookup/macros/macros-@NODE@.txt
 AST=${CL_ASTERISK:-/usr/sbin/asterisk}
@@ -3392,7 +3403,7 @@ run_one() {
       if ! [[ $val =~ ^[0-9]{3,7}$ ]] || [ "$val" = "@NODE@" ]; then reply "$id" "ERR That button has a bad node number in the saved list."; return; fi
       out=$("$AST" -rx "rpt cmd @NODE@ ilink 3 $val" 2>&1); rc=$? ;;
     dtmf)
-      if ! [[ $val =~ ^[0-9*#]{1,32}$ ]]; then reply "$id" "ERR That button has bad DTMF digits in the saved list."; return; fi
+      if ! [[ $val =~ ^[0-9A-D*#]{1,32}$ ]]; then reply "$id" "ERR That button has bad DTMF digits in the saved list."; return; fi
       out=$("$AST" -rx "rpt fun @NODE@ $val" 2>&1); rc=$? ;;
     *) reply "$id" "ERR That button has an unknown kind in the saved list."; return ;;
   esac
@@ -4141,7 +4152,7 @@ function macro_check($name, $kind, $val) {
     $name = trim((string)$name); $kind = strtolower(trim((string)$kind)); $val = strtoupper(preg_replace('/\s+/', '', (string)$val));
     if ($name === '' || strlen($name) > 160 || !preg_match('//u', $name) || preg_match('/[\x00-\x1F\x7F|]/', $name) || $name[0] === '#') return null;
     if ($kind === 'connect') { if (!preg_match('/^[0-9]{3,7}$/', $val) || $val === '@NODE@') return null; }
-    elseif ($kind === 'dtmf') { if (!preg_match('/^[0-9*#]{1,32}$/', $val)) return null; }
+    elseif ($kind === 'dtmf') { if (!preg_match('/^[0-9A-D*#]{1,32}$/', $val)) return null; }   // 1.8.1: letters A-D too, as the DTMF box allows
     else return null;
     return [$name, $kind, $val];
 }
@@ -4180,7 +4191,7 @@ if (isset($_GET['macro'])) {
         $lines = [];
         foreach (array_values($in) as $n => $x) {
             $m = is_array($x) && is_string($x['n'] ?? null) && is_string($x['k'] ?? null) && is_string($x['v'] ?? null) ? macro_check($x['n'], $x['k'], $x['v']) : null;
-            if ($m === null ) $res(false, 'Button ' . ($n + 1) . ' is not filled in right (name, and a code of 0-9 * # or a node number).');
+            if ($m === null ) $res(false, 'Button ' . ($n + 1) . ' is not filled in right (name, and a code of 0-9 A-D * # or a node number).');
             $lines[] = implode('|', $m);
         }
         if (!is_dir(MACRODIR) || !is_writable(MACRODIR)) $res(false, 'The web server cannot save the list on this node. Run the installer again.');
@@ -4188,7 +4199,7 @@ if (isset($_GET['macro'])) {
         if ($lk) flock($lk, LOCK_EX);
         if (!hash_equals(hash('sha256', macro_raw()), (string)($b['base'] ?? ''))) $res(false, 'The list was changed somewhere else meanwhile. Press Cancel, then Edit macros again.');
         $txt = "# StumpyWare Quick actions for node @NODE@ (saved from the Edit macros screen " . date('Y-m-d H:i') . ")\n"
-             . "# One button per line:  name|kind|value   kind: dtmf (0-9 * #) or connect (a node number)\n"
+             . "# One button per line:  name|kind|value   kind: dtmf (0-9 A-D * #) or connect (a node number)\n"
              . ($lines ? implode("\n", $lines) . "\n" : '');
         $tmp = MACRODIR . '/.macros-@NODE@.tmp';
         if (is_file(MACROS)) @copy(MACROS, MACROS . '.bak');
@@ -4932,6 +4943,13 @@ function cell(tr, content, cls){
   tr.appendChild(td);
   return td;
 }
+// 1.8.1: the callsign for a QRZ address: a slash ending such as /MOBILE, /P or /4 is dropped (W8LM/MOBILE -> W8LM); with a prefix in front (VE3/K4JLB,
+// DL/K4JLB) the part that is a full callsign is used (K4JLB). If no part looks like a full callsign the text is used as it was.
+function qrzBase(cs) {
+  var p = String(cs).toUpperCase().split('/'), full = /^[A-Z0-9]{1,3}[0-9][A-Z]{1,4}$/;
+  if (p.length === 2) { if (full.test(p[0])) return p[0]; if (full.test(p[1])) return p[1]; }
+  return p.join('/');
+}
 function nodeCell(tr, s){
   var n = String(s.node);
   var td = cell(tr, /^3[0-9]{6}$/.test(n) ? n.substring(1) : n);  // 1.7.12: an EchoLink node is shown without its leading 3 (the -E says what it is); data-node and everything else keep the full number
@@ -4939,7 +4957,7 @@ function nodeCell(tr, s){
   var cs = m ? m[0] : '';
   if (cs === n && /[0-9]/.test(cs) && /[A-Za-z]/.test(cs)) {
     var a = document.createElement('a');
-    a.href = 'https://www.qrz.com/db/' + encodeURIComponent(cs.toUpperCase());
+    a.href = 'https://www.qrz.com/db/' + encodeURIComponent(qrzBase(cs));
     a.target = '_blank';
     a.rel = 'noopener';
     a.textContent = n;
@@ -4973,7 +4991,7 @@ function callCell1(s){
   var cs = m ? m[0] : '';
   if (cs && /[0-9]/.test(cs) && /[A-Za-z]/.test(cs)) {
     var a = document.createElement('a');
-    a.href = 'https://www.qrz.com/db/' + encodeURIComponent(cs.toUpperCase());
+    a.href = 'https://www.qrz.com/db/' + encodeURIComponent(qrzBase(cs));
     a.target = '_blank';
     a.rel = 'noopener noreferrer';
     a.textContent = call;
@@ -6316,6 +6334,13 @@ var known = {};
 if (data && data.sessions) for (var j = 0; j < data.sessions.length; j++) { var x = data.sessions[j]; if (x.call && /^3[0-9]{6}$/.test(String(x.node))) known[String(x.node)] = String(x.call).trim(); }
 // A callsign at the start of a name cell opens its QRZ page (same address StumpyWare uses); -L / -R style endings are dropped for the address. A link the cell already had is replaced.
 // In the Favorites list the Name column then shows only the callsign (the words after it are left out); other tables keep their text.
+// 1.8.1: the callsign for a QRZ address: a slash ending such as /MOBILE, /P or /4 is dropped (W8LM/MOBILE -> W8LM); with a prefix in front (VE3/K4JLB,
+// DL/K4JLB) the part that is a full callsign is used (K4JLB). If no part looks like a full callsign the text is used as it was.
+function qrzBase(cs) {
+  var p = String(cs).toUpperCase().split('/'), full = /^[A-Z0-9]{1,3}[0-9][A-Z]{1,4}$/;
+  if (p.length === 2) { if (full.test(p[0])) return p[0]; if (full.test(p[1])) return p[1]; }
+  return p.join('/');
+}
 function linkCall(cell) {
   if (cell.querySelector('a.cl-qrz')) return;
   var kids = cell.children.length;
@@ -6326,7 +6351,7 @@ function linkCall(cell) {
   if (!m) return;
   var a = doc.createElement('a');
   a.className = 'cl-qrz';
-  a.href = 'https://www.qrz.com/db/' + encodeURIComponent(m[2].split('-')[0].toUpperCase());
+  a.href = 'https://www.qrz.com/db/' + encodeURIComponent(qrzBase(m[2].split('-')[0]));
   a.target = '_blank';
   a.rel = 'noopener noreferrer';
   a.textContent = m[2];
@@ -6740,7 +6765,7 @@ emit_panel_macros() { cat <<'CL_EOF_PANEL_MACROS'
       };
       var valErr = function (k, v) {
         if (k === 'connect') return /^[0-9]{3,7}$/.test(v) && v !== String(M.st.node) ? '' : 'Enter a node number (3 to 7 digits), not this node itself.';
-        return /^[0-9*#]{1,32}$/.test(v) ? '' : 'The code can only use the digits 0-9, * and # (up to 32).';
+        return /^[0-9A-D*#]{1,32}$/i.test(v) ? '' : 'The code can only use the digits 0-9, the letters A-D, * and # (up to 32).';
       };
       var draw = function () {
         ttl.textContent = 'Macros - node ' + M.st.node;
@@ -7323,6 +7348,31 @@ function stats_active($r): string {
     $rs = (int)($r->node->regseconds ?? 0);
     return ($rs > 0 && time() - $rs <= 600 && $rs <= time() + 60) ? '1' : '0';
 }
+// 1.8.1: when each favorite last transmitted (for the faint "recently active" mark). The best of: the stats site's lastkeyup (the time it received the node's last key-up post; empty for nodes that
+// send none), the node's keyed flag, and a rise in its key-up count or transmit time between two of our batch answers (dated when the stats site got the newer answer; if our previous answer is more than
+// 10 minutes older, dated at that previous answer, as the rise could have happened anywhere in the gap). A rise faster than possible (more than one key-up per 3 s, or more transmit seconds than twice the
+// elapsed time: a broken node) is ignored. Kept in the panel's RAM folder only; nothing is written to any other file.
+function fav_track(array $out, int $now): array {
+    $kf = RUN . '/fkey.json';
+    $trk = @json_decode((string)@file_get_contents($kf), true);
+    if (!is_array($trk)) $trk = [];
+    $new = [];
+    foreach ($out as $k => $e) {
+        if (!empty($e['off'])) continue;
+        $u = (int)@strtotime((string)($e['u'] ?? '')); if ($u <= 0 || $u > $now + 60) $u = $now;
+        $p = $trk[$k] ?? null; $last = is_array($p) ? (int)($p['last'] ?? 0) : 0;
+        // 1.8.1-rc6: the stats site's keyed flag and lastkeyup time say nothing about how long a key was down (an ID of 3 seconds looks the same as talking), so they are not used here;
+        // only a rise in the node's counters counts, and only when the transmit time that rose is at least 10 seconds per key-up that rose (talking, not IDs)
+        if (is_array($p) && isset($p['ku'], $p['tt'], $p['u'], $p['t']) && $e['ku'] >= $p['ku'] && $e['tt'] >= $p['tt'] && ($e['ku'] > $p['ku'] || $e['tt'] > $p['tt'])) {
+            $dt = $u - (int)$p['u'];
+            if ($dt > 0 && !($e['tt'] - $p['tt'] > 2 * $dt || ($e['ku'] - $p['ku']) > $dt / 3) && ($e['tt'] - $p['tt']) >= 10 * max(1, $e['ku'] - $p['ku'])) $last = max($last, ($now - (int)$p['t'] > 600) ? (int)$p['t'] : $u);
+        }
+        $new[$k] = ['ku' => $e['ku'], 'tt' => $e['tt'], 'u' => $u, 't' => $now, 'last' => $last];
+        $out[$k]['last'] = $last;
+    }
+    if (is_dir(RUN) && is_writable(RUN) && @file_put_contents("$kf." . getmypid(), json_encode($new)) !== false) @rename("$kf." . getmypid(), $kf);
+    return $out;
+}
 // 1.7.39: ONE question for all favorites (api.allstarlink.org/v1/stats/multi-nodes: keyed, # Links, key-ups, transmit time, uptime for every node asked about, not cached by
 // the site). The favorites the page has asked about in the last 15 minutes are asked together, at most every 30 seconds and at most 4 times a minute (the site allows 3600 an hour per internet address, shared by every node behind it), and never for 5 minutes
 // after a refusal (429). It replaces the one-question-per-favorite traffic. It has no registration time, so a favorite counts as "up" (the dark color kept for the phone view)
@@ -7367,8 +7417,10 @@ function fav_batch(string $n): ?array {
                     if (is_array($e) && $st === null && array_key_exists('stats', $e)) { $out[(string)$k] = ['off' => 1, 'wt' => !empty($e['webtransceiver']) ? 1 : 0]; continue; }   // the node exists but has not posted stats lately
                     if (!is_array($st) || !array_key_exists('keyed', $st) || !isset($st['link_count'])) continue;
                     $out[(string)$k] = ['k' => !empty($st['keyed']) ? 1 : 0, 'l' => (int)$st['link_count'], 'ku' => (int)($st['totalkeyups'] ?? 0), 'tt' => (int)($st['totaltxtime'] ?? 0),
-                        'up' => (int)($st['apprptuptime'] ?? 0), 'wt' => !empty($e['webtransceiver']) ? 1 : 0, 'u' => (string)($st['updated_at'] ?? '')];
+                        'up' => (int)($st['apprptuptime'] ?? 0), 'wt' => !empty($e['webtransceiver']) ? 1 : 0, 'u' => (string)($st['updated_at'] ?? ''),
+                        'lk' => (is_int($st['lastkeyup'] ?? null) && $st['lastkeyup'] > 0 && $st['lastkeyup'] <= $now + 60) ? (int)$st['lastkeyup'] : 0];
                 }
+                $out = fav_track($out, $now);
                 $b = ['t' => $now, 'nodes' => $out];
                 if (@file_put_contents("$bf." . getmypid(), json_encode($b)) !== false) @rename("$bf." . getmypid(), $bf);
                 $age = 0; $has = isset($out[$n]);
@@ -7393,7 +7445,8 @@ if (isset($_GET['fstats'])) {
     if ($b) {
         $s = !empty($b['off']) ? ['node' => $n, 'active' => '0', 'keyed' => '0', 'keyups' => 0, 'txtime' => 0, 'busyPct' => '-', 'linkCnt' => '-', 'wt' => $b['wt']]
            : ['node' => $n, 'active' => (string)$b['act'], 'keyed' => (string)$b['k'], 'keyups' => $b['ku'], 'txtime' => $b['tt'],
-              'busyPct' => ($b['up'] > 60 && $b['tt'] > 10) ? round(100 * $b['tt'] / $b['up']) : '-', 'linkCnt' => $b['l'], 'wt' => $b['wt']];
+              'busyPct' => ($b['up'] > 60 && $b['tt'] > 10) ? round(100 * $b['tt'] / $b['up']) : '-', 'linkCnt' => $b['l'], 'wt' => $b['wt'],
+              'ka' => !empty($b['last']) ? max(0, time() - (int)$b['last']) : -1];
         echo json_encode(['status' => "$n Rx%=" . $s['busyPct'] . ' LCnt=' . $s['linkCnt'], 'stats' => $s, 'batch' => 1]); exit;
     }
     $keep = RUN . '/fstats-' . $n . '.json';
@@ -7722,7 +7775,7 @@ else {
     fetch('?st=1', {cache: 'no-store'}).then(function(r){ return r.json(); }).then(function(d){
       if (d && d.err) state('Error: ' + d.err);
       else if (d && d.wait) state('Waiting for the panel service on the node...');
-      else if (d && d.node) { state('Live'); window.clLQ = d.lq || null; draw(d); favLinked(Array.isArray(d.lnodes) ? d.lnodes.map(String) : [], Array.isArray(d.links) ? d.links : []); // 1.7.23: the page's finishing touches (hidden Mode column, callsign links, "nodes linked" line, tags) are applied in this same moment, so the rebuilt table never shows for a split second without them (that made the right side jump on every key / un-key)
+      else if (d && d.node) { state('Live'); selfTx = d.tx == 1; window.clLQ = d.lq || null; draw(d); favLinked(Array.isArray(d.lnodes) ? d.lnodes.map(String) : [], Array.isArray(d.links) ? d.links : []); // 1.7.23: the page's finishing touches (hidden Mode column, callsign links, "nodes linked" line, tags) are applied in this same moment, so the rebuilt table never shows for a split second without them (that made the right side jump on every key / un-key)
         try { document.dispatchEvent(new Event('cl-redraw')); } catch (e) {} }
       nowLinks = (d && d.node && !d.err && !d.wait) ? (Array.isArray(d.links) ? d.links : []) : null; showMode();
     }).catch(function(){ state('Could not reach the node.'); nowLinks = null; showMode(); }).then(function(){ busy = false; });
@@ -7928,13 +7981,52 @@ else {
   // The # column keeps only the row's usual color from the stats answer (baseC).
   var baseC = {};
   function txColor(n){ return baseC[n] || 'transparent'; }
+  // 1.8.1: a faint amber bar on the left of a favorite that transmitted in the last 5 minutes: orange fading over the first 3 minutes, then blue fading completely out over the next 2 (the time comes from the stats site's lastkeyup,
+  // else from a rise in the node's key-up count; it is up to about a minute late and can not tell an ID from talking). Not red: red means keyed right now on the left side.
+  var recent = {};
+  // 1.8.1-rc4: a favorite that the left list shows keyed right now (red = a direct link that is transmitting, orange = a station the page names behind a link) or this node itself
+  // transmitting gets the same color on its row, twice a second, and loses it the moment the left list does. Only what the left list shows is used (no stats numbers, no minimum time);
+  // a favorite that is not in the left list keeps only the faint amber bar above.
+  var liveK = {}, liveSig = '', selfTx = false, liveSeen = {}, keyAt = {}, KEYMIN = 10;
+  // a station must be keyed 10 seconds before its row lights (so IDs of a few seconds never show); it clears the instant the left list clears it. The same 10 seconds decide the
+  // thin line for a favorite the left list shows: it is dated by the last moment its row was lit, never by the stats numbers (they cannot tell an ID from talking).
+  function liveTick(){
+    var rs = null, k = {}, seen = {}, nowS = Date.now() / 1000;
+    try { rs = parent.document.querySelectorAll('#nowBody tr[data-node]'); } catch (e) { rs = null; }
+    if (rs) for (var i = 0; i < rs.length; i++) {
+      var dn = rs[i].getAttribute('data-node'); seen[dn] = 1;
+      if (rs[i].classList.contains('keyed')) k[dn] = rs[i].classList.contains('talker') ? 't' : 'k';
+    }
+    if (rs) seen[NODE] = 1;
+    if (selfTx) k[NODE] = 'k';
+    liveSeen = rs ? seen : {};
+    var lit = {};
+    for (var n in k) { if (!keyAt[n]) keyAt[n] = nowS; if (nowS - keyAt[n] >= KEYMIN) { lit[n] = k[n]; recent[n] = nowS; } }
+    for (var m in keyAt) if (!k[m]) delete keyAt[m];
+    var sig = JSON.stringify(lit);
+    if (sig !== liveSig) { liveSig = sig; liveK = lit; favTxPaint(); }
+  }
   function favTxPaint(){
+    var nowS = Date.now() / 1000;
     for (var i = 0; i < fcells.length; i++) {
       var n = fcells[i].textContent.trim(), c0 = fcells[i].parentNode.cells[0], c = txColor(n);
       if (c0 && c0.getAttribute('data-cl-c') !== c) { c0.style.backgroundColor = c; c0.setAttribute('data-cl-c', c); }
+      if (!c0) continue;
+      var lk = liveK[n] || '';
+      if (c0.getAttribute('data-cl-lk') !== lk) {
+        c0.setAttribute('data-cl-lk', lk);
+        var lc = lk === 'k' ? 'rgb(107,32,32)' : 'rgb(110,70,10)';
+        if (lk) c0.style.setProperty('background-image', 'linear-gradient(' + lc + ',' + lc + ')', 'important'); else c0.style.removeProperty('background-image');
+      }
+      var age = lk ? 9999 : (recent[n] ? nowS - recent[n] : 9999), sh = '', tip = '';
+      if (lk) { sh = 'inset 3px 0 0 ' + (lk === 'k' ? '#e04646' : '#ffa21f'); tip = 'Keyed now'; }
+      if (age >= 0 && age < 300) { sh = age < 180 ? 'inset 3px 0 0 rgba(224,160,60,' + (0.85 - 0.55 * age / 180).toFixed(2) + ')' : 'inset 3px 0 0 rgba(80,150,230,' + (0.5 * (1 - (age - 180) / 120)).toFixed(2) + ')'; tip = 'Transmitted ' + (age < 90 ? 'about a minute' : Math.round(age / 60) + ' minutes') + ' ago (stats site, can be a minute late)'; }
+      if (c0.getAttribute('data-cl-sh') !== sh) { c0.setAttribute('data-cl-sh', sh); if (sh) c0.style.setProperty('box-shadow', sh, 'important'); else c0.style.removeProperty('box-shadow'); }
+      if ((c0.title || '') !== tip && (tip || c0.getAttribute('data-cl-tip'))) { c0.title = tip; if (tip) c0.setAttribute('data-cl-tip', '1'); else c0.removeAttribute('data-cl-tip'); }
     }
   }
   if (ftbl) setInterval(function(){ if (!document.hidden) favTxPaint(); }, 2000);
+  if (ftbl) setInterval(function(){ if (!document.hidden) liveTick(); }, 500);
   function favNodes(){ var a = []; for (var i = 0; i < fcells.length; i++) { var n = Number(fcells[i].textContent.trim()); if (n >= 2000 && n < 3000000) a.push(String(n)); } return a; }
   function gap(total){ return sCnt > 9000 ? 10000 : sCnt > 4000 ? 6000 : sCnt > 600 ? 4000 : sCnt > 200 ? 3000 : (sCnt > 2 * total || sCnt > 20) ? 2000 : 1000; }
   function hsl(hue, sat, light){ return 'hsl(' + hue + ' ' + sat + '% ' + light + '%)'; }
@@ -7971,9 +8063,9 @@ else {
       o.t = now;
       var p = dt > 0 ? Math.min(Math.round(td / dt * 100), 100) : 0;
       o.avg = st.keyed == 1 ? 100 : (o.avg + p > 2 ? Math.round(o.avg / 2 + p / 2) : 0);
-      if (mark) mark.classList.remove('cl-now');
-      mark = c0; c0.classList.add('cl-now');
+      // 1.8.1: the underline that moved down the Node column while the # Links column filled in is gone (scanBox below is kept)
       if (scanBox) scanBox.textContent = c0.textContent + ': ' + status + ((st.keyed != 1 && o.avg) ? ' Tx%=' + o.avg + ' ' + kd + '/' + td : '');
+      if (!liveSeen[n]) { if (st.ka >= 0) recent[n] = now - st.ka; else delete recent[n]; }   // 1.8.1-rc6: a favorite the left list shows is dated by the live view only
       baseC[n] = st.active != 1 ? 'transparent' : hsl(150, 50, st.wt == 1 ? 20 : 15);
       favTxPaint();
       var bc = row.cells[5], lc = row.cells[6];
@@ -9009,7 +9101,7 @@ seed_macros() {
   {
     printf '# StumpyWare Quick actions for node %s: the buttons in the box below the Favorites list in the panel.\n' "$NODE"
     printf '# Add, change, delete or reorder them with the Edit macros link in that box.\n'
-    printf '# One button per line:  name|kind|value   kind: dtmf (0-9 * #) or connect (a node number); at most 10.\n'
+    printf '# One button per line:  name|kind|value   kind: dtmf (0-9 A-D * #) or connect (a node number); at most 10.\n'
     printf '# Updates of StumpyWare never change this file.\n'
   } > "$tmp" && chmod 644 "$tmp" && chown "$own" "$tmp" && mv -f "$tmp" "$f" || { rm -f "$tmp"; warn "quick actions: could not write $f"; return 0; }
   note "quick actions: empty button list made in $f (add buttons with Edit macros in the panel)"
@@ -9687,7 +9779,11 @@ fi
   else
     warn "could not start the who-is-keyed service (see: journalctl -u connect-lookup-keyed.service); the rest of StumpyWare is not affected"
   fi
-  if runuser -u asterisk -- "$CUSTOM/checkver.sh" 2>&1 | grep -q '^Newest published version' && [ -s "$LOGDIR/latest-version.txt" ]; then
+  if [ "$VERCHK" = off ]; then : > "$CARDDIR/no-version-check" 2>/dev/null && chmod 644 "$CARDDIR/no-version-check"; elif [ "$VERCHK" = on ]; then rm -f "$CARDDIR/no-version-check"; fi
+  if [ -e "$CARDDIR/no-version-check" ]; then
+    runuser -u asterisk -- "$CUSTOM/checkver.sh" >/dev/null 2>&1
+    note "the daily check for a newer version is switched OFF (file $CARDDIR/no-version-check); to switch it on again run this installer once with --version-check"
+  elif runuser -u asterisk -- "$CUSTOM/checkver.sh" 2>&1 | grep -q '^Newest published version' && [ -s "$LOGDIR/latest-version.txt" ]; then
     note "newest published version: $(head -n1 "$LOGDIR/latest-version.txt")"
   else
     warn "could not read the newest version from GitHub just now (the daily check will try again); the page works without it"
@@ -9819,6 +9915,7 @@ fi
   say "    newer version than this one exists, the 'Version' line at the top of the page"
   say "    says so, with a red 'get it on GitHub' link that fades slowly in and out. It only"
   say "    tells you; nothing installs by itself."
+  say "    To turn that daily look off, run this installer again with  --no-version-check"
   say "  - To remove everything later:  sudo bash $0 --uninstall"
 }
 
@@ -9953,6 +10050,8 @@ for a in "$@"; do
     --yes|-y)          YES=1 ;;
     --qrz)             QRZ=1 ;;
     --password)        PWSET=1 ;;
+    --no-version-check) VERCHK=off ;;
+    --version-check)   VERCHK=on ;;
     --check)           MODE=check ;;
     --uninstall)       MODE=uninstall ;;
     --delete-history)  DELHIST=1 ;;

@@ -3,6 +3,17 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-27 (version 1.8.1)
+- **Added (Favorites, keyed now):** a favorite that the left list shows keyed gets a red number cell and a red bar on its row (orange for a station the page names behind a link, and for this node's own transmit red). It lights only after the station has been keyed for 10 seconds, so IDs never show, and it clears the moment the left list does. Nothing comes from the stats site for this.
+- **Added (Favorites, recent transmit line):** a thin line on the left of a favorite that talked recently: orange fading over the first 3 minutes, then blue fading out over 2 more, gone after 5 minutes. For a favorite on the left list it is dated by the lit row above. For any other favorite it comes only from the stats counters, and only when the transmit time that rose is at least 10 seconds per key-up that rose; the stats site's keyed flag and lastkeyup time are not used because they say nothing about how long a key was down. Where the stats give no counters, or on the first answer after the page opens, there is no line.
+- **Added:** Quick actions DTMF buttons accept the letters A to D, as the DTMF box already did.
+- **Added:** the daily look at GitHub for a newer version can be switched off: install with `--no-version-check` (switch it on again with `--version-check`). It stays off through updates. The default is unchanged (on).
+- **Fixed:** the moving underline that stepped down the Favorites rows while the # Links column filled in is gone.
+- **Fixed:** QRZ links drop endings such as /MOBILE, /P or /4 (W8LM/MOBILE opens W8LM); with a prefix in front (VE3/K4JLB) the full callsign part is used.
+- **Proven:** fresh install (with and without AllScan present), updates from 1.7.11, 1.7.19, 1.7.26, 1.7.38 and 1.8, and the repository's uninstall test (30 and 38 checks) on practice machines; the Favorites rows, the 10-second rule and the fade colors in a real Chromium on a practice machine; the stats counter rule with fake answers (IDs give no line, a 22 second talk does). The left side of the page is unchanged.
+- **Not proven:** the orange behind-a-link row and this node's own transmit row on a real node; the thin line from the stats site on a real node.
+- **Taken away:** nothing.
+
 ## 2026-12-27 (version 1.8)
 - **Fixed (Favorites after the stats site upgrade):** the AllStarLink stats site was upgraded on 2026-12-26 and no longer sends the online status, so the green mark in Favorites was lost. Favorites now ask the new multi-node stats call once for all favorites (at most 4 questions a minute) and keep the # Links numbers filling. After any "slow down" (429) answer every question to the stats site pauses for 5 minutes. The red activity mark is gone from Favorites for good (the stats site reports too late; stations linked to your node already show keyed on the left).
 - **Changed:** clicking a node number in Favorites opens its page on www.allstarlink.org/stats.
