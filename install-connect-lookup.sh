@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.8.3"
+VERSION="1.8.4"
 KEYED_FEATURE=yes   # "who is keyed": set to no (and raise VERSION) to take it off every node that installs that version
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
@@ -7368,8 +7368,12 @@ function fav_track(array $out, int $now): array {
         $kt = isset($e['kt']) ? (int)$e['kt'] : -1; $upt = (int)($e['up'] ?? 0);
         // rc12: a keytime of 0 may also mean "this node reports none" (AllScan reads it so), so 0 counts only when something else backs it: the keyed flag, a lastkeyup within 2 minutes of the post, or a counter rise since our last answer
         $bk = !empty($e['k']) || (!empty($e['lk']) && abs($u - (int)$e['lk']) <= 120) || (is_array($p) && isset($p['ku'], $p['tt']) && ($e['ku'] > $p['ku'] || $e['tt'] > $p['tt']));
-        if ($kt >= 0 && ($kt > 0 || $bk) && $upt > 0 && $kt < $upt - 60) { $kl = $u - $kt; if ($kl > 0 && $kl <= $now + 60) $last = max($last, min($kl, $now)); }
-        // 1.8.1-rc6: the stats site's keyed flag and lastkeyup time say nothing about how long a key was down (an ID of 3 seconds looks the same as talking), so they are not used here;
+        // rc15: the stats site's lastkeyup (an exact time, sent by nodes with a radio; null for hubs) is used first when it is valid (a real time, not in the future, not before the node's own uptime start);
+        // keytime is the backup for a node that sends no lastkeyup. On the favorites measured Dec 27 both name the same key (within 1 to 8 seconds) and lastkeyup is the later of the two.
+        $lkv = (int)($e['lk'] ?? 0); $haveLk = $lkv > 1000000000 && $lkv <= $u + 60 && ($upt <= 0 || $lkv >= $u - $upt - 60);
+        if ($haveLk) $last = max($last, min($lkv, $now));
+        elseif ($kt >= 0 && ($kt > 0 || $bk) && $upt > 0 && $kt < $upt - 60) { $kl = $u - $kt; if ($kl > 0 && $kl <= $now + 60) $last = max($last, min($kl, $now)); }
+        // 1.8.1-rc6: the keyed flag says nothing about how long a key was down (an ID of 3 seconds looks the same as talking), so it is not used here (lastkeyup and keytime are used above, rc15);
         // only a rise in the node's counters counts, and only when the transmit time that rose is at least 6 seconds per key-up that rose (talking, not IDs)
         if (is_array($p) && isset($p['ku'], $p['tt'], $p['u'], $p['t']) && $e['ku'] >= $p['ku'] && $e['tt'] >= $p['tt'] && ($e['ku'] > $p['ku'] || $e['tt'] > $p['tt'])) {
             $dt = $u - (int)$p['u'];

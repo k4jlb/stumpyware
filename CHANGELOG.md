@@ -3,6 +3,12 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-27 (version 1.8.4)
+- **Changed (Favorites, unlinked favorites):** the stats site now sends `lastkeyup` (the exact time of the node's last key-up) for most nodes with a radio. The thin line now uses it first when it is a valid time; keytime (1.8.3) is the backup for a node that sends no lastkeyup. On the favorites measured on Dec 27 both name the same key within 1 to 8 seconds, and every favorite with lastkeyup also had keytime, so no favorite is gained or lost; the date is exact with no subtraction. Hubs and nodes with no radio send neither, as before.
+- **Proven:** practice machines: fresh install, updates from 1.7.38 and 1.8.1 (with and without AllScan), and a check of the rules with sample answers (valid lastkeyup used; none: keytime used; hub, future or pre-boot times ignored).
+- **Not proven:** a real key on a real node with lastkeyup (how soon it shows; whether an ID moves lastkeyup - an earlier measurement of one node says no).
+- **Added / Taken away:** nothing else.
+
 ## 2026-12-27 (version 1.8.3)
 - **Changed (Favorites, unlinked favorites):** the stats site's `keytime` field (seconds since a node's own radio last keyed) is back, and the Favorites thin line now uses it for a favorite that is not on the left list: the key is dated at the stats post time minus keytime, so a radio node that talked is shown at the right time. A node with no radio shows a keytime about as large as its uptime; that is ignored, and a keytime of 0 counts only when the keyed flag, a fresh lastkeyup or a counter rise agrees. IDs and network traffic do not move keytime (measured).
 - **Changed (Favorites, linked favorites):** a favorite the left list shows keyed lights after 5 seconds, so a short ID does not light it. This node's own transmit still lights at once.
