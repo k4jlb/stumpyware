@@ -3,6 +3,13 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-28 (version 1.8.5)
+- **Changed (page edges):** the page held back about 31 px at the right edge (16 px padding plus 15 px kept for the scroll bar) and the right panel had its own 15 px bar. The right padding is now 6 px (the left stays 16 px), and the scroll bars of the page, the right panel and the Favorites list are slim (6 px), dim and still draggable, in the night, day and terminal looks. The bar space is still kept from the first paint, so the page does not jump on load. The old scroll-bar color settings were removed because they switch the slim bars off. The width saved goes to the right column.
+- **Added (title link):** the node number in the page title (top left) is a link to that node's AllStarLink stats page (https://www.allstarlink.org/stats/YOURNODE), opening in a new tab like the node numbers in Connected now. The title keeps its look (underline only when the mouse is over it).
+- **Proven:** practice machines: fresh install (17/17), updates from 1.8.1 with AllScan (24/24) and 1.7.38 (21/21), a real Chromium check of the bar widths (page 15 px to 6 px, Favorites box 12 px to 6 px in night, day and terminal looks, no sideways scroll at 1366, 1920, 2560 and phone widths), and a click on the title link opening the right address. On node 684973 (Edge on Windows): Jerry looked and said it was good.
+- **Not proven:** the look on every Windows scaling and monitor size (24, 27, 32 inch).
+- **Added / Taken away:** nothing else.
+
 ## 2026-12-27 (version 1.8.4)
 - **Changed (Favorites, unlinked favorites):** the stats site now sends `lastkeyup` (the exact time of the node's last key-up) for most nodes with a radio. The thin line now uses it first when it is a valid time; keytime (1.8.3) is the backup for a node that sends no lastkeyup. On the favorites measured on Dec 27 both name the same key within 1 to 8 seconds, and every favorite with lastkeyup also had keytime, so no favorite is gained or lost; the date is exact with no subtraction. Hubs and nodes with no radio send neither, as before.
 - **Proven:** practice machines: fresh install, updates from 1.7.38 and 1.8.1 (with and without AllScan), and a check of the rules with sample answers (valid lastkeyup used; none: keytime used; hub, future or pre-boot times ignored).

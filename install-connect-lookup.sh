@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.8.4"
+VERSION="1.8.5"
 KEYED_FEATURE=yes   # "who is keyed": set to no (and raise VERSION) to take it off every node that installs that version
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
@@ -4426,7 +4426,7 @@ if ($PANEL !== null) {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>StumpyWare - Node @NODE@</title>
 <style>
-body{font:15px system-ui,sans-serif;background:#111;color:#d3d8df;margin:0;padding:16px}
+body{font:15px system-ui,sans-serif;background:#111;color:#d3d8df;margin:0;padding:16px 6px 16px 16px}   /* rc16/rc18: the right side is 6 px (was 16); the left stays 16 px */
 h1{font-size:20px;margin:0 0 4px}
 .brand{font-weight:700;font-style:italic}
 h2{font-size:16px;margin:24px 0 8px;color:#9ecbff}
@@ -4438,6 +4438,8 @@ th{color:#999;font-weight:600;font-size:13px}
 a{color:#7cc4ff;text-decoration:none}
 a:hover{text-decoration:underline}
 a.nl{color:inherit}
+.hdr h1 a.nl{text-decoration:none;cursor:pointer}   /* rc17: the node number in the title opens this node's AllStarLink stats page (same address as the node links in Connected now); the title keeps its look */
+.hdr h1 a.nl:hover{text-decoration:underline}
 #ver a{color:#e05555;text-decoration:underline;animation:clpulse 4s ease-in-out infinite}
 #ver a:hover{animation:none;opacity:1}
 @keyframes clpulse{0%,100%{opacity:.35}50%{opacity:1}}
@@ -4509,6 +4511,14 @@ body.wp #panel{display:flex;flex-direction:column;position:sticky;top:16px;heigh
 #panelf.cl-hold{opacity:0}
 /* 1.8: the page's own vertical scrollbar space is kept from the first paint, so the page no longer loads about 1/8 inch too far right and slides back when the lists fill and the scrollbar appears */
 html{scrollbar-gutter:stable}
+/* rc18: slim, quiet scroll bars (6 px, dim, still draggable) for the page and the two lists; the standard scrollbar-color / scrollbar-width are not used because they switch these rules off. The space kept for the page bar (scrollbar-gutter) shrinks to match. */
+html::-webkit-scrollbar,.hscroll::-webkit-scrollbar,#nscroll::-webkit-scrollbar{width:6px;height:6px;background:transparent}
+html::-webkit-scrollbar-thumb,.hscroll::-webkit-scrollbar-thumb,#nscroll::-webkit-scrollbar-thumb{background:#2e3b4d;border-radius:3px}
+html::-webkit-scrollbar-thumb:hover,.hscroll::-webkit-scrollbar-thumb:hover,#nscroll::-webkit-scrollbar-thumb:hover{background:#42566e}
+html::-webkit-scrollbar-corner,.hscroll::-webkit-scrollbar-corner,#nscroll::-webkit-scrollbar-corner{background:transparent}
+html:has(body.day)::-webkit-scrollbar-thumb,body.day .hscroll::-webkit-scrollbar-thumb,body.day #nscroll::-webkit-scrollbar-thumb{background:#b9c1cb}
+html:has(body.day)::-webkit-scrollbar-thumb:hover,body.day .hscroll::-webkit-scrollbar-thumb:hover,body.day #nscroll::-webkit-scrollbar-thumb:hover{background:#9aa5b2}
+html:has(body.cls)::-webkit-scrollbar-thumb,body.cls .hscroll::-webkit-scrollbar-thumb,body.cls #nscroll::-webkit-scrollbar-thumb{background:#444}
 @media (min-width:1500px){body.wp #wrap{grid-template-columns:minmax(0,1fr) minmax(380px,min(38%,760px))}body.wp #main table{max-width:none}#nowBody td:nth-child(3),#histBody td:nth-child(6){min-width:15em}}  /* 1.7.12: on wide windows (24, 27, 32 inch screens) the left tables run out to the edge of the left side (no 1100 px limit) and the panel stops growing at 760 px, so names stay on one line */
 @media (max-width:1100px){body.wp #wrap{grid-template-columns:1fr}body.wp #panel{position:static;height:85vh}}
 .opt{margin:10px 0 0;font-size:13px;color:#aaa}
@@ -4845,7 +4855,6 @@ body.cls:not(.day) #sw-foot,body.cls:not(.day) #sw-foot a,body.cls:not(.day) #cl
 body.cls .hscroll{max-height:none;overflow:visible}
 body.cls #nscroll{overflow:visible;margin-right:0}
 /* 1.7.23 (night look only; day and Classic keep theirs): scroll bars in a dim blue-gray that matches the dark cards instead of the bright system white */
-body:not(.day):not(.cls) .hscroll,body:not(.day):not(.cls) #nscroll,html:has(body.wp:not(.day):not(.cls)){scrollbar-color:#2e3b4d #10161e}
 .daybtn.clsbtn{width:auto;font:inherit;font-size:12px;padding:2px 9px;border-radius:999px}
 .daybtn.clsbtn[aria-pressed="true"]{color:#7cc4ff;border-color:#7cc4ff}
 #cl-linked{display:none}
@@ -4875,7 +4884,7 @@ body.day #cl-cpu{color:#1b1b1b}
 <body<?php if ($PANEL !== null) echo ' class="wp"'; ?>>
 <script>try { if (localStorage.getItem('cl-day') === '1') document.body.classList.add('day'); if (localStorage.getItem('cl-cls') === '1') document.body.classList.add('cls'); } catch (e) {}</script>
 <div id="top">
-<div class="hdr"><h1><span class="brand">StumpyWare</span> - Node @NODE@</h1><div class="sub" id="ver">Version @VERSION@</div><div class="sub" id="status">Loading...</div></div>
+<div class="hdr"><h1><span class="brand">StumpyWare</span> - Node <a class="nl" href="https://www.allstarlink.org/stats/@NODE@" target="_blank" rel="noopener noreferrer" title="Open this node on the AllStarLink stats page">@NODE@</a></h1><div class="sub" id="ver">Version @VERSION@</div><div class="sub" id="status">Loading...</div></div>
 <div class="opt optrow"><button type="button" id="dayBtn" class="daybtn" aria-label="Switch between a light and a black background" title="Light / black background"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg></button><button type="button" id="clsBtn" class="daybtn clsbtn" aria-pressed="false" title="Classic look: the old colors and scrolling of version 1.7.19">Classic</button><label><input type="checkbox" id="behindBox">Show who is keyed behind a link</label><a class="nmap" href="https://stats.allstarlink.org/stats/@NODE@/networkMap" target="_blank" rel="noopener noreferrer" title="AllStarLink stats site">Network map for node @NODE@</a></div>
 <div id="sumLine" class="sumline" hidden></div>
 </div>
@@ -5902,10 +5911,12 @@ put() {
 
 emit_panel_css() { cat <<'CL_EOF_PANEL_CSS'
 /* Restyles the right-hand panel to match the StumpyWare page: black, same fonts and colors. */
-html,body{background:#10161e !important;color:#d3d8df !important;font:15px system-ui,sans-serif !important;scrollbar-color:#555 #10161e !important}
+html,body{background:#10161e !important;color:#d3d8df !important;font:15px system-ui,sans-serif !important}
 a{color:#7cc4ff !important}
-::-webkit-scrollbar{background:#10161e !important}
-::-webkit-scrollbar-thumb{background:#555 !important}
+::-webkit-scrollbar{background:transparent !important}
+::-webkit-scrollbar-thumb{background:#2e3b4d !important;border-radius:3px}
+::-webkit-scrollbar-thumb:hover{background:#42566e !important}
+::-webkit-scrollbar-corner{background:transparent !important}
 header{background:#10161e !important;color:#9ecbff !important;border-bottom:1px solid #1b2633 !important;border-radius:0 !important;font-size:0 !important}
 header a,header small{font-size:15px !important;margin-right:12px !important}
 /* the top line keeps only the version and node title (the app's name is not shown): no login, logout, settings, users, touch screen or update links */
@@ -6021,7 +6032,7 @@ body:has(#sw-mark) #cl-echo-note{margin:2px 0 0 !important}
 html{--cl-card:#10161e;--cl-line:#1b2633;--cl-bg:#0a0f15;--cl-hov:#141c26;--cl-btnbg:#17212d;--cl-btnbd:#33445a;--cl-txt:#d3d8df;--cl-inp:#0a0f15;--cl-g:#2a8a5a;--cl-gt:#35d07f;--cl-r:#a04545;--cl-rt:#ff8a8a;--cl-a:#9a7b2c;--cl-at:#f2c94c;--cl-gh:#27824f;--cl-rh:#b03f3f;--cl-ah:#a9831f;--cl-hh:#fff;--cl-ahh:#fff}
 html[data-cl-day]{--cl-card:#e6eaef;--cl-line:#c8c8c8;--cl-bg:#d9dfe6;--cl-hov:#d4dbe3;--cl-btnbg:#eef1f5;--cl-btnbd:#adadad;--cl-txt:#1b1b1b;--cl-inp:#eef1f5;--cl-g:#1f6b3a;--cl-gt:#0a4a1e;--cl-r:#8f1212;--cl-rt:#8f1212;--cl-a:#8a6414;--cl-at:#6b4500;--cl-gh:#2f8f5b;--cl-rh:#c14d4d;--cl-ah:#e0b63a;--cl-hh:#fff;--cl-ahh:#1b1b1b}
 html:not([data-cl-ph]){overflow:hidden !important}
-html:not([data-cl-ph])::-webkit-scrollbar,html:not([data-cl-ph]) ::-webkit-scrollbar{width:8px !important}
+html:not([data-cl-ph])::-webkit-scrollbar,html:not([data-cl-ph]) ::-webkit-scrollbar{width:6px !important;height:6px !important}
 html:not([data-cl-ph]),html:not([data-cl-ph]) body{background:var(--cl-bg) !important}
 html:not([data-cl-ph]) body{padding:0 !important;margin:0 !important;max-width:none !important;min-width:0 !important;text-align:left !important}
 html:not([data-cl-ph]) body>br,html:not([data-cl-ph]) body h2.cl-sec{display:none !important}
@@ -6063,7 +6074,7 @@ html:not([data-cl-ph]) body #nodeForm#nodeForm :is([data-a="monitor"],input[type
 /* 1.7.20-rc4: only the Favorites list scrolls (its heading row stays in view); the top part (connection table, buttons) stays in place and grows; the Quick actions box stays below */
 html:not([data-cl-ph]) body{display:flex !important;flex-direction:column;height:100vh !important;overflow-y:auto !important;overflow-x:hidden !important;box-sizing:border-box !important}
 html:not([data-cl-ph]) body>*{flex:0 0 auto}
-html:not([data-cl-ph]) body>#cl-favscroll{flex:0 0 auto;min-height:0;max-height:var(--cl-fmax,none);overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;background:var(--cl-card);border:1px solid var(--cl-line);border-top:0;border-radius:0 0 12px 12px}
+html:not([data-cl-ph]) body>#cl-favscroll{flex:0 0 auto;min-height:0;max-height:var(--cl-fmax,none);overflow-y:auto;overflow-x:hidden;background:var(--cl-card);border:1px solid var(--cl-line);border-top:0;border-radius:0 0 12px 12px}
 html:not([data-cl-ph]) body>#cl-favscroll table.favs thead th{position:sticky;top:0;z-index:2;background:var(--cl-card) !important;box-shadow:0 1px 0 var(--cl-line)}
 html:not([data-cl-ph]) body>input.small{align-self:flex-start;margin:8px 16px 0}
 html:not([data-cl-ph]) body>#cl-mac{margin-bottom:8px !important}
@@ -6179,9 +6190,10 @@ html:not([data-cl-ph]) body table.favs td,html:not([data-cl-ph]) body table.grid
 html:not([data-cl-ph]) #cl-botrow>input.small,html:not([data-cl-ph]) #cl-botrow a.cl-mac-edit{border-radius:8px !important;border-color:var(--cl-btnbd) !important;background:var(--cl-btnbg) !important;color:var(--cl-txt) !important}
 html:not([data-cl-ph]) #cl-botrow a.cl-mac-edit:hover,html:not([data-cl-ph]) #cl-botrow>input.small:hover{background:var(--cl-hov) !important}
 /* 1.7.4-rc2: light background (the page sets data-cl-day on this panel while its day / night icon is on "light"): the same panel in soft neutral light gray colors, never pure white */
-html[data-cl-day],html[data-cl-day] body{background:#d9dfe6 !important;color:#1b1b1b !important;scrollbar-color:#adadad #d9dfe6 !important}
-html[data-cl-day] ::-webkit-scrollbar{background:#d9dfe6 !important}
-html[data-cl-day] ::-webkit-scrollbar-thumb{background:#adadad !important}
+html[data-cl-day],html[data-cl-day] body{background:#d9dfe6 !important;color:#1b1b1b !important}
+html[data-cl-day] ::-webkit-scrollbar{background:transparent !important}
+html[data-cl-day] ::-webkit-scrollbar-thumb{background:#b9c1cb !important}
+html[data-cl-day] ::-webkit-scrollbar-thumb:hover{background:#9aa5b2 !important}
 html[data-cl-day] a{color:#08407a !important}
 html[data-cl-day] header{background:#d9dfe6 !important;color:#0d3f73 !important;border-bottom-color:#c8c8c8 !important}
 html[data-cl-day] h1,html[data-cl-day] h2,html[data-cl-day] h3{color:#0d3f73 !important}
@@ -6220,11 +6232,11 @@ html[data-cl-day] .cl-ov .cl-it button.cl-del{color:#8f1212 !important}
 html[data-cl-day] table.favs tbody td:nth-child(7)[style*="rgb"]{color:#fff !important}
 html[data-cl-day] td.nodeNum[data-cl-fm]{color:#fff !important}
 html[data-cl-day] table.grid tr.lColor td,html[data-cl-day] table.grid tr.bColor td,html[data-cl-day] table.grid tr.cColor td.nodeNum{color:#fff !important}
-html:not([data-cl-day]):not([data-cl-cls]) body>#cl-favscroll,html:not([data-cl-day]):not([data-cl-cls]),html:not([data-cl-day]):not([data-cl-cls]) body{scrollbar-color:#2e3b4d #10161e !important}
 html[data-cl-cls]:not([data-cl-ph]) body>#cl-favscroll{flex:none;min-height:0;max-height:none;overflow:visible}
 html[data-cl-cls]:not([data-cl-day]){--cl-card:#111;--cl-line:#2a2a2a;--cl-bg:#111;--cl-hov:#1c1c1c;--cl-btnbg:#222;--cl-btnbd:#333;--cl-txt:#e6e6e6;--cl-inp:#1c1c1c}
-html[data-cl-cls]:not([data-cl-day]),html[data-cl-cls]:not([data-cl-day]) body{background:#111 !important;color:#e6e6e6 !important;scrollbar-color:#555 #111 !important}
-html[data-cl-cls]:not([data-cl-day]) ::-webkit-scrollbar{background:#111 !important}
+html[data-cl-cls]:not([data-cl-day]),html[data-cl-cls]:not([data-cl-day]) body{background:#111 !important;color:#e6e6e6 !important}
+html[data-cl-cls]:not([data-cl-day]) ::-webkit-scrollbar{background:transparent !important}
+html[data-cl-cls]:not([data-cl-day]) ::-webkit-scrollbar-thumb{background:#444 !important}
 html[data-cl-cls]:not([data-cl-day]) header{background:#111 !important;border-bottom-color:#2a2a2a !important}
 html[data-cl-cls]:not([data-cl-day]) table.favs thead tr,html[data-cl-cls]:not([data-cl-day]) table.grid thead tr,html[data-cl-cls]:not([data-cl-day]) table.grid tr.gColor td{background:#111 !important}
 html[data-cl-cls]:not([data-cl-day]) table.favs td,html[data-cl-cls]:not([data-cl-day]) table.grid td,html[data-cl-cls]:not([data-cl-day]) table.favs th,html[data-cl-cls]:not([data-cl-day]) table.grid th{border-bottom-color:#2a2a2a !important}
