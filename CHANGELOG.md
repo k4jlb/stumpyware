@@ -3,6 +3,18 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-28 (version 1.8.6)
+- **Taken away (panel note):** the line "Note: EchoLink favorites only work if EchoLink is installed on this node." under the panel buttons is gone, on every node. The Favorites box below moves up about a quarter inch (24 px measured).
+- **Taken away (Favorites heading):** the text "Highlighted number = connected now" at the right of the Favorites heading is gone.
+- **Taken away (top bar):** the "Network map for node N" link is gone. The node number in the page title still opens that node's AllStarLink stats page.
+- **Changed (day mode only, colors):** the light background is now the warm beige #f6f3ec (was light blue-gray #d9dfe6) and boxes, tables and cards are white #ffffff (were #e6eaef). Input boxes and buttons are beige, row hover is a slightly darker beige. Keyed red, orange, green and the pills keep their colors.
+- **Changed (day mode only, print):** table text is a little heavier (weight 500; the Description columns stay at 400), small column headings are 12 px and bold in #1b1b1b, and the light-grey labels (Show who is keyed..., footer, temperature, Quick actions label) are darker (#34404d, were #5f6b7a / #6b7480). Text colors in table cells are not changed, so every row state keeps its own print color.
+- **Fixed (day mode only, Favorites):** white print on a pale cell was invisible in three places that already existed in 1.8.5: the # Links number on its pale pill, the node number of a monitor or local-monitor favorite on desktop, and the node number of a linked favorite on a phone; they are dark blue now. The # cell of a lit favorite (red or orange fill, data-cl-lk k or t) had dark print on the dark fill, desktop and phone; it is white now.
+- **Unchanged:** the regular (night) look, the left side layout, the phone layout, Classic mode and everything else.
+- **Proven:** practice machines: fresh install and update from 1.8.5; real Chromium (day and night; 2194, 1100 and 390 px): no sideways scroll; every changed line outside the version label is a day-only rule; left-side fingerprint identical to 1.8.5; a check of 256 row-state combinations in Favorites (every attribute, class and inline fill the panel script writes, desktop and phone, with hover) found 0 cells under 4.5:1 contrast (1.8.5: 108); connection-table row states unchanged; the three removed texts are gone from the installed page. On the test node 684973 the release candidate was checked in Edge (day mode, lit rows simulated).
+- **Not proven:** finger swipe on a real phone and the Classic view were not checked; live keying on a real node was only simulated; the beige and white were sampled from a screenshot of another site's page.
+- **Added:** nothing.
+
 ## 2026-12-28 (version 1.8.5)
 - **Changed (page edges):** the page held back about 31 px at the right edge (16 px padding plus 15 px kept for the scroll bar) and the right panel had its own 15 px bar. The right padding is now 6 px (the left stays 16 px), and the scroll bars of the page, the right panel and the Favorites list are slim (6 px), dim and still draggable, in the night, day and terminal looks. The bar space is still kept from the first paint, so the page does not jump on load. The old scroll-bar color settings were removed because they switch the slim bars off. The width saved goes to the right column.
 - **Added (title link):** the node number in the page title (top left) is a link to that node's AllStarLink stats page (https://www.allstarlink.org/stats/YOURNODE), opening in a new tab like the node numbers in Connected now. The title keeps its look (underline only when the mouse is over it).
