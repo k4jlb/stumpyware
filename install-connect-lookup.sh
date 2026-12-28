@@ -4519,6 +4519,12 @@ html::-webkit-scrollbar-corner,.hscroll::-webkit-scrollbar-corner,#nscroll::-web
 html:has(body.day)::-webkit-scrollbar-thumb,body.day .hscroll::-webkit-scrollbar-thumb,body.day #nscroll::-webkit-scrollbar-thumb{background:#b9c1cb}
 html:has(body.day)::-webkit-scrollbar-thumb:hover,body.day .hscroll::-webkit-scrollbar-thumb:hover,body.day #nscroll::-webkit-scrollbar-thumb:hover{background:#9aa5b2}
 html:has(body.cls)::-webkit-scrollbar-thumb,body.cls .hscroll::-webkit-scrollbar-thumb,body.cls #nscroll::-webkit-scrollbar-thumb{background:#444}
+/* rc19: browsers without the ::-webkit-scrollbar styling (Firefox) get the standard thin bar in the same dim colors; Chrome, Edge and Safari use the 6 px bars above */
+@supports not selector(::-webkit-scrollbar){
+html,.hscroll,#nscroll{scrollbar-width:thin;scrollbar-color:#2e3b4d transparent}
+html:has(body.day),body.day .hscroll,body.day #nscroll{scrollbar-color:#b9c1cb transparent}
+html:has(body.cls),body.cls .hscroll,body.cls #nscroll{scrollbar-color:#444 transparent}
+}
 @media (min-width:1500px){body.wp #wrap{grid-template-columns:minmax(0,1fr) minmax(380px,min(38%,760px))}body.wp #main table{max-width:none}#nowBody td:nth-child(3),#histBody td:nth-child(6){min-width:15em}}  /* 1.7.12: on wide windows (24, 27, 32 inch screens) the left tables run out to the edge of the left side (no 1100 px limit) and the panel stops growing at 760 px, so names stay on one line */
 @media (max-width:1100px){body.wp #wrap{grid-template-columns:1fr}body.wp #panel{position:static;height:85vh}}
 .opt{margin:10px 0 0;font-size:13px;color:#aaa}
@@ -5501,6 +5507,39 @@ function poll(){
   function dTick(){ if (document.hidden) return; var t = Date.now(); if (!dDirty && t - dLast < 1000) return; dDirty = 0; dLast = t; window.__clDressN = (window.__clDressN || 0) + 1; dress(); }
   try { new MutationObserver(dMark).observe(document.body, {attributes: true}); new MutationObserver(dMark).observe(document.documentElement, {attributes: true}); } catch (e) {}
   window.addEventListener('resize', dMark); document.addEventListener('visibilitychange', dMark);
+  // rc19: mouse-wheel hand-over. The browser keeps a wheel turn "latched" on the box under the mouse, so when the Favorites box (or the panel inside its frame) reaches its end, the next 4 to 6 wheel
+  // clicks did nothing before the page moved on. Here, when the box under the wheel cannot move any further in that direction, the click is passed at once to the next one up (the panel page, then the page).
+  // A box that can still move is left to the browser. Wheel clicks sideways or with Ctrl (zoom) are left alone.
+  function wcDelta(ev, el){ return ev.deltaMode === 1 ? ev.deltaY * 40 : (ev.deltaMode === 2 ? ev.deltaY * el.clientHeight : ev.deltaY); }
+  function wcCan(el, dy){ return dy > 0 ? el.scrollTop + el.clientHeight < el.scrollHeight - 1 : el.scrollTop > 0; }
+  // the panel page scrolls in its body when the body has its own overflow (the Quick actions box makes it longer than the frame), else in the page itself: use whichever really scrolls
+  function wcRoot(d){
+    var b = d.body, se = d.scrollingElement;
+    try { if (b && b.scrollHeight > b.clientHeight + 1 && /auto|scroll/.test(d.defaultView.getComputedStyle(b).overflowY)) return b; } catch (e) {}
+    return se;
+  }
+  function wcPass(ev, d, dy){
+    var se = wcRoot(d);
+    if (se && wcCan(se, dy)) { ev.preventDefault(); se.scrollTop += dy; return; }
+    ev.preventDefault(); window.scrollBy(0, dy);
+  }
+  function wcBox(box, d){
+    box.addEventListener('wheel', function(ev){
+      if (ev.ctrlKey || !ev.deltaY || Math.abs(ev.deltaX) > Math.abs(ev.deltaY) || d.documentElement.hasAttribute('data-cl-ph')) return;
+      var dy = wcDelta(ev, box);
+      if (box.scrollHeight > box.clientHeight + 1 && wcCan(box, dy)) { ev.__clWc = 1; return; }
+      wcPass(ev, d, dy);
+    }, { passive: false });
+  }
+  function wcDoc(d){
+    d.addEventListener('wheel', function(ev){
+      if (ev.__clWc || ev.defaultPrevented || ev.ctrlKey || !ev.deltaY || Math.abs(ev.deltaX) > Math.abs(ev.deltaY) || d.documentElement.hasAttribute('data-cl-ph')) return;
+      var se = wcRoot(d); if (!se) return;
+      var dy = wcDelta(ev, se);
+      if (wcCan(se, dy)) return;
+      ev.preventDefault(); window.scrollBy(0, dy);
+    }, { passive: false });
+  }
   function dress(){
     var d; try { d = f.contentDocument; } catch (e) { return; }
     if (!d || !d.head || !d.documentElement) return;
@@ -5517,7 +5556,7 @@ function poll(){
     var cs = document.body.classList.contains('cls');
     if (d.documentElement.hasAttribute('data-cl-cls') !== cs) { if (cs) d.documentElement.setAttribute('data-cl-cls', '1'); else d.documentElement.removeAttribute('data-cl-cls'); }
     // 1.7.20-rc4: the Favorites table sits in its own box (#cl-favscroll) so only that list scrolls (on a PC; a phone keeps its layout, the box is then a plain wrapper); the Quick actions box is kept below the wrapper
-    try { var ftw = d.querySelector('table.favs'); if (ftw && ftw.parentNode && ftw.parentNode.id !== 'cl-favscroll') { var fw = d.createElement('div'); fw.id = 'cl-favscroll'; ftw.parentNode.insertBefore(fw, ftw); fw.appendChild(ftw); } var fw2 = d.getElementById('cl-favscroll'), mb2 = d.getElementById('cl-mac'); if (fw2 && !fw2.__sh) { fw2.__sh = 1; fw2.addEventListener('scroll', function () { fw2.classList.toggle('sc', fw2.scrollTop > 0); }, { passive: true }); } if (fw2 && mb2 && mb2.parentNode === fw2) fw2.parentNode.insertBefore(mb2, fw2.nextSibling); } catch (e) {}
+    try { var ftw = d.querySelector('table.favs'); if (ftw && ftw.parentNode && ftw.parentNode.id !== 'cl-favscroll') { var fw = d.createElement('div'); fw.id = 'cl-favscroll'; ftw.parentNode.insertBefore(fw, ftw); fw.appendChild(ftw); } var fw2 = d.getElementById('cl-favscroll'), mb2 = d.getElementById('cl-mac'); if (fw2 && !fw2.__sh) { fw2.__sh = 1; fw2.addEventListener('scroll', function () { fw2.classList.toggle('sc', fw2.scrollTop > 0); }, { passive: true }); } if (fw2 && mb2 && mb2.parentNode === fw2) fw2.parentNode.insertBefore(mb2, fw2.nextSibling); if (fw2 && !fw2.__wc) { fw2.__wc = 1; wcBox(fw2, d); } if (!d.__wc) { d.__wc = 1; wcDoc(d); } } catch (e) {}
     // 1.8.1-rc14 (PC): the Favorites list shows up to 25 rows in full with no scroll bar; from the 26th row on, its box stops at the height of the heading plus 25 rows and scrolls. The rest of the panel (Quick actions and so on) sits below it.
     try { var fw3 = d.getElementById('cl-favscroll'); if (fw3 && !ph) { var rws = fw3.querySelectorAll('table.favs tbody tr'), mh = ''; if (rws.length > 25) { var hd3 = fw3.querySelector('thead'), sum3 = hd3 ? hd3.offsetHeight : 0; for (var ri = 0; ri < 25; ri++) sum3 += rws[ri].offsetHeight; mh = (sum3 + 2) + 'px'; } if ((fw3.style.getPropertyValue('--cl-fmax') || '') !== mh) { if (mh) fw3.style.setProperty('--cl-fmax', mh); else fw3.style.removeProperty('--cl-fmax'); } } } catch (e) {}
     // 1.7.21-rc3 (phone): the panel box grows to the panel's own height so the whole Favorites list shows and the page scrolls as one (a PC keeps its fixed box)
@@ -6237,6 +6276,12 @@ html[data-cl-cls]:not([data-cl-day]){--cl-card:#111;--cl-line:#2a2a2a;--cl-bg:#1
 html[data-cl-cls]:not([data-cl-day]),html[data-cl-cls]:not([data-cl-day]) body{background:#111 !important;color:#e6e6e6 !important}
 html[data-cl-cls]:not([data-cl-day]) ::-webkit-scrollbar{background:transparent !important}
 html[data-cl-cls]:not([data-cl-day]) ::-webkit-scrollbar-thumb{background:#444 !important}
+/* rc19: Firefox (no ::-webkit-scrollbar): the standard thin bar in the same dim colors */
+@supports not selector(::-webkit-scrollbar){
+html:not([data-cl-ph]),html:not([data-cl-ph]) body>#cl-favscroll{scrollbar-width:thin !important;scrollbar-color:#2e3b4d transparent !important}
+html[data-cl-day]:not([data-cl-ph]),html[data-cl-day]:not([data-cl-ph]) body>#cl-favscroll{scrollbar-color:#b9c1cb transparent !important}
+html[data-cl-cls]:not([data-cl-day]):not([data-cl-ph]),html[data-cl-cls]:not([data-cl-day]):not([data-cl-ph]) body>#cl-favscroll{scrollbar-color:#444 transparent !important}
+}
 html[data-cl-cls]:not([data-cl-day]) header{background:#111 !important;border-bottom-color:#2a2a2a !important}
 html[data-cl-cls]:not([data-cl-day]) table.favs thead tr,html[data-cl-cls]:not([data-cl-day]) table.grid thead tr,html[data-cl-cls]:not([data-cl-day]) table.grid tr.gColor td{background:#111 !important}
 html[data-cl-cls]:not([data-cl-day]) table.favs td,html[data-cl-cls]:not([data-cl-day]) table.grid td,html[data-cl-cls]:not([data-cl-day]) table.favs th,html[data-cl-cls]:not([data-cl-day]) table.grid th{border-bottom-color:#2a2a2a !important}
