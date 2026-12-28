@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.8.5"
+VERSION="1.8.6"
 KEYED_FEATURE=yes   # "who is keyed": set to no (and raise VERSION) to take it off every node that installs that version
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
@@ -4681,7 +4681,7 @@ body:not(.day) th{color:#a9b5c5}
 td,th{font-variant-numeric:tabular-nums}
 @media (min-width:701px){
 #main tbody tr:hover{background:#141c26}
-body.day #main tbody tr:hover{background:#d4dbe3}
+body.day #main tbody tr:hover{background:#ebe7dc}
 .histbar input:focus,.optrow input[type=text]:focus{outline:none;border-color:#5b9bd5;box-shadow:0 0 0 2px rgba(91,155,213,.25)}
 body.day .histbar input:focus{border-color:#2a6db0;box-shadow:0 0 0 2px rgba(42,109,176,.2)}
 }
@@ -4693,7 +4693,14 @@ body.day .histbar input:focus{border-color:#2a6db0;box-shadow:0 0 0 2px rgba(42,
 #cardHist>:not(h2):not(.histbar){grid-column:1 / -1}
 }
 /* 1.7.4-rc2: light background (the icon): a soft neutral light gray (not pure white) that is easy on the eyes, never pure white; panels and cards a little lighter than the page; the red outline of a transmitting row stays red */
-body.day{background:#d9dfe6;color:#1b1b1b}
+body.day{background:#f6f3ec;color:#1b1b1b}
+/* 1.8.6 (day only): easier to read - darker, a little heavier print; sizes and positions unchanged except the small column headings (11 to 12 px) */
+body.day #nowBody td,body.day #histBody td{font-weight:500}
+body.day #nowBody td:nth-child(5),body.day #histBody td:nth-child(7){font-weight:400}
+body.day #main thead th,body.day th{color:#1b1b1b;font-weight:700;font-size:12px}
+body.day .chip{color:#1b1b1b;font-weight:500}
+body.day #top .optrow label{font-weight:500}
+body.day #sw-foot,body.day #sw-foot a{font-weight:500}
 body.day h2{color:#0d3f73}
 body.day .sub,body.day .opt{color:#3a3a3a}
 body.day #status.warn{color:#8f1212}
@@ -4713,12 +4720,12 @@ body.day .wl{color:#4f4f4f}
 body.day .daybtn{border-color:#919191;color:#3a3a3a}
 body.day .daybtn:hover{color:#000;border-color:#4a4a4a}
 body.day .clr{color:#3a3a3a}
-body.day .clr input{background:#eef1f5;color:#1b1b1b;border-color:#adadad}
-body.day .clr button{background:#eef1f5;color:#1b1b1b;border-color:#adadad}
+body.day .clr input{background:#f6f3ec;color:#1b1b1b;border-color:#adadad}
+body.day .clr button{background:#f6f3ec;color:#1b1b1b;border-color:#adadad}
 body.day .clr button:hover{background:#cfd6de}
 body.day .clr #clrYes{border-color:#8f1212;color:#8f1212}
 body.day .clrmsg{color:#6b4500}
-body.day #panel{background:#e6eaef;border-color:#c8c8c8}
+body.day #panel{background:#ffffff;border-color:#c8c8c8}
 /* 1.7.24: Block / Unblock (Full control only), centered between the Full control pill and Reload */
 #panelbar.hasblk #panelReload{margin-left:0}
 #blkrow{position:relative;display:inline-flex;gap:6px;align-items:center;margin:0 auto}
@@ -4747,12 +4754,12 @@ body.day #blkrow .blksep{background:#1f6b3a}
 #blkPop .bb button{font:inherit;font-size:12px;background:#17212d;color:#d3d8df;border:1px solid #33445a;border-radius:8px;padding:2px 12px;cursor:pointer}
 #blkPop .bb button.go{border-color:#a33;color:#ff9c9c}
 body.day #panelbar #blkrow>button{border-color:#1f6b3a;color:#2a2f36}
-body.day #panelbar #blkrow>button:hover{background:#d9dfe6}
+body.day #panelbar #blkrow>button:hover{background:#f6f3ec}
 body.day #blkPop{background:#fff;color:#1b1b1b;border-color:#adadad;box-shadow:0 6px 18px rgba(0,0,0,.2)}
 body.day #blkPop .br .bc{color:#08407a}
 body.day #blkPop .br .bx{color:#0b4f9c}
 body.day #blkPop .bw{color:#6b4500}
-body.day #blkPop .bb button{background:#eef1f5;color:#1b1b1b;border-color:#adadad}
+body.day #blkPop .bb button{background:#f6f3ec;color:#1b1b1b;border-color:#adadad}
 body.day #blkPop .bb button.go{border-color:#8f1212;color:#8f1212}
 body.cls:not(.day) #panelbar #blkrow>button:hover{background:#222}
 @media (max-width:700px){#blkrow{margin:0}#blkPop{left:0;transform:none}#panelbar #blkrow>#blkAdd,#panelbar #blkrow>#blkDel{align-self:stretch;display:inline-flex;align-items:center;justify-content:center}}
@@ -4760,33 +4767,33 @@ body.day #panelbar{border-bottom-color:#c8c8c8;color:#3a3a3a}
 body.day #panelbar b,body.day #panelbar button{color:#08407a}
 body.day #panelbar #permBtn{border-color:#1f6b3a;color:#0a4a1e}
 body.day #panelbar #permBtn.ro{border-color:#8f1212;color:#8f1212}
-body.day #panelbar #permBtn:hover{background:#d9dfe6}
+body.day #panelbar #permBtn:hover{background:#f6f3ec}
 body.day #permForm input{background:#ffef8a;color:#1b1b1b;border-color:#b37a00}
 body.day #permForm input::placeholder{color:#5c3d00}
 body.day #permMsg{color:#6b4500}
-body.day #panelf{background:#d9dfe6}
+body.day #panelf{background:#f6f3ec}
 @media (max-width:700px){
-body.day #main tr{background:#e6eaef;border-color:#c8c8c8}
+body.day #main tr{background:#ffffff;border-color:#c8c8c8}
 body.day #main td::before{color:#4a4a4a}
 body.day #main tr.keyed{background:#efd2d2;border-color:#9a3b3b}
-body.day #main tr.keyed.talker{background:#e6eaef;border-color:#c8c8c8;box-shadow:none}
+body.day #main tr.keyed.talker{background:#ffffff;border-color:#c8c8c8;box-shadow:none}
 body.day #main tr.behind{border-color:#a56a6a}
 }
 @media (max-width:700px),(pointer:coarse){.clr input{font-size:16px}}
 /* 1.7.20: the new style in the light (day) colors */
-body.day .optrow,body.day .chip,body.day .card{background:#e6eaef;border-color:#c8c8c8}
+body.day .optrow,body.day .chip,body.day .card{background:#ffffff;border-color:#c8c8c8}
 body.day .chip{color:#3a3a3a}
 body.day .chip b{color:#1b1b1b}
 body.day .cnt{background:#cdd4dc;color:#1b1b1b}
 body.day .pill{background:rgba(10,74,30,.12)}
-body.day .hscroll thead th{background:#e6eaef;box-shadow:0 1px 0 #a8a8a8}
+body.day .hscroll thead th{background:#ffffff;box-shadow:0 1px 0 #a8a8a8}
 @media (max-width:700px){body.day .card{background:none;border:0}}
 body.day #status.lv::before{background:#1f8a4a;box-shadow:none}
 @media (min-width:701px){
-body.day .histbar #hsrch,body.day .histbar .clr input{background:#eef1f5;border-color:#adadad}
-body.day .histbar .clr button{background:#eef1f5;border-color:#adadad}
+body.day .histbar #hsrch,body.day .histbar .clr input{background:#f6f3ec;border-color:#adadad}
+body.day .histbar .clr button{background:#f6f3ec;border-color:#adadad}
 body.day.wp #panel{background:transparent;border:0}
-body.day #panelbar{background:#e6eaef;border:1px solid #c8c8c8;border-bottom:0}
+body.day #panelbar{background:#ffffff;border:1px solid #c8c8c8;border-bottom:0}
 body.day #panelf{background:transparent}
 }
 /* 1.7.18: PHONE LAYOUT (screens up to 700 px wide only; nothing below applies to a PC): the connect panel sits between "Connected now" and "Last 24 hours",
@@ -4813,7 +4820,7 @@ html,body{overflow-x:hidden}
 #main #histBody.cap tr:nth-child(n+11){display:none}
 #histMore:not([hidden]){display:block;width:100%;box-sizing:border-box;margin:2px 0 10px;padding:10px;font:inherit;font-size:15px;background:#222;color:#7cc4ff;border:1px solid #333;border-radius:6px;cursor:pointer}
 body.wp #main>#histMore:not([hidden]){order:3}
-body.day #histMore{background:#eef1f5;color:#08407a;border-color:#adadad}
+body.day #histMore{background:#f6f3ec;color:#08407a;border-color:#adadad}
 }
 /* 1.7.21 (PC, window at least 1101 wide and 640 high): 1.7.35: Connected now grows to its full length and the page scrolls; Last 24 hours scrolls inside its own box; the panel on the right stays in view and fits the window. Smaller windows and phones keep the 1.7.20 behavior. */
 @media (min-width:1101px) and (min-height:640px){
@@ -4825,7 +4832,7 @@ html body.wp:not(.cls) #main>.card{margin-bottom:0}
 html body.wp:not(.cls) #cardNow{flex:0 0 auto;box-sizing:border-box}
 html body.wp:not(.cls) #nscroll{overflow:visible}
 html body.wp:not(.cls) #nscroll thead th{position:sticky;top:0;z-index:2;background:#10161e;box-shadow:0 1px 0 #2a3a4e}
-html body.day.wp:not(.cls) #nscroll thead th{background:#e6eaef;box-shadow:0 1px 0 #a8a8a8}
+html body.day.wp:not(.cls) #nscroll thead th{background:#ffffff;box-shadow:0 1px 0 #a8a8a8}
 html body.wp:not(.cls) #cardHist{flex:0 0 auto;margin-top:16px;box-sizing:border-box}
 html body.wp:not(.cls) #cardHist>.hscroll{max-height:none;min-height:0;align-self:stretch}
 html body.wp:not(.cls) #nscroll th:last-child,html body.wp:not(.cls) #nscroll td:last-child{padding-right:10px}
@@ -4834,7 +4841,7 @@ html body.wp:not(.cls) #panel{position:sticky;top:8px;align-self:start;height:ca
 .hscroll thead th{padding-bottom:10px}
 #sw-foot{font-size:11px;color:#7d8998;text-align:center;padding:8px 0 0;flex:0 0 auto}
 #sw-foot a{color:#7d8998;text-decoration:underline}
-body.day #sw-foot,body.day #sw-foot a{color:#6b7480}
+body.day #sw-foot,body.day #sw-foot a{color:#34404d}
 #nscroll.sc thead th,#hscroll.sc thead th{box-shadow:0 1px 0 #2a3a4e,0 8px 8px -6px rgba(0,0,0,.55)}
 body.day #nscroll.sc thead th,body.day #hscroll.sc thead th{box-shadow:0 1px 0 #a8a8a8,0 8px 8px -6px rgba(0,0,0,.25)}
 /* 1.7.21-rc3 classic look (night only): the old 1.7.19 colors (plain black page, no card tint); the Classic button also brings back the old scrolling (page scrolls on both sides, see the 1.7.21 block above). Same page, same data, same polling: only this class changes. */
@@ -4876,9 +4883,9 @@ body.cls #nscroll{overflow:visible;margin-right:0}
 #top .optrow{order:5;margin:10px 0 0 160px;padding:0;background:none;border:0;flex:0 1 auto;align-self:center;font-size:12.5px;font-weight:400;gap:6px 16px}
 #top .optrow label{font-weight:400;color:#8a97a8}
 #top .optrow a.nmap{font-weight:400;opacity:.85}
-body.day #top .optrow label{color:#5f6b7a}
+body.day #top .optrow label{color:#34404d}
 #cl-linked{display:inline;color:#8a97a8;font-size:12px;margin-left:12px;white-space:nowrap}
-body.day #cl-linked{color:#5f6b7a}
+body.day #cl-linked{color:#34404d}
 /* 1.7.25: CPU Temp at the right end of the top bar (PC): white at night, dark in day mode, orange from 135 F, bright red from 170 F (set by the script) */
 #cl-cpu{order:6;margin:10px 0 0 auto;align-self:center;flex:0 0 auto;font-size:13px;color:#f2f4f7;white-space:nowrap;font-variant-numeric:tabular-nums}
 body.day #cl-cpu{color:#1b1b1b}
@@ -4891,7 +4898,7 @@ body.day #cl-cpu{color:#1b1b1b}
 <script>try { if (localStorage.getItem('cl-day') === '1') document.body.classList.add('day'); if (localStorage.getItem('cl-cls') === '1') document.body.classList.add('cls'); } catch (e) {}</script>
 <div id="top">
 <div class="hdr"><h1><span class="brand">StumpyWare</span> - Node <a class="nl" href="https://www.allstarlink.org/stats/@NODE@" target="_blank" rel="noopener noreferrer" title="Open this node on the AllStarLink stats page">@NODE@</a></h1><div class="sub" id="ver">Version @VERSION@</div><div class="sub" id="status">Loading...</div></div>
-<div class="opt optrow"><button type="button" id="dayBtn" class="daybtn" aria-label="Switch between a light and a black background" title="Light / black background"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg></button><button type="button" id="clsBtn" class="daybtn clsbtn" aria-pressed="false" title="Classic look: the old colors and scrolling of version 1.7.19">Classic</button><label><input type="checkbox" id="behindBox">Show who is keyed behind a link</label><a class="nmap" href="https://stats.allstarlink.org/stats/@NODE@/networkMap" target="_blank" rel="noopener noreferrer" title="AllStarLink stats site">Network map for node @NODE@</a></div>
+<div class="opt optrow"><button type="button" id="dayBtn" class="daybtn" aria-label="Switch between a light and a black background" title="Light / black background"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg></button><button type="button" id="clsBtn" class="daybtn clsbtn" aria-pressed="false" title="Classic look: the old colors and scrolling of version 1.7.19">Classic</button><label><input type="checkbox" id="behindBox">Show who is keyed behind a link</label></div>
 <div id="sumLine" class="sumline" hidden></div>
 </div>
 <div id="wrap">
@@ -6069,7 +6076,7 @@ body:has(#sw-mark) #cl-echo-note{margin:2px 0 0 !important}
 /* 1.7.20-rc2 NEW STYLE of the panel (PC only; a phone, which has data-cl-ph, keeps its 1.7.18 layout): the top part (title, connection table, buttons) is one card, the Favorites list a second card, the Quick actions box a third;
    buttons in one even grid; table headings in small capitals with thin row lines. Colors of meaning (red keyed, green linked, mode tints on the buttons) are untouched. */
 html{--cl-card:#10161e;--cl-line:#1b2633;--cl-bg:#0a0f15;--cl-hov:#141c26;--cl-btnbg:#17212d;--cl-btnbd:#33445a;--cl-txt:#d3d8df;--cl-inp:#0a0f15;--cl-g:#2a8a5a;--cl-gt:#35d07f;--cl-r:#a04545;--cl-rt:#ff8a8a;--cl-a:#9a7b2c;--cl-at:#f2c94c;--cl-gh:#27824f;--cl-rh:#b03f3f;--cl-ah:#a9831f;--cl-hh:#fff;--cl-ahh:#fff}
-html[data-cl-day]{--cl-card:#e6eaef;--cl-line:#c8c8c8;--cl-bg:#d9dfe6;--cl-hov:#d4dbe3;--cl-btnbg:#eef1f5;--cl-btnbd:#adadad;--cl-txt:#1b1b1b;--cl-inp:#eef1f5;--cl-g:#1f6b3a;--cl-gt:#0a4a1e;--cl-r:#8f1212;--cl-rt:#8f1212;--cl-a:#8a6414;--cl-at:#6b4500;--cl-gh:#2f8f5b;--cl-rh:#c14d4d;--cl-ah:#e0b63a;--cl-hh:#fff;--cl-ahh:#1b1b1b}
+html[data-cl-day]{--cl-card:#ffffff;--cl-line:#c8c8c8;--cl-bg:#f6f3ec;--cl-hov:#ebe7dc;--cl-btnbg:#f6f3ec;--cl-btnbd:#adadad;--cl-txt:#1b1b1b;--cl-inp:#f6f3ec;--cl-g:#1f6b3a;--cl-gt:#0a4a1e;--cl-r:#8f1212;--cl-rt:#8f1212;--cl-a:#8a6414;--cl-at:#6b4500;--cl-gh:#2f8f5b;--cl-rh:#c14d4d;--cl-ah:#e0b63a;--cl-hh:#fff;--cl-ahh:#1b1b1b}
 html:not([data-cl-ph]){overflow:hidden !important}
 html:not([data-cl-ph])::-webkit-scrollbar,html:not([data-cl-ph]) ::-webkit-scrollbar{width:6px !important;height:6px !important}
 html:not([data-cl-ph]),html:not([data-cl-ph]) body{background:var(--cl-bg) !important}
@@ -6129,8 +6136,8 @@ html:not([data-cl-ph]) #cl-mac .cl-mac-edrow:empty{display:none}
 html:not([data-cl-ph]) body form#nodeForm{position:relative}
 html:not([data-cl-ph]) body form#nodeForm::before{content:"";position:absolute;top:0;left:16px;right:16px;height:1px;background:#8d99a8;opacity:.75}
 html[data-cl-day]:not([data-cl-ph]) body form#nodeForm::before{background:#9aa4af;opacity:1}
-html[data-cl-day] #cl-botrow a.cl-mac-edit{background:#eef1f5 !important;color:#1b1b1b !important;border-color:#adadad !important}
-html[data-cl-day] #cl-botrow a.cl-mac-edit:hover{background:#d9dfe6 !important}
+html[data-cl-day] #cl-botrow a.cl-mac-edit{background:#f6f3ec !important;color:#1b1b1b !important;border-color:#adadad !important}
+html[data-cl-day] #cl-botrow a.cl-mac-edit:hover{background:#f6f3ec !important}
 html[data-cl-day] #cl-botrow a.cl-mac-edit.off{color:#777 !important}
 /* 1.7.20-rc6: Favorites heading left and blue like the others; Description left, # Links centered; lighter headings; Quick actions in one neat row */
 html[data-cl-day] body>h2:has(+ #cl-favscroll),html[data-cl-day] body>h2:has(+ table.favs){color:#0d3f73 !important}
@@ -6166,7 +6173,7 @@ html[data-cl-ph] body table.grid tr.cl-one{display:none !important}
 /* 1.7.24 (PC): the "N nodes linked (x direct, y adjacent)" text sits in the heading row of the node table, between "Node Info" and "Received", starting where the descriptions start (no extra row, no extra height; same gray as before) */
 html:not([data-cl-ph]) body .twrap{position:relative}
 html:not([data-cl-ph]) body .twrap>.cl-lkt{position:absolute;display:flex;align-items:center;font-size:11px;font-weight:400;letter-spacing:0;text-transform:none;color:#8a97a8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
-html[data-cl-day]:not([data-cl-ph]) body .twrap>.cl-lkt{color:#5f6b7a}
+html[data-cl-day]:not([data-cl-ph]) body .twrap>.cl-lkt{color:#34404d}
 html[data-cl-cls]:not([data-cl-day]):not([data-cl-ph]) body .twrap>.cl-lkt{color:#888}
 
 /* 1.7.21-rc2: the # column is a thin colored bar on the row's left edge (red while keyed, fading as before) instead of a filled cell; CPU Temp small gray right; more room above the Favorites header; soft shadow under the header of a scrolled list */
@@ -6186,7 +6193,7 @@ html:not([data-cl-ph]) body table.grid th:nth-child(2){width:52%}
 html:not([data-cl-ph]) body table.grid td:nth-child(2) a{margin-right:.6em}
 html:not([data-cl-ph]) body table.grid th:nth-child(n+3),html:not([data-cl-ph]) body table.grid td:nth-child(n+3){padding-left:12px !important}
 html:not([data-cl-ph]) header #cl-temp{float:none;margin:0 0 0 auto !important;font-size:11px !important;color:#7d8998 !important;font-weight:400 !important;white-space:nowrap}
-html[data-cl-day]:not([data-cl-ph]) header #cl-temp{color:#6b7480 !important}
+html[data-cl-day]:not([data-cl-ph]) header #cl-temp{color:#34404d !important}
 /* 1.7.25 (PC): the CPU Temp readout is shown on the page's top bar (right end) instead of in this box; a phone keeps it here */
 html:not([data-cl-ph]) header #cl-temp{display:none !important}
 html:not([data-cl-ph]) body table.favs th{padding-top:12px !important}
@@ -6197,7 +6204,7 @@ html:not([data-cl-ph]) #cl-mac>#cl-botrow{order:5;display:inline-grid;grid-auto-
 html:not([data-cl-ph]) body>#cl-mac{margin-bottom:0 !important}
 html:not([data-cl-ph]) body{padding-bottom:0 !important}
 html:not([data-cl-ph]) body table.favs tbody tr:hover,html:not([data-cl-ph]) body table.grid tbody tr:hover{background:var(--cl-hov) !important}
-html[data-cl-day]:not([data-cl-ph]) body table.favs tbody tr:hover,html[data-cl-day]:not([data-cl-ph]) body table.grid tbody tr:hover{background:#d4dbe3 !important}
+html[data-cl-day]:not([data-cl-ph]) body table.favs tbody tr:hover,html[data-cl-day]:not([data-cl-ph]) body table.grid tbody tr:hover{background:#ebe7dc !important}
 html:not([data-cl-ph]) body table.favs td.cl-lkb{background-image:none !important;background-color:transparent !important;position:relative;isolation:isolate;color:#e3eefb !important}
 html:not([data-cl-ph]) body table.favs td.cl-lkb::before{content:"";position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);height:22px;width:calc(var(--clw,1) * 1ch + 20px);border-radius:999px;background:rgba(91,155,213,.30);z-index:-1}
 html[data-cl-day]:not([data-cl-ph]) body table.favs td.cl-lkb{color:#0d3f73 !important}
@@ -6207,7 +6214,7 @@ html[data-cl-day]:not([data-cl-ph]) body table.favs td.nodeNum.cl-gn,html[data-c
 /* 1.7.21: Quick actions box only as tall as its small buttons (heading like Favorites, buttons centered); Favorites node numbers have two states only (connected now = soft navy tag, otherwise plain text) with a small legend; same row height and header line as the two lists on the left */
 html:not([data-cl-ph]) body #cl-mac{flex-wrap:nowrap !important;gap:12px !important;padding:6px 16px !important;min-height:0 !important}
 html:not([data-cl-ph]) #cl-mac .cl-mac-lab{order:1;font-size:13px !important;font-weight:500;color:#8a97a8 !important;white-space:nowrap}
-html[data-cl-day]:not([data-cl-ph]) #cl-mac .cl-mac-lab{color:#5f6b7a !important}
+html[data-cl-day]:not([data-cl-ph]) #cl-mac .cl-mac-lab{color:#34404d !important}
 html:not([data-cl-ph]) #cl-mac .cl-mac-row{order:2;flex:1 1 auto !important;margin:0 !important;justify-content:center !important;flex-wrap:wrap}
 html:not([data-cl-ph]) #cl-mac .cl-mac-note{order:3;flex:0 1 auto !important;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 html:not([data-cl-ph]) #cl-mac .cl-mac-edrow{order:4}
@@ -6216,39 +6223,41 @@ html:not([data-cl-ph]) body table.favs td.nodeNum.cl-fmr,html:not([data-cl-ph]) 
 html:not([data-cl-ph]) body table.favs td.nodeNum.cl-fmr::before,html:not([data-cl-ph]) body table.favs td.nodeNum.cl-fml::before{content:"";position:absolute;left:-2px;top:50%;transform:translateY(-50%);height:22px;width:calc(var(--clw,6) * 1ch + 20px);border-radius:999px;background:rgba(91,155,213,.30);z-index:-1}
 html:not([data-cl-ph]) body table.favs td.nodeNum.cl-fmr,html:not([data-cl-ph]) body table.favs td.nodeNum.cl-fml,html:not([data-cl-ph]) body table.favs td.nodeNum.cl-fmr a,html:not([data-cl-ph]) body table.favs td.nodeNum.cl-fml a{color:#e3eefb !important}
 html[data-cl-day]:not([data-cl-ph]) body table.favs td.nodeNum.cl-fmr,html[data-cl-day]:not([data-cl-ph]) body table.favs td.nodeNum.cl-fml{color:#fff !important}
-html:not([data-cl-ph]) body>h2:has(+ #cl-favscroll)::after{content:"Highlighted number = connected now";float:right;font-size:11px;font-weight:400;color:#8a97a8;margin-top:4px}
-html[data-cl-day]:not([data-cl-ph]) body>h2:has(+ #cl-favscroll)::after{color:#5f6b7a}
 html:not([data-cl-ph]) body table.favs td,html:not([data-cl-ph]) body table.grid td{padding-top:7px !important;padding-bottom:7px !important}
 html:not([data-cl-ph]):not([data-cl-day]) body table.favs th,html:not([data-cl-ph]):not([data-cl-day]) body table.grid th{border-bottom-color:#2a3a4e !important}
 html[data-cl-day]:not([data-cl-ph]) body table.favs th,html[data-cl-day]:not([data-cl-ph]) body table.grid th{border-bottom-color:#a8a8a8 !important}
 html:not([data-cl-ph]) #cl-mac .cl-mac-note{color:#8a97a8 !important}
-html[data-cl-day]:not([data-cl-ph]) #cl-mac .cl-mac-note{color:#5f6b7a !important}
+html[data-cl-day]:not([data-cl-ph]) #cl-mac .cl-mac-note{color:#34404d !important}
 html:not([data-cl-ph]) body #nodeForm#nodeForm #cl-echo-note{font-size:11px !important;color:#7d8998 !important}
-html[data-cl-day]:not([data-cl-ph]) body #nodeForm#nodeForm #cl-echo-note{color:#6b7480 !important}
+html[data-cl-day]:not([data-cl-ph]) body #nodeForm#nodeForm #cl-echo-note{color:#34404d !important}
 html:not([data-cl-ph]) body table.favs td,html:not([data-cl-ph]) body table.grid td{line-height:18px !important}
 html:not([data-cl-ph]) #cl-botrow>input.small,html:not([data-cl-ph]) #cl-botrow a.cl-mac-edit{border-radius:8px !important;border-color:var(--cl-btnbd) !important;background:var(--cl-btnbg) !important;color:var(--cl-txt) !important}
 html:not([data-cl-ph]) #cl-botrow a.cl-mac-edit:hover,html:not([data-cl-ph]) #cl-botrow>input.small:hover{background:var(--cl-hov) !important}
 /* 1.7.4-rc2: light background (the page sets data-cl-day on this panel while its day / night icon is on "light"): the same panel in soft neutral light gray colors, never pure white */
-html[data-cl-day],html[data-cl-day] body{background:#d9dfe6 !important;color:#1b1b1b !important}
+html[data-cl-day],html[data-cl-day] body{background:#f6f3ec !important;color:#1b1b1b !important}
 html[data-cl-day] ::-webkit-scrollbar{background:transparent !important}
+/* 1.8.6 (day only): darker, a little heavier print */
+html[data-cl-day] table.favs tbody td,html[data-cl-day] table.grid tbody td{font-weight:500 !important}
+html[data-cl-day] table.favs thead th,html[data-cl-day] table.grid thead th{color:#1b1b1b !important;font-weight:700 !important;font-size:12px !important}
+html[data-cl-day] #cl-mac,html[data-cl-day] #cl-permwrap label{font-weight:500 !important}
 html[data-cl-day] ::-webkit-scrollbar-thumb{background:#b9c1cb !important}
 html[data-cl-day] ::-webkit-scrollbar-thumb:hover{background:#9aa5b2 !important}
 html[data-cl-day] a{color:#08407a !important}
-html[data-cl-day] header{background:#d9dfe6 !important;color:#0d3f73 !important;border-bottom-color:#c8c8c8 !important}
+html[data-cl-day] header{background:#f6f3ec !important;color:#0d3f73 !important;border-bottom-color:#c8c8c8 !important}
 html[data-cl-day] h1,html[data-cl-day] h2,html[data-cl-day] h3{color:#0d3f73 !important}
-html[data-cl-day] table.favs thead tr,html[data-cl-day] table.grid thead tr,html[data-cl-day] table.grid tr.gColor td{background:#d9dfe6 !important}
+html[data-cl-day] table.favs thead tr,html[data-cl-day] table.grid thead tr,html[data-cl-day] table.grid tr.gColor td{background:#f6f3ec !important}
 html[data-cl-day] table.favs th,html[data-cl-day] table.grid th{color:#3a3a3a !important}
 html[data-cl-day] table.favs td,html[data-cl-day] table.grid td,html[data-cl-day] table.favs th,html[data-cl-day] table.grid th{border-bottom-color:#c8c8c8 !important}
-html[data-cl-day] table.favs tbody tr:hover,html[data-cl-day] table.grid tbody tr:hover{background:#d8d8d8 !important}
+html[data-cl-day] table.favs tbody tr:hover,html[data-cl-day] table.grid tbody tr:hover{background:#ebe7dc !important}
 html[data-cl-day] table.grid tr.tColor td,html[data-cl-day] table.grid tr.rColor td,html[data-cl-day] table.grid tr.rColor td a{background-color:#efd2d2 !important;color:#1b1b1b !important}
 html[data-cl-day] td.nodeNum,html[data-cl-day] td.nodeNum a{color:#0a4a1e !important}
 html[data-cl-day] table.favs td.cl-fk,html[data-cl-day] table.favs td.cl-fl,html[data-cl-day] td.nodeNum.cl-gn,html[data-cl-day] td.nodeNum.cl-gn a,html[data-cl-day] td.nodeNum.cl-fmr,html[data-cl-day] td.nodeNum.cl-fml{color:#fff !important}
-html[data-cl-day] table.favs td.cl-fn{background-image:linear-gradient(#d9dfe6,#d9dfe6) !important}
-html[data-cl-day] table.favs tbody tr:hover td.cl-fn{background-image:linear-gradient(#d8d8d8,#d8d8d8) !important}
+html[data-cl-day] table.favs td.cl-fn{background-image:linear-gradient(#f6f3ec,#f6f3ec) !important}
+html[data-cl-day] table.favs tbody tr:hover td.cl-fn{background-image:linear-gradient(#ebe7dc,#ebe7dc) !important}
 html[data-cl-day] a.cl-echo-call,html[data-cl-day] a.cl-echo-call:visited{color:#000 !important}
 html[data-cl-day] #cl-echo-note,html[data-cl-day] #cl-temp{color:#3a3a3a !important}
-html[data-cl-day] input[type=text],html[data-cl-day] input[type=number],html[data-cl-day] input[type=password],html[data-cl-day] select,html[data-cl-day] textarea{background:#eef1f5 !important;color:#1b1b1b !important;border-color:#adadad !important}
-html[data-cl-day] input[type=button],html[data-cl-day] input[type=submit],html[data-cl-day] button,html[data-cl-day] .button1{background:#eef1f5 !important;color:#1b1b1b !important;border-color:#adadad !important}
+html[data-cl-day] input[type=text],html[data-cl-day] input[type=number],html[data-cl-day] input[type=password],html[data-cl-day] select,html[data-cl-day] textarea{background:#f6f3ec !important;color:#1b1b1b !important;border-color:#adadad !important}
+html[data-cl-day] input[type=button],html[data-cl-day] input[type=submit],html[data-cl-day] button,html[data-cl-day] .button1{background:#f6f3ec !important;color:#1b1b1b !important;border-color:#adadad !important}
 html[data-cl-day] input[type=button]:hover,html[data-cl-day] input[type=submit]:hover,html[data-cl-day] button:hover{background:#cfd6de !important}
 html[data-cl-day] #nodeForm fieldset{border-color:#adadad !important}
 html[data-cl-day] #nodeForm input[data-a="connect"]{border:3px double #1f6b3a !important}
@@ -6269,6 +6278,13 @@ html[data-cl-day] #cl-mac a.cl-mac-edit.off{color:#5c5c5c !important}
 html[data-cl-day] #cl-mac .cl-mac-note{color:#6b4500 !important}
 html[data-cl-day] .cl-ov .cl-it button.cl-del{color:#8f1212 !important}
 html[data-cl-day] table.favs tbody td:nth-child(7)[style*="rgb"]{color:#fff !important}
+/* 1.8.6 (day only): the shaded # Links pill (text on a pale pill) keeps dark blue print; the white print above is for a solid colored cell */
+html[data-cl-day]:not([data-cl-ph]) body table.favs tbody td.cl-lkb{color:#0d3f73 !important}
+/* 1.8.6 (day only): the number cell of a lit favorite (the page sets data-cl-lk to k = red fill or t = orange fill) has white print, desktop and phone (it was dark print on the dark red or orange fill) */
+html[data-cl-day]:not([data-cl-ph]) body table.favs tbody td[data-cl-lk]:not([data-cl-lk=""]),html[data-cl-day][data-cl-ph] table.favs tbody td[data-cl-lk]:not([data-cl-lk=""]){color:#fff !important}
+/* 1.8.6 (day only): print on the pale blue pill of a linked, monitored or local-monitored favorite is dark blue (it was white on pale blue: desktop monitor rows and phone linked rows; phone monitor rows are amber cells and keep white print) */
+html[data-cl-day]:not([data-cl-ph]) body table.favs tbody td.nodeNum.cl-fmr,html[data-cl-day]:not([data-cl-ph]) body table.favs tbody td.nodeNum.cl-fmr a,html[data-cl-day]:not([data-cl-ph]) body table.favs tbody td.nodeNum.cl-fml,html[data-cl-day]:not([data-cl-ph]) body table.favs tbody td.nodeNum.cl-fml a{color:#0d3f73 !important}
+html[data-cl-day][data-cl-ph] table.favs tbody td.nodeNum.cl-gn:not(.cl-fmr):not(.cl-fml),html[data-cl-day][data-cl-ph] table.favs tbody td.nodeNum.cl-gn:not(.cl-fmr):not(.cl-fml) a{color:#0d3f73 !important}
 html[data-cl-day] td.nodeNum[data-cl-fm]{color:#fff !important}
 html[data-cl-day] table.grid tr.lColor td,html[data-cl-day] table.grid tr.bColor td,html[data-cl-day] table.grid tr.cColor td.nodeNum{color:#fff !important}
 html[data-cl-cls]:not([data-cl-ph]) body>#cl-favscroll{flex:none;min-height:0;max-height:none;overflow:visible}
@@ -6301,7 +6317,7 @@ html[data-cl-day]:not([data-cl-ph]) body>#cl-favscroll{border-bottom:2px solid #
 html:not([data-cl-ph]) body #cl-mac#cl-mac{display:block !important;background:none !important;border:0 !important;padding:0 !important;margin:0 0 8px !important;width:100% !important;height:auto !important;overflow:visible !important;box-sizing:border-box}
 html:not([data-cl-ph]) #cl-mac#cl-mac .cl-mac-lab{display:flex !important;flex:none;align-items:center;justify-content:center;gap:14px !important;margin:9px 0 !important}
 html:not([data-cl-ph]) #cl-mac#cl-mac .cl-mac-ttl{font:500 12px Verdana,Arial,Helvetica,sans-serif !important;color:#8a97a8 !important;border:1px solid #6b5420;background:#171309;border-radius:8px;padding:3px 16px;white-space:nowrap}
-html[data-cl-day]:not([data-cl-ph]) #cl-mac#cl-mac .cl-mac-ttl{color:#5f6b7a !important;border-color:#d9b25c;background:#fff6dd}
+html[data-cl-day]:not([data-cl-ph]) #cl-mac#cl-mac .cl-mac-ttl{color:#34404d !important;border-color:#d9b25c;background:#fff6dd}
 html:not([data-cl-ph]) #cl-mac#cl-mac .cl-mac-edrow{display:none !important}
 html:not([data-cl-ph]) #cl-mac#cl-mac a.cl-mac-edit{display:inline-block !important;margin:0 !important;border:2px solid #b4565a !important;border-radius:999px !important;padding:1px 12px !important;font:600 11px/13.75px Verdana,Arial,Helvetica,sans-serif !important;letter-spacing:.03em;background:transparent !important;color:#d3d8df !important;white-space:nowrap;text-decoration:none}
 html[data-cl-day]:not([data-cl-ph]) #cl-mac#cl-mac a.cl-mac-edit{border-color:#b94a4e !important;color:#1b1b1b !important}
@@ -6361,18 +6377,6 @@ CL_EOF_PANEL_CSS
 emit_panel_js() { cat <<'CL_EOF_PANEL_JS'
 // Runs inside the right-hand panel as function(doc, data).
 // EchoLink stations (3 + their EchoLink number) in the Favorites list and the connection table: callsign in the name cell, and the leading 3 hidden on screen.
-// a short note under the favorites buttons
-if (!doc.getElementById('cl-echo-note')) {
-  var anchor = doc.querySelector('#nodeForm input[value="DTMF"]') || doc.querySelector('#nodeForm input[value="Edit Favorite"]');
-  if (anchor && anchor.parentNode) {
-    var note = doc.createElement('div');
-    note.id = 'cl-echo-note';
-    note.textContent = 'Note: EchoLink favorites only work if EchoLink is installed on this node.';
-    var base = anchor; if (base.nextElementSibling && base.nextElementSibling.id === 'cl-permwrap') base = base.nextElementSibling;
-    var after = base.nextElementSibling && base.nextElementSibling.tagName === 'BR' ? base.nextElementSibling : base;
-    after.parentNode.insertBefore(note, after.nextSibling);
-  }
-}
 var ct = doc.getElementById('cputemp'), hd = doc.querySelector('header');
 if (ct && hd) { var rawt = ct.textContent; var tb = doc.getElementById('cl-temp'); if (!tb) { tb = doc.createElement('span'); tb.id = 'cl-temp'; hd.appendChild(tb); }
   if (tb.getAttribute('data-raw') !== rawt || !tb.__stamp) { tb.setAttribute('data-raw', rawt); tb.__stamp = new Date(); }
