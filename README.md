@@ -226,7 +226,7 @@ curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connec
 ```
 
 Check the download is intact. It should print exactly this:
-`f9af09457eec65d86a89f99786d24f34ecac70accc935b99b5956a838150ba1d`
+`5abac7ab52f51085e83b56da2a930b87ca6947a2a61c07c1e1853421738ce85a`
 
 ```
 sha256sum install-connect-lookup.sh
@@ -531,17 +531,17 @@ more words) and the town and state are added (never a street address; "United St
 
 Blank rows are filled in on their own (since 1.7.8): if a station in Connected now
 or in the Last 24 hours list has no callsign or name, the node looks it up live: an
-EchoLink station on echolink.org, an AllStarLink node on stats.allstarlink.org, and the
+EchoLink station on echolink.org, an AllStarLink node on api.allstarlink.org, and the
 name on callook.info (then HamDB / RadioID). Nothing has to be in the history first, so
 a brand-new install works the same as an old one. A lookup that cannot reach the site
 is tried again after 5 minutes; a station nobody knows is tried again after 1 hour, then
 6 hours, then once a day. The callsigns and names found are saved on the card (in
 `/var/lib/connect-lookup/names`), so they survive a reboot even on a node whose log
 folder is emptied at every boot. The node must be able to reach echolink.org,
-stats.allstarlink.org and callook.info for this to work.
+api.allstarlink.org and callook.info for this to work.
 
 Third-party data: names and locations come from the public lookup services
-callook.info, echolink.org, stats.allstarlink.org, HamDB (hamdb.org) and RadioID
+callook.info, echolink.org, api.allstarlink.org (and www.allstarlink.org for the node pages), HamDB (hamdb.org) and RadioID
 (radioid.net) (and QRZ.com if you add your login). The data belongs to those services. StumpyWare asks them only
 about callsigns seen on your node, a few at a time (at most 6 new callsigns a
 minute, one request a second, and it stops for that minute after a rate-limit

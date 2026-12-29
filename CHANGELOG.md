@@ -3,6 +3,16 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-29 (version 1.8.7)
+- **Changed (AllStarLink's new addresses):** after AllStarLink's stats upgrade on Dec 26 the node's stats questions now go to `https://api.allstarlink.org/v1/stats/NODE` first, as AllScan 1.19 does. The old `https://stats.allstarlink.org/api/stats/NODE` is used only when the new address gives no answer at all or a server error (5xx). The same reply came from both for the nodes compared. This covers the node's own lookups, the name lookups of unknown AllStar stations, the one-at-a-time Favorites question and the installer's connection check.
+- **Same limits:** every try, including a fallback try, counts against the same per-minute limit. A 429 from either address pauses everything for 5 minutes and the other address is not asked; a "not found" or other 4xx answer is final.
+- **Changed (node pages):** the node number links (title, Connected now names, Favorites) open `https://www.allstarlink.org/stats/N`, where AllStarLink says the node pages now live (the old address only redirects).
+- **Fixed (IPv6 nodes):** a node registered over IPv6 now counts as registered (the newer of `regseconds` and `reg6seconds`, as AllScan 1.19 does).
+- **Fixed (Favorites):** a 200 reply that is not an AllStarLink answer (a proxy page, a cut-off reply) is shown as "invalid response" and is not saved or shown as zeros.
+- **Unchanged:** the node list address `allmondb.allstarlink.org/allmondb.php` (still the one AllStarLink's API docs list), the batch address `api.allstarlink.org/v1/stats/multi-nodes`, the look, the left side and every other behavior.
+- **Proven:** practice machines: fresh install 17 of 17 and updates from 1.8.6, 1.8.5, 1.8.1, 1.7.34, 1.7.19 and 1.7.11 (with and without an AllScan stand-in) all pass; a new test with local stand-ins for both addresses (200, 404, 429, 503, no answer, non-JSON) passes 22 of 22 (live 1.8.6 fails 13 of them). Plain requests showed the same reply and about the same speed (0.13 to 0.3 s) from both addresses.
+- **Not proven:** real replies from the new address on a node (that is the node test); the node list address could not be reached from the test machine.
+
 ## 2026-12-28 (version 1.8.6)
 - **Taken away (panel note):** the line "Note: EchoLink favorites only work if EchoLink is installed on this node." under the panel buttons is gone, on every node. The Favorites box below moves up about a quarter inch (24 px measured).
 - **Taken away (Favorites heading):** the text "Highlighted number = connected now" at the right of the Favorites heading is gone.
