@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.8.7"
+VERSION="1.8.8"
 KEYED_FEATURE=yes   # "who is keyed": set to no (and raise VERSION) to take it off every node that installs that version
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
@@ -425,6 +425,29 @@ while true; do
         if (isset($u["name"]) && trim((string)$u["name"]) !== $argv[1]) continue;
         echo "OK|" . preg_replace("/[^A-Za-z0-9 .\/-]/", "", is_scalar($u["callsign"] ?? null) ? trim((string)$u["callsign"]) : "") . "|" . preg_replace("/[^A-Za-z0-9-]/", "", trim((string)$u["User_ID"])); exit; }
       echo "NONE";'
+    # 1.8.8: before the one-at-a-time questions below: ONE question for up to 40 nodes (topology.php --names: the multi-nodes call). A node whose label is (or starts with) a callsign is
+    # saved at once; a node the site says does not exist is put in the misses list; the rest (a label that is not a callsign, where the owner's login is needed) is asked one at a time below as before.
+    BL=$( { grep -E "^[0-9]+$" $R/live.txt; cat ${H:-$D}/$(date +%F).log ${H:-$D}/$(date -d yesterday +%F).log 2>/dev/null | awk '{print $5}' | grep -E "^[0-9]+$"; } | grep -vE "^3[0-9]{6}$" | grep -vx @NODE@ | awk '!s[$0]++' | while read -r n; do
+      awk -F"|" -v n="$n" '$1 == n && $2 != "" {f = 1} END {exit !f}' $ASAST 2>/dev/null && continue
+      grep -q "^$n|" $D/aslnames.txt 2>/dev/null && continue
+      mm=$(grep "^$n " $D/aslmiss.txt 2>/dev/null | head -n1); m=$(echo "$mm" | cut -d" " -f2); k=$(echo "$mm" | cut -d" " -f3)
+      [[ $k =~ ^[0-9]+$ ]] || k=0; wt=3600; [ $k -ge 2 ] && wt=21600; [ $k -ge 3 ] && wt=86400
+      if [[ $m =~ ^[0-9]+$ ]] && [ $((now - m)) -lt $wt ]; then continue; fi
+      echo "$n"
+    done | head -n 40 | tr '\n' ' ')
+    if [ -n "$BL" ]; then
+      /usr/bin/php /etc/asterisk/custom/topology.php --names $BL 2>/dev/null | while IFS='|' read -r n st lab; do
+        if [ "$st" = NONE ]; then
+          mm=$(grep "^$n " $D/aslmiss.txt 2>/dev/null | head -n1); k=$(echo "$mm" | cut -d" " -f3); [[ $k =~ ^[0-9]+$ ]] || k=0
+          sed -i "/^$n /d" $D/aslmiss.txt 2>/dev/null; echo "$n $now $((k + 1))" >> $D/aslmiss.txt
+        elif [ "$st" = OK ]; then
+          lb=$(echo "${lab%%-*}" | tr a-z A-Z); fw=$(echo "${lab%% *}" | tr a-z A-Z); fw=${fw%%-*}; c=
+          if echo "$lb" | grep -qE "$ACSRE"; then c=$lb; elif echo "$fw" | grep -qE "$ACSRE"; then c=$fw; fi
+          # a callsign-looking label with a digit and four letters (P0WELL) may give way to a different owner callsign: left to the one-at-a-time question
+          [ -n "$c" ] && ! [[ "$c" =~ [0-9][A-Z]{4}$ ]] && { echo "$n|$c|" >> $D/aslnames.txt; sed -i "/^$n /d" $D/aslmiss.txt 2>/dev/null; }
+        fi
+      done
+    fi
     NA=0
     for n in $( { grep -E "^[0-9]+$" $R/live.txt; cat ${H:-$D}/$(date +%F).log ${H:-$D}/$(date -d yesterday +%F).log 2>/dev/null | awk '{print $5}' | grep -E "^[0-9]+$"; } | grep -vE "^3[0-9]{6}$" | grep -vx @NODE@ | awk '!s[$0]++' ); do
       awk -F"|" -v n="$n" '$1 == n && $2 != "" {f = 1} END {exit !f}' $ASAST 2>/dev/null && continue
@@ -1015,6 +1038,34 @@ function topo_slot(): bool {
 }
 // live.sh asks this before each of its own lookups, so they come out of the same limit: exit code 0 = go ahead
 if (($argv[1] ?? '') === '--slot') exit(topo_slot() ? 0 : 1);
+// 1.8.8: --names N1 N2 ... : one question (POST api.allstarlink.org/v1/stats/multi-nodes, up to 100 nodes) for the callsign labels of AllStar nodes that live.sh does not know yet,
+// instead of one question each (4 a minute). Prints one line per node: "N|OK|label" or "N|NONE" (the site says the node does not exist). Exit 1 and no output when it may not ask now
+// (a refusal less than 5 minutes ago, or more than 4 such questions this minute); a refusal (429) from the site sets the same 5 minute pause as every other question here.
+if (($argv[1] ?? '') === '--names') {
+    $R0 = '/run/connect-lookup'; $ns = [];
+    foreach (array_slice($argv, 2) as $x) if (ctype_digit($x) && (int)$x >= 2000 && (int)$x < 2000000) $ns[$x] = true;
+    $ns = array_slice(array_map('intval', array_keys($ns)), 0, 100);
+    if (!$ns || getenv('CL_NO_MULTI')) exit(1);
+    foreach (["$R0/stats-429", getenv('CL_FSPAUSE') ?: '/run/connect-lookup-panel/fstats-pause'] as $p) { clearstatcache(true, $p); if (time() - (int)@filemtime($p) < 300) exit(1); }
+    if (!stats_slot("$R0/asks-names", 4)) exit(1);
+    $t12 = is_file("$R0/stats-tls12") && time() - (int)@filemtime("$R0/stats-tls12") < 21600;
+    $cmd = 'curl -s -m 10' . ($t12 ? ' --tls-max 1.2' : '') . ' --compressed -A ConnectLookup/1 -H "Accept: application/json" -H "Content-Type: application/json" -w "\n%{http_code}" -d '
+         . escapeshellarg(json_encode(['nodes' => $ns])) . ' ' . escapeshellarg(getenv('CL_BATCHURL') ?: 'https://api.allstarlink.org/v1/stats/multi-nodes') . ' 2>/dev/null';
+    $raw = (string)shell_exec($cmd);
+    $i = strrpos($raw, "\n"); $code = $i === false ? 0 : (int)substr($raw, $i + 1);
+    if ($code === 429) { @touch("$R0/stats-429"); exit(1); }
+    $j = $code === 200 ? json_decode(substr($raw, 0, $i), true) : null;
+    if (!is_array($j) || !is_array($j['nodes'] ?? null)) exit(1);
+    foreach ($ns as $n) {
+        if (!array_key_exists((string)$n, $j['nodes'])) continue;
+        $e = $j['nodes'][(string)$n];
+        if ($e === null) { echo "$n|NONE\n"; continue; }
+        if (!is_array($e) || (int)($e['node'] ?? 0) !== $n) continue;
+        $lab = is_scalar($e['callsign'] ?? null) ? preg_replace('/[^A-Za-z0-9 .\/-]/', '', trim((string)$e['callsign'])) : '';
+        echo "$n|OK|$lab\n";
+    }
+    exit(0);
+}
 
 if ($LOCAL === '') { fwrite(STDERR, "usage: topology.php <node>\n"); exit(1); }
 
@@ -7470,7 +7521,10 @@ function fav_track(array $out, int $now): array {
 // after a refusal (429). It replaces the one-question-per-favorite traffic. It has no registration time, so a favorite counts as "up" (the dark color kept for the phone view)
 // when it posted its stats in the last 10 minutes; a node that has not (the site sends null) is shown as off, as the old answer did. If the batch does not work, every
 // favorite is asked for as before (the node's own question).
-function fav_batch(string $n): ?array {
+// 1.8.8: the page now asks for ALL favorites in one request (?fstats=all) and this answers them from the one batch: $more lists the other favorites to register for the next batch,
+// and $fetch = false only reads what the last batch holds (no registering, no asking the stats site). The batch is refreshed when it is 10 seconds old (was 15) and at most 8 times
+// a minute (was 5): the site allows 3,600 a hour from one internet address (about 480 an hour here while a page is open, and nothing when no page is open).
+function fav_batch(string $n, array $more = [], bool $fetch = true): ?array {
     if (!is_dir(RUN) || !is_writable(RUN)) return null;
     $af = RUN . '/fbatch-asked.json'; $bf = RUN . '/fbatch.json'; $pz = RUN . '/fbatch-pause'; $now = time();
     clearstatcache();
@@ -7478,14 +7532,15 @@ function fav_batch(string $n): ?array {
     if (!is_array($asked)) $asked = [];
     $asked = array_filter($asked, fn($t) => is_int($t) && $t > $now - 900);
     $new = !isset($asked[$n]); $asked[$n] = $now;
-    if (count($asked) > 60) { asort($asked); $asked = array_slice($asked, -60, null, true); }
-    if ($new || $now - (int)@filemtime($af) >= 60) { @file_put_contents("$af." . getmypid(), json_encode($asked)); @rename("$af." . getmypid(), $af); }
+    if ($fetch) foreach ($more as $mn) { $mn = (string)$mn; if (!isset($asked[$mn])) $new = true; $asked[$mn] = $now; }
+    if (count($asked) > 200) { asort($asked); $asked = array_slice($asked, -200, null, true); }   // 1.8.8: was 60 (the site takes up to 500 in one call)
+    if ($fetch && ($new || $now - (int)@filemtime($af) >= 60)) { @file_put_contents("$af." . getmypid(), json_encode($asked)); @rename("$af." . getmypid(), $af); }
     $b = @json_decode((string)@file_get_contents($bf), true);
     $age = (is_array($b) && isset($b['t'])) ? $now - (int)$b['t'] : 99999;
     $has = is_array($b) && isset($b['nodes'][$n]);
     $lastTry = $now - (int)@filemtime(RUN . '/fbatch-try');
-    if (($age >= 15 || (!$has && $lastTry >= 4)) && $now - (int)@filemtime($pz) >= max(300, (int)@file_get_contents($pz))
-        && !($now - (int)@filemtime(RUN . '/fstats-pause') < 300) && !($now - (int)@filemtime('/run/connect-lookup/stats-429') < 300) && stats_slot(RUN . '/asks-batch', 5)) {
+    if ($fetch && ($age >= 10 || (!$has && $lastTry >= 4)) && $now - (int)@filemtime($pz) >= max(300, (int)@file_get_contents($pz))
+        && !($now - (int)@filemtime(RUN . '/fstats-pause') < 300) && !($now - (int)@filemtime('/run/connect-lookup/stats-429') < 300) && stats_slot(RUN . '/asks-batch', 8)) {
         @touch(RUN . '/fbatch-try');
         $ctx = stream_context_create(['http' => ['method' => 'POST', 'timeout' => 8, 'ignore_errors' => true,
             'header' => "User-Agent: StumpyWare\r\nContent-Type: application/json\r\nAccept: application/json\r\nAccept-Encoding: " . (function_exists('gzdecode') ? 'gzip' : 'identity') . "\r\n",
@@ -7521,10 +7576,32 @@ function fav_batch(string $n): ?array {
     }
     if (!$has || $age > 90) return null;
     $e = $b['nodes'][$n];
+    $e['bt'] = (int)($b['t'] ?? 0);   // 1.8.8: when this batch was taken (the page paints a favorite only when this changes)
     if (empty($e['off'])) {
         $ts = strtotime((string)($e['u'] ?? '')); $e['act'] = ($ts && $now - $ts <= 600) ? 1 : 0;
     }
     return $e;
+}
+if (isset($_GET['fstats']) && $_GET['fstats'] === 'all') {
+    // 1.8.8: ASL stats for ALL favorites in one request, from the one batch (the page asks this every 5 seconds; the stats site is asked only when the batch is 10 seconds old).
+    // A favorite the batch does not hold is left out; if the batch does not work at all, 'n' is 0 and the page asks one favorite at a time as before (1.8.7 and older).
+    header('Content-Type: application/json'); header('Cache-Control: no-store');
+    $ns = [];
+    foreach (explode(',', (string)($_GET['nodes'] ?? '')) as $x) { $x = trim($x); if (preg_match('/^[0-9]{4,7}\z/', $x) && (int)$x >= 2000 && (int)$x < 2000000) $ns[$x] = true; if (count($ns) >= 200) break; }
+    $ns = array_map('strval', array_keys($ns));
+    $all = [];
+    if ($ns) {
+        fav_batch($ns[0], array_slice($ns, 1), true);
+        foreach ($ns as $n) {
+            $b = fav_batch($n, [], false);
+            if (!$b) continue;
+            $all[$n] = !empty($b['off']) ? ['node' => $n, 'active' => '0', 'keyed' => '0', 'keyups' => 0, 'txtime' => 0, 'busyPct' => '-', 'linkCnt' => '-', 'wt' => $b['wt'], 'bt' => $b['bt']]
+               : ['node' => $n, 'active' => (string)$b['act'], 'keyed' => (string)$b['k'], 'keyups' => $b['ku'], 'txtime' => $b['tt'],
+                  'busyPct' => ($b['up'] > 60 && $b['tt'] > 10) ? round(100 * $b['tt'] / $b['up']) : '-', 'linkCnt' => $b['l'], 'wt' => $b['wt'],
+                  'ka' => !empty($b['last']) ? max(0, time() - (int)$b['last']) : -1, 'bt' => $b['bt']];
+        }
+    }
+    echo json_encode(['all' => (object)$all, 'n' => count($all), 'asked' => count($ns)]); exit;
 }
 if (isset($_GET['fstats'])) {
     // ASL stats for one favorite (the Rx% and # Links columns, and the activity color of the # column), asked by the page one favorite at a time
@@ -8131,7 +8208,30 @@ else {
   function hsl(hue, sat, light){ return 'hsl(' + hue + ' ' + sat + '% ' + light + '%)'; }
   function shade(v, lo, hi){ v = Math.max(0, Math.min(100, v)); return Math.round(v * (hi - lo) / 100 + lo); }
   function nextStats(ms){ setTimeout(askFavStats, ms); }
+  // 1.8.8: ALL favorites in one request (?fstats=all), every 5 seconds, from the batch the node keeps (the stats site itself is asked only when that batch is 10 seconds old).
+  // A favorite is painted only when its batch is a new one. If the batch does not answer twice in a row, the page goes back to asking one favorite at a time (askFavStats, as in
+  // 1.8.7 and older) and tries the one-request way again every 30 seconds.
+  var allMode = true, allLast = {}, allFails = 0, singleOn = false;
+  function askAll(){
+    var list = favNodes(); if (!list.length) { setTimeout(askAll, 5000); return; }
+    if (document.hidden) { setTimeout(askAll, 2000); return; }
+    fetch('?fstats=all&nodes=' + list.join(','), {cache: 'no-store'}).then(function(r){ if (!r.ok) throw r.status; return r.json(); }).then(function(j){
+      if (!j || !j.all || !j.n) throw 'none';
+      allFails = 0; allMode = true;
+      for (var i = 0; i < list.length; i++) {
+        var s = j.all[list[i]]; if (!s || allLast[list[i]] === s.bt) continue;
+        allLast[list[i]] = s.bt; paint(s, s.node + ' Rx%=' + s.busyPct + ' LCnt=' + s.linkCnt);
+      }
+      setTimeout(askAll, 5000);
+    }).catch(function(){
+      allFails++;
+      if (allFails >= 2 && allMode) { allMode = false; if (!singleOn) askFavStats(); }
+      setTimeout(askAll, allMode ? 5000 : 30000);
+    });
+  }
   function askFavStats(){
+    if (allMode) { singleOn = false; return; }
+    singleOn = true;
     var list = favNodes(); if (!list.length) return;
     if (document.hidden) { nextStats(2000); return; }
     if (sIdx >= list.length) sIdx = 0;
@@ -8173,7 +8273,7 @@ else {
       o.cnt = st.keyups; o.tt = st.txtime;
     }
   }
-  if (ftbl) setTimeout(askFavStats, 250);
+  if (ftbl) setTimeout(askAll, 250);
   poll();
   setInterval(poll, 500);
   document.addEventListener('visibilitychange', function(){ if (!document.hidden) poll(); });
