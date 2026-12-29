@@ -226,7 +226,7 @@ curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connec
 ```
 
 Check the download is intact. It should print exactly this:
-`708e60e521436703ec0899a632f980b68f07b803758872a15345d0b2f0e29905`
+`3fdd7eef9f0a6bea4819e633c5c3022242e4311410090fae888a95b0e69817ea`
 
 ```
 sha256sum install-connect-lookup.sh
@@ -344,16 +344,32 @@ switch: **Full control: ON** or **Full control: OFF (read-only)**.
 
 - **Read-only:** visitors can only look. This is how a first install starts.
 - **Full control:** connect, disconnect, monitor, block and use favorites. Since 1.7.38
-  it works only in a browser where the switch password was typed, for 8 hours. Everybody
+  it works only in a browser where the switch password was typed (since 1.8.9 the browser
+  remembers it, see below), or for a visitor on your own Tailscale (see below). Everybody
   else who opens the page sees Read-only and can only look, also while you have it on.
 - **The node owner's password.** The installer asks once: *Panel switch password*
   (type it twice; it is not shown; press Enter to skip). Only someone who knows it
   can flip the switch; the box asks for it when you click. A browser that gave the
-  right password stays unlocked for up to 8 hours, or until you turn Full control OFF.
-  Turning it OFF never asks for the password and locks the browser again, so turning
-  it back ON asks for the password. After 5 wrong tries in 10 minutes,
+  right password is remembered (since 1.8.9: a signed cookie, 400 days, HttpOnly,
+  SameSite=Strict, and Secure on https) until the switch password is changed with
+  `--password`, which makes every browser type it again. It is not tied to an internet address.
+  Turning Full control OFF never asks for the password and does not make the browser forget it.
+  A browser that never typed the password stays Read-only. Clearing the browser's data, or a
+  private window, forgets it. Anyone who uses a remembered browser has full control, so do not
+  leave it signed in on a shared computer. After 5 wrong tries in 10 minutes,
   further tries are held back (one per 5 minutes). Anybody can turn it OFF, and that
   turns it off for everybody.
+- **Visitors on your own Tailscale (1.8.9):** when the page is opened over Tailscale by someone on
+  your tailnet, or on a node that was shared with them, they follow your switch. It works for the
+  node's Tailscale address (`http://100.x.y.z/connect-lookup/`; the node asks Tailscale itself whether
+  that address is a device on your tailnet) and for Tailscale Serve addresses
+  (`https://yournode.tailxxxx.ts.net/connect-lookup/`). No setup step. While you have Full control ON
+  they can use it with no password; when it is OFF they are Read-only like everybody else, and
+  turning it ON still needs the password. For Serve, Tailscale itself names the visitor in a header and
+  removes any copy a visitor sends; public Funnel visitors get no such header and never get control.
+  That header counts only for a request that comes from the node itself. All of this works only
+  where Tailscale is installed and running on the node. A node without Tailscale just uses the
+  remembered browser.
 - **Skipped it?** The switch is greyed out and the panel stays on Read-only.
   Set a password later (or change it):
 
@@ -379,7 +395,7 @@ Favorites on purpose, so a button is never pressed by accident.
 
 - **Add your buttons:** turn Full control on, then click **Edit macros** at the top of that
   box. The first time you save, it asks for the switch password
-  (the same one as the switch; a browser stays unlocked for up to 8 hours).
+  (the same one as the switch; the browser remembers it).
 - Each button is either a **DTMF code** (digits, `*` and `#`, for example `*696`,
   sent to your node as `rpt fun 123456 *696`) or **Connect to a node** (a node
   number). Up to 10 buttons. Use the arrows to change their order; Edit and
