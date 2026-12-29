@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.8.8"
+VERSION="1.8.9"
 KEYED_FEATURE=yes   # "who is keyed": set to no (and raise VERSION) to take it off every node that installs that version
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
@@ -4123,14 +4123,59 @@ function perm_set($c, $lvl) {
     } catch (Throwable $e) { return false; }
 }
 function perm_token($c, $exp) { return $exp . '.' . hash_hmac('sha256', 'cl-perm|' . $exp, (string)$c['hash']); }
+// 1.8.9: how long a browser is remembered after the right password: 400 days (the longest a browser keeps a cookie), until the switch password is changed
+const PERM_DAYS = 400;
+// 1.8.9: a visitor who comes in through Tailscale (Tailscale Serve) is trusted like a browser that typed the password. Serve itself puts the visitor's Tailscale login
+// in the Tailscale-User-Login header, only for people on the tailnet or on a node share, removes any copy a visitor sends, and adds none for public Funnel visitors.
+// The header counts only when the request comes from this node itself (Serve talks to the page from 127.0.0.1 / ::1), so a header typed by anyone on the internet is never trusted.
+function perm_tailnet() {
+    $ra = (string)($_SERVER['REMOTE_ADDR'] ?? '');
+    if (!@file_exists('/run/tailscale/tailscaled.sock')) return false;   // only on a node where Tailscale is really installed and running; elsewhere nothing below is trusted
+    if ($ra === '127.0.0.1' || $ra === '::1') {
+        $u = (string)($_SERVER['HTTP_TAILSCALE_USER_LOGIN'] ?? '');
+        return $u !== '' && strlen($u) < 200;
+    }
+    return perm_ts_peer($ra);
+}
+// 1.8.9: a visitor who reaches the node directly over Tailscale (its Tailscale address 100.x.y.z or fd7a:115c:a1e0::) is trusted only if Tailscale itself says that address is a
+// device on the tailnet (the local Tailscale service's "whois" answer, asked over its own socket; the answer is kept 2 minutes, a "no" 30 seconds).
+function perm_ts_peer($ip) {
+    $v4 = filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false && (ip2long($ip) & 0xFFC00000) === 0x64400000;   // 100.64.0.0/10
+    $v6 = filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false && stripos(inet_ntop(inet_pton($ip)), 'fd7a:115c:a1e0:') === 0;
+    if (!$v4 && !$v6) return false;
+    $f = sys_get_temp_dir() . '/connect-lookup-tspeer-' . md5($ip) . '.txt';
+    $t = @filemtime($f); $c = @file_get_contents($f);
+    if ($t && $c !== false && time() - $t < ($c === '1' ? 120 : 30)) return $c === '1';
+    $ok = false;
+    $s = @stream_socket_client('unix:///run/tailscale/tailscaled.sock', $en, $es, 2);
+    if ($s) {
+        stream_set_timeout($s, 2);
+        fwrite($s, "GET /localapi/v0/whois?addr=" . rawurlencode($v6 ? '[' . $ip . ']:0' : $ip . ':0') . " HTTP/1.0\r\nHost: local-tailscaled.sock\r\nConnection: close\r\n\r\n");
+        $r = (string)stream_get_contents($s, 20000); fclose($s);
+        if (preg_match('#^HTTP/1\.[01] 200 #', $r)) {
+            $b = json_decode((string)substr($r, (int)strpos($r, "\r\n\r\n") + 4), true);
+            $ok = is_array($b) && is_array($b['Node'] ?? null) && !empty($b['Node']['Addresses']) && in_array($ip, array_map(fn($a) => explode('/', (string)$a)[0], (array)$b['Node']['Addresses']), true);
+        }
+    }
+    @file_put_contents($f, $ok ? '1' : '0');
+    return $ok;
+}
+function perm_https() {
+    if (!empty($_SERVER['HTTPS'])) return true;
+    $ra = (string)($_SERVER['REMOTE_ADDR'] ?? '');
+    return ($ra === '127.0.0.1' || $ra === '::1') && strtolower((string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https';
+}
 function perm_unlocked($c) {
-    // a browser that gave the right password stays unlocked for 8 hours (signed cookie; changing the password locks every browser again)
+    // a browser that gave the right password stays unlocked (signed cookie, 400 days; changing the password locks every browser again)
     if ((string)($c['hash'] ?? '') === '') return false;
     $t = (string)($_COOKIE['cl_perm'] ?? '');
     $p = explode('.', $t, 2);
     if (count($p) !== 2 || !ctype_digit($p[0]) || (int)$p[0] < time()) return false;
     return hash_equals(perm_token($c, (int)$p[0]), $t);
 }
+// 1.8.9: may this visitor USE Full control while the switch is on? A remembered browser, or a visitor on the owner's Tailscale. A Tailscale visitor follows the owner's switch
+// (on for the owner = on for them, off = off) but cannot turn it ON: that still needs the password (or a remembered browser).
+function perm_use($c) { return perm_unlocked($c) || ((string)($c['hash'] ?? '') !== '' && perm_tailnet()); }
 function perm_fail_file() { return sys_get_temp_dir() . '/connect-lookup-auth.json'; }
 // Password tries are counted for each address on its own (a stranger's wrong tries never lock out anyone else):
 // after 5 tries in 10 minutes, one more try is allowed only every 5 minutes. A right password clears that address.
@@ -4184,8 +4229,8 @@ if (isset($_GET['perm'])) {
                     $pw = (is_array($b) && is_string($b['pw'] ?? null)) ? $b['pw'] : '';
                     if ($pw !== '' && password_verify($pw, (string)$c['hash'])) {
                         $ok = true; $unl = true; perm_try($ip, true);
-                        $exp = time() + 28800;
-                        setcookie('cl_perm', perm_token($c, $exp), ['expires' => $exp, 'path' => rtrim(dirname($_SERVER['SCRIPT_NAME']), '/') . '/', 'secure' => !empty($_SERVER['HTTPS']), 'httponly' => true, 'samesite' => 'Strict']);
+                        $exp = time() + PERM_DAYS * 86400;
+                        setcookie('cl_perm', perm_token($c, $exp), ['expires' => $exp, 'path' => rtrim(dirname($_SERVER['SCRIPT_NAME']), '/') . '/', 'secure' => perm_https(), 'httponly' => true, 'samesite' => 'Strict']);
                     } else {
                         usleep(700000);
                         $err = 'Wrong password.';
@@ -4195,15 +4240,11 @@ if (isset($_GET['perm'])) {
             if ($ok && !perm_set($c, $mode === 'full' ? (int)$c['full'] : (int)$c['ro'])) $err = "The change could not be saved: the web server cannot write the app's settings file.";
             // 1.7.2: on a node that also has the connect app, the switch sets the app's own visitor level the same way (as before 1.7.2)
             if ($ok && $err === '' && !empty($c['mdb']) && isset($c['mid'], $c['mfull'], $c['mro'])) perm_set(['db' => $c['mdb'], 'id' => $c['mid']], $mode === 'full' ? (int)$c['mfull'] : (int)$c['mro']);
-            if ($ok && $err === '' && $mode === 'ro') {
-                // turned OFF: lock this browser again, so turning Full control back ON asks for the password
-                $lock = true;
-                setcookie('cl_perm', '', ['expires' => time() - 3600, 'path' => rtrim(dirname($_SERVER['SCRIPT_NAME']), '/') . '/', 'secure' => !empty($_SERVER['HTTPS']), 'httponly' => true, 'samesite' => 'Strict']);
-            }
+            // 1.8.9: turning Full control OFF no longer makes this browser forget the password (it is remembered until the password is changed)
         }
     }
     $cur = perm_get($c);
-    $o = ['enabled' => true, 'full' => $cur === (int)$c['full'] && !$lock && ($unl || perm_unlocked($c)), 'canChange' => $can, 'unlocked' => !$lock && ($unl || perm_unlocked($c))];
+    $o = ['enabled' => true, 'full' => $cur === (int)$c['full'] && !$lock && ($unl || perm_use($c)), 'canChange' => $can, 'unlocked' => !$lock && ($unl || perm_unlocked($c))];
     if ($err !== '') $o['error'] = $err;
     echo json_encode($o); exit;
 }
@@ -4239,8 +4280,8 @@ function macro_list(&$skipped = null) {
     }
     return $out;
 }
-// 1.7.38: Full control counts only for a browser that gave the switch password itself in the last 8 hours; everybody else sees and gets Read-only
-function macro_full() { $c = perm_cfg(); return $c !== null && perm_get($c) === (int)$c['full'] && perm_unlocked($c); }
+// 1.7.38: Full control counts only for a browser that gave the switch password itself (1.8.9: remembered, or a Tailscale visitor); everybody else sees and gets Read-only
+function macro_full() { $c = perm_cfg(); return $c !== null && perm_get($c) === (int)$c['full'] && perm_use($c); }
 if (isset($_GET['macro'])) {
     header('Content-Type: application/json'); header('Cache-Control: no-store');
     if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
@@ -4753,7 +4794,7 @@ td,th{font-variant-numeric:tabular-nums}
 #main tbody tr:hover{background:#141c26}
 body.day #main tbody tr:hover{background:#ebe7dc}
 .histbar input:focus,.optrow input[type=text]:focus{outline:none;border-color:#5b9bd5;box-shadow:0 0 0 2px rgba(91,155,213,.25)}
-body.day .histbar input:focus{border-color:#2a6db0;box-shadow:0 0 0 2px rgba(42,109,176,.2)}
+body.day .histbar input:focus{border-color:#1c5596;box-shadow:0 0 0 2px rgba(42,109,176,.2)}
 }
 /* 1.7.20-rc7: Search and Clear history boxes sit on the same line as the Last 24 hours heading (PC) */
 @media (min-width:701px){
@@ -4771,19 +4812,19 @@ body.day #main thead th,body.day th{color:#1b1b1b;font-weight:700;font-size:12px
 body.day .chip{color:#1b1b1b;font-weight:500}
 body.day #top .optrow label{font-weight:500}
 body.day #sw-foot,body.day #sw-foot a{font-weight:500}
-body.day h2{color:#0d3f73}
+body.day h2{color:#08305c}
 body.day .sub,body.day .opt{color:#3a3a3a}
 body.day #status.warn{color:#8f1212}
 body.day th{color:#3a3a3a}
 body.day th,body.day td{border-bottom-color:#c8c8c8}
-body.day a{color:#08407a}
+body.day a{color:#062f5c}
 body.day a.nl{color:inherit}
 body.day #ver a{color:#8f1212}
 body.day .live{color:#0a4a1e}
 body.day .empty{color:#4a4a4a}
-body.day .echo td:not(.live),body.day .echo td:not(.live) a{color:#0a3d66}
+body.day .echo td:not(.live),body.day .echo td:not(.live) a{color:#072f55}
 body.day .mtag{color:#5e4700}
-body.day .mtag2{color:#124e8a}
+body.day .mtag2{color:#082e5e;opacity:1}
 body.day .rcn{color:#9a4f00}
 body.day tr.keyed td{background:#efd2d2}
 body.day .wl{color:#4f4f4f}
@@ -4826,15 +4867,15 @@ body.day #blkrow .blksep{background:#1f6b3a}
 body.day #panelbar #blkrow>button{border-color:#1f6b3a;color:#2a2f36}
 body.day #panelbar #blkrow>button:hover{background:#f6f3ec}
 body.day #blkPop{background:#fff;color:#1b1b1b;border-color:#adadad;box-shadow:0 6px 18px rgba(0,0,0,.2)}
-body.day #blkPop .br .bc{color:#08407a}
-body.day #blkPop .br .bx{color:#0b4f9c}
+body.day #blkPop .br .bc{color:#062f5c}
+body.day #blkPop .br .bx{color:#083c7a}
 body.day #blkPop .bw{color:#6b4500}
 body.day #blkPop .bb button{background:#f6f3ec;color:#1b1b1b;border-color:#adadad}
 body.day #blkPop .bb button.go{border-color:#8f1212;color:#8f1212}
 body.cls:not(.day) #panelbar #blkrow>button:hover{background:#222}
 @media (max-width:700px){#blkrow{margin:0}#blkPop{left:0;transform:none}#panelbar #blkrow>#blkAdd,#panelbar #blkrow>#blkDel{align-self:stretch;display:inline-flex;align-items:center;justify-content:center}}
 body.day #panelbar{border-bottom-color:#c8c8c8;color:#3a3a3a}
-body.day #panelbar b,body.day #panelbar button{color:#08407a}
+body.day #panelbar b,body.day #panelbar button{color:#062f5c}
 body.day #panelbar #permBtn{border-color:#1f6b3a;color:#0a4a1e}
 body.day #panelbar #permBtn.ro{border-color:#8f1212;color:#8f1212}
 body.day #panelbar #permBtn:hover{background:#f6f3ec}
@@ -4890,7 +4931,7 @@ html,body{overflow-x:hidden}
 #main #histBody.cap tr:nth-child(n+11){display:none}
 #histMore:not([hidden]){display:block;width:100%;box-sizing:border-box;margin:2px 0 10px;padding:10px;font:inherit;font-size:15px;background:#222;color:#7cc4ff;border:1px solid #333;border-radius:6px;cursor:pointer}
 body.wp #main>#histMore:not([hidden]){order:3}
-body.day #histMore{background:#f6f3ec;color:#08407a;border-color:#adadad}
+body.day #histMore{background:#f6f3ec;color:#062f5c;border-color:#adadad}
 }
 /* 1.7.21 (PC, window at least 1101 wide and 640 high): 1.7.35: Connected now grows to its full length and the page scrolls; Last 24 hours scrolls inside its own box; the panel on the right stays in view and fits the window. Smaller windows and phones keep the 1.7.20 behavior. */
 @media (min-width:1101px) and (min-height:640px){
@@ -6210,7 +6251,7 @@ html[data-cl-day] #cl-botrow a.cl-mac-edit{background:#f6f3ec !important;color:#
 html[data-cl-day] #cl-botrow a.cl-mac-edit:hover{background:#f6f3ec !important}
 html[data-cl-day] #cl-botrow a.cl-mac-edit.off{color:#777 !important}
 /* 1.7.20-rc6: Favorites heading left and blue like the others; Description left, # Links centered; lighter headings; Quick actions in one neat row */
-html[data-cl-day] body>h2:has(+ #cl-favscroll),html[data-cl-day] body>h2:has(+ table.favs){color:#0d3f73 !important}
+html[data-cl-day] body>h2:has(+ #cl-favscroll),html[data-cl-day] body>h2:has(+ table.favs){color:#08305c !important}
 html:not([data-cl-ph]) body table.favs th:nth-child(4),html:not([data-cl-ph]) body table.favs td:nth-child(4){text-align:left !important}
 html:not([data-cl-ph]) body table.favs th:last-child,html:not([data-cl-ph]) body table.favs td:last-child{text-align:center !important}
 html:not([data-cl-ph]):not([data-cl-day]) body table.favs th,html:not([data-cl-ph]):not([data-cl-day]) body table.grid th{color:#a9b5c5 !important}
@@ -6231,7 +6272,7 @@ html:not([data-cl-ph]) body #cl-mac,html[data-cl-day]:not([data-cl-ph]) body #cl
 /* 1.7.20-rc6 extras (looks only) */
 html:not([data-cl-ph]) body table.favs td,html:not([data-cl-ph]) body table.grid td{font-variant-numeric:tabular-nums}
 html:not([data-cl-ph]) body #nodeForm input[type=text]:focus{outline:none !important;border-color:#5b9bd5 !important;box-shadow:0 0 0 2px rgba(91,155,213,.25)}
-html[data-cl-day]:not([data-cl-ph]) body #nodeForm input[type=text]:focus{border-color:#2a6db0 !important}
+html[data-cl-day]:not([data-cl-ph]) body #nodeForm input[type=text]:focus{border-color:#1c5596 !important}
 /* 1.7.20-rc7: quiet gray lines (orange means "reconnect" elsewhere), same row height in both tables, Restart Asterisk / Edit macros dressed like the other panel buttons */
 /* 1.7.21: the Quick actions buttons are the same small size and look as Restart Asterisk and Edit macros (PC only) */
 html:not([data-cl-ph]) #cl-mac .cl-mac-row{gap:8px;justify-content:flex-start}
@@ -6277,10 +6318,10 @@ html:not([data-cl-ph]) body table.favs tbody tr:hover,html:not([data-cl-ph]) bod
 html[data-cl-day]:not([data-cl-ph]) body table.favs tbody tr:hover,html[data-cl-day]:not([data-cl-ph]) body table.grid tbody tr:hover{background:#ebe7dc !important}
 html:not([data-cl-ph]) body table.favs td.cl-lkb{background-image:none !important;background-color:transparent !important;position:relative;isolation:isolate;color:#e3eefb !important}
 html:not([data-cl-ph]) body table.favs td.cl-lkb::before{content:"";position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);height:22px;width:calc(var(--clw,1) * 1ch + 20px);border-radius:999px;background:rgba(91,155,213,.30);z-index:-1}
-html[data-cl-day]:not([data-cl-ph]) body table.favs td.cl-lkb{color:#0d3f73 !important}
-html[data-cl-day]:not([data-cl-ph]) body table.favs td.cl-lkb::before{background:rgba(42,109,176,.18)}
-html[data-cl-day]:not([data-cl-ph]) body table.favs td.nodeNum.cl-gn::before,html[data-cl-day]:not([data-cl-ph]) body table.favs td.nodeNum.cl-fmr::before,html[data-cl-day]:not([data-cl-ph]) body table.favs td.nodeNum.cl-fml::before{background:rgba(42,109,176,.18)}
-html[data-cl-day]:not([data-cl-ph]) body table.favs td.nodeNum.cl-gn,html[data-cl-day]:not([data-cl-ph]) body table.favs td.nodeNum.cl-gn a,html[data-cl-day]:not([data-cl-ph]) body table.favs td.nodeNum.cl-fmr,html[data-cl-day]:not([data-cl-ph]) body table.favs td.nodeNum.cl-fml{color:#0d3f73 !important}
+html[data-cl-day]:not([data-cl-ph]) body table.favs td.cl-lkb{color:#08305c !important}
+html[data-cl-day]:not([data-cl-ph]) body table.favs td.cl-lkb::before{background:rgba(30,90,160,.42)}
+html[data-cl-day]:not([data-cl-ph]) body table.favs td.nodeNum.cl-gn::before,html[data-cl-day]:not([data-cl-ph]) body table.favs td.nodeNum.cl-fmr::before,html[data-cl-day]:not([data-cl-ph]) body table.favs td.nodeNum.cl-fml::before{background:rgba(30,90,160,.42)}
+html[data-cl-day]:not([data-cl-ph]) body table.favs td.nodeNum.cl-gn,html[data-cl-day]:not([data-cl-ph]) body table.favs td.nodeNum.cl-gn a,html[data-cl-day]:not([data-cl-ph]) body table.favs td.nodeNum.cl-fmr,html[data-cl-day]:not([data-cl-ph]) body table.favs td.nodeNum.cl-fml{color:#08305c !important}
 /* 1.7.21: Quick actions box only as tall as its small buttons (heading like Favorites, buttons centered); Favorites node numbers have two states only (connected now = soft navy tag, otherwise plain text) with a small legend; same row height and header line as the two lists on the left */
 html:not([data-cl-ph]) body #cl-mac{flex-wrap:nowrap !important;gap:12px !important;padding:6px 16px !important;min-height:0 !important}
 html:not([data-cl-ph]) #cl-mac .cl-mac-lab{order:1;font-size:13px !important;font-weight:500;color:#8a97a8 !important;white-space:nowrap}
@@ -6312,9 +6353,9 @@ html[data-cl-day] table.favs thead th,html[data-cl-day] table.grid thead th{colo
 html[data-cl-day] #cl-mac,html[data-cl-day] #cl-permwrap label{font-weight:500 !important}
 html[data-cl-day] ::-webkit-scrollbar-thumb{background:#b9c1cb !important}
 html[data-cl-day] ::-webkit-scrollbar-thumb:hover{background:#9aa5b2 !important}
-html[data-cl-day] a{color:#08407a !important}
-html[data-cl-day] header{background:#f6f3ec !important;color:#0d3f73 !important;border-bottom-color:#c8c8c8 !important}
-html[data-cl-day] h1,html[data-cl-day] h2,html[data-cl-day] h3{color:#0d3f73 !important}
+html[data-cl-day] a{color:#062f5c !important}
+html[data-cl-day] header{background:#f6f3ec !important;color:#08305c !important;border-bottom-color:#c8c8c8 !important}
+html[data-cl-day] h1,html[data-cl-day] h2,html[data-cl-day] h3{color:#08305c !important}
 html[data-cl-day] table.favs thead tr,html[data-cl-day] table.grid thead tr,html[data-cl-day] table.grid tr.gColor td{background:#f6f3ec !important}
 html[data-cl-day] table.favs th,html[data-cl-day] table.grid th{color:#3a3a3a !important}
 html[data-cl-day] table.favs td,html[data-cl-day] table.grid td,html[data-cl-day] table.favs th,html[data-cl-day] table.grid th{border-bottom-color:#c8c8c8 !important}
@@ -6339,22 +6380,22 @@ html[data-cl-day] body:has(#sw-mark) #nodeForm[data-cl-mode="T"] input[data-a="d
 html[data-cl-day] #statmsg{color:#1b1b1b !important}
 html[data-cl-day] #scanmsg{color:#3a3a3a !important}
 html[data-cl-day] #cl-mac .cl-mac-lab{color:#3a3a3a !important}
-html[data-cl-day] #cl-mac{border-color:#5f86b3 !important}
-html[data-cl-day] #cl-mac button.cl-mb{background:#dfe5eb !important;border-color:#5f86b3 !important;color:#0e2f52 !important}
+html[data-cl-day] #cl-mac{border-color:#3a6798 !important}
+html[data-cl-day] #cl-mac button.cl-mb{background:#c9d8e8 !important;border-color:#3a6798 !important;color:#0e2f52 !important}
 html[data-cl-day] #cl-mac button.cl-mb:hover{background:#d0d9e2 !important}
 html[data-cl-day] #cl-mac button.cl-mb[disabled]{background:#e0e0e0 !important;border-color:#c8c8c8 !important;color:#5c5c5c !important}
-html[data-cl-day] #cl-mac a.cl-mac-edit{color:#08407a !important}
+html[data-cl-day] #cl-mac a.cl-mac-edit{color:#062f5c !important}
 html[data-cl-day] #cl-mac a.cl-mac-edit.off{color:#5c5c5c !important}
 html[data-cl-day] #cl-mac .cl-mac-note{color:#6b4500 !important}
 html[data-cl-day] .cl-ov .cl-it button.cl-del{color:#8f1212 !important}
 html[data-cl-day] table.favs tbody td:nth-child(7)[style*="rgb"]{color:#fff !important}
 /* 1.8.6 (day only): the shaded # Links pill (text on a pale pill) keeps dark blue print; the white print above is for a solid colored cell */
-html[data-cl-day]:not([data-cl-ph]) body table.favs tbody td.cl-lkb{color:#0d3f73 !important}
+html[data-cl-day]:not([data-cl-ph]) body table.favs tbody td.cl-lkb{color:#08305c !important}
 /* 1.8.6 (day only): the number cell of a lit favorite (the page sets data-cl-lk to k = red fill or t = orange fill) has white print, desktop and phone (it was dark print on the dark red or orange fill) */
 html[data-cl-day]:not([data-cl-ph]) body table.favs tbody td[data-cl-lk]:not([data-cl-lk=""]),html[data-cl-day][data-cl-ph] table.favs tbody td[data-cl-lk]:not([data-cl-lk=""]){color:#fff !important}
 /* 1.8.6 (day only): print on the pale blue pill of a linked, monitored or local-monitored favorite is dark blue (it was white on pale blue: desktop monitor rows and phone linked rows; phone monitor rows are amber cells and keep white print) */
-html[data-cl-day]:not([data-cl-ph]) body table.favs tbody td.nodeNum.cl-fmr,html[data-cl-day]:not([data-cl-ph]) body table.favs tbody td.nodeNum.cl-fmr a,html[data-cl-day]:not([data-cl-ph]) body table.favs tbody td.nodeNum.cl-fml,html[data-cl-day]:not([data-cl-ph]) body table.favs tbody td.nodeNum.cl-fml a{color:#0d3f73 !important}
-html[data-cl-day][data-cl-ph] table.favs tbody td.nodeNum.cl-gn:not(.cl-fmr):not(.cl-fml),html[data-cl-day][data-cl-ph] table.favs tbody td.nodeNum.cl-gn:not(.cl-fmr):not(.cl-fml) a{color:#0d3f73 !important}
+html[data-cl-day]:not([data-cl-ph]) body table.favs tbody td.nodeNum.cl-fmr,html[data-cl-day]:not([data-cl-ph]) body table.favs tbody td.nodeNum.cl-fmr a,html[data-cl-day]:not([data-cl-ph]) body table.favs tbody td.nodeNum.cl-fml,html[data-cl-day]:not([data-cl-ph]) body table.favs tbody td.nodeNum.cl-fml a{color:#08305c !important}
+html[data-cl-day][data-cl-ph] table.favs tbody td.nodeNum.cl-gn:not(.cl-fmr):not(.cl-fml),html[data-cl-day][data-cl-ph] table.favs tbody td.nodeNum.cl-gn:not(.cl-fmr):not(.cl-fml) a{color:#08305c !important}
 html[data-cl-day] td.nodeNum[data-cl-fm]{color:#fff !important}
 html[data-cl-day] table.grid tr.lColor td,html[data-cl-day] table.grid tr.bColor td,html[data-cl-day] table.grid tr.cColor td.nodeNum{color:#fff !important}
 html[data-cl-cls]:not([data-cl-ph]) body>#cl-favscroll{flex:none;min-height:0;max-height:none;overflow:visible}
@@ -6383,7 +6424,7 @@ html[data-cl-cls]:not([data-cl-day]) #cl-botrow a.cl-mac-edit,html[data-cl-cls]:
 html:not([data-cl-ph]) body>h2:has(+ #cl-favscroll),html:not([data-cl-ph]) body>h2:has(+ table.favs){margin-top:5px !important}
 /* 1.8: a clear closing line under the end of the Favorites list, above the Restart / title / EDIT MACROS row */
 html:not([data-cl-ph]) body>#cl-favscroll{border-bottom:2px solid #3b5068 !important}
-html[data-cl-day]:not([data-cl-ph]) body>#cl-favscroll{border-bottom:2px solid #8fa1b6 !important}
+html[data-cl-day]:not([data-cl-ph]) body>#cl-favscroll{border-bottom:2px solid #6a819e !important}
 html:not([data-cl-ph]) body #cl-mac#cl-mac{display:block !important;background:none !important;border:0 !important;padding:0 !important;margin:0 0 8px !important;width:100% !important;height:auto !important;overflow:visible !important;box-sizing:border-box}
 html:not([data-cl-ph]) #cl-mac#cl-mac .cl-mac-lab{display:flex !important;flex:none;align-items:center;justify-content:center;gap:14px !important;margin:9px 0 !important}
 html:not([data-cl-ph]) #cl-mac#cl-mac .cl-mac-ttl{font:500 12px Verdana,Arial,Helvetica,sans-serif !important;color:#8a97a8 !important;border:1px solid #6b5420;background:#171309;border-radius:8px;padding:3px 16px;white-space:nowrap}
@@ -6402,14 +6443,14 @@ html:not([data-cl-ph]) #cl-mac#cl-mac #astrestart:hover{background:rgba(91,136,1
 html[data-cl-day]:not([data-cl-ph]) #cl-mac#cl-mac #astrestart:hover{background:rgba(47,106,168,.2) !important;color:#0a2c52 !important}
 html:not([data-cl-ph]) #cl-mac#cl-mac a.cl-mac-edit:not(.off):hover{background:rgba(180,86,90,.38) !important;color:#fff !important}
 html[data-cl-day]:not([data-cl-ph]) #cl-mac#cl-mac a.cl-mac-edit:not(.off):hover{background:rgba(185,74,78,.2) !important;color:#5a0f12 !important}
-html[data-cl-day]:not([data-cl-ph]) #cl-mac#cl-mac #astrestart{border-color:#2f6aa8 !important}
+html[data-cl-day]:not([data-cl-ph]) #cl-mac#cl-mac #astrestart{border-color:#1d4f8a !important}
 html:not([data-cl-ph]) #cl-mac#cl-mac .cl-mac-card:has(> .cl-mac-row:empty):not(:has(> .cl-mac-note:not(:empty))){display:none !important}
 html:not([data-cl-ph]) #cl-mac#cl-mac .cl-mac-note{order:3;flex:none !important;text-align:center !important;white-space:normal !important;margin:6px 0 0 !important}
 html[data-cl-ph] #cl-mac .cl-mac-card{display:contents}
 /* 1.8: a macro button turns light blue under the mouse (only where there is a real mouse, so a tap on a phone leaves no sticky color; not on a disabled button) */
 @media (hover:hover){
 html #cl-mac#cl-mac button.cl-mb:hover:not([disabled]){background:#3d70a8 !important;border-color:#7fb0e6 !important;color:#fff !important}
-html[data-cl-day] #cl-mac#cl-mac button.cl-mb:hover:not([disabled]){background:#bcd8f5 !important;border-color:#4f86c0 !important;color:#0a2c52 !important}
+html[data-cl-day] #cl-mac#cl-mac button.cl-mb:hover:not([disabled]){background:#9fc4ea !important;border-color:#2f68a6 !important;color:#0a2c52 !important}
 }
 html[data-cl-ph] #cl-mac a.cl-mac-edit{border:2px solid #b4565a !important;border-radius:999px !important;padding:1px 10px !important;font-weight:600 !important;letter-spacing:.03em}
 html[data-cl-day][data-cl-ph] #cl-mac a.cl-mac-edit{border-color:#b94a4e !important}
@@ -6509,13 +6550,13 @@ function linkCall(cell) {
     }
   }
 })();
-// Favorites # Links: the app writes a dash there when the stats server has no report at all for that node (it is not reporting, usually turned off); the dash is shown as Off.
-// A cell that is still blank (not looked up yet, a lookup that failed, or an EchoLink favorite) is left blank. Sorting by # Links works as before (a dash and Off both sort last).
+// Favorites # Links: the app writes a dash there when the stats server has no report at all for that node (it is not reporting, usually turned off); the dash is shown as No report.
+// A cell that is still blank (not looked up yet, a lookup that failed, or an EchoLink favorite) is left blank. Sorting by # Links works as before (a dash and No report both sort last).
 (function () {
   var fr = doc.querySelectorAll('table.favs tbody tr');
   for (var a = 0; a < fr.length; a++) {
     var lc = fr[a].cells[6];
-    if (lc && (lc.textContent || '').trim() === '-') lc.textContent = 'Off';
+    if (lc && (lc.textContent || '').trim() === '-') { lc.textContent = 'No report'; lc.style.whiteSpace = 'nowrap'; lc.style.fontSize = '10px'; lc.style.paddingLeft = '2px'; lc.style.paddingRight = '2px'; }
   }
 })();
 // 1.7.4: a favorite with no description: an empty Description cell, not a dash (the 4th column; the built-in panel writes it empty itself, this covers any other source of the list)
@@ -7127,15 +7168,43 @@ if (isset($_GET['st'])) {
     }
     echo $j; exit;
 }
+function fb_ts_peer($ip) {
+    $v4 = filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false && (ip2long($ip) & 0xFFC00000) === 0x64400000;   // 100.64.0.0/10
+    $v6 = filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false && stripos(inet_ntop(inet_pton($ip)), 'fd7a:115c:a1e0:') === 0;
+    if (!$v4 && !$v6) return false;
+    $f = sys_get_temp_dir() . '/connect-lookup-tspeer-' . md5($ip) . '.txt';
+    $t = @filemtime($f); $c = @file_get_contents($f);
+    if ($t && $c !== false && time() - $t < ($c === '1' ? 120 : 30)) return $c === '1';
+    $ok = false;
+    $s = @stream_socket_client('unix:///run/tailscale/tailscaled.sock', $en, $es, 2);
+    if ($s) {
+        stream_set_timeout($s, 2);
+        fwrite($s, "GET /localapi/v0/whois?addr=" . rawurlencode($v6 ? '[' . $ip . ']:0' : $ip . ':0') . " HTTP/1.0\r\nHost: local-tailscaled.sock\r\nConnection: close\r\n\r\n");
+        $r = (string)stream_get_contents($s, 20000); fclose($s);
+        if (preg_match('#^HTTP/1\.[01] 200 #', $r)) {
+            $b = json_decode((string)substr($r, (int)strpos($r, "\r\n\r\n") + 4), true);
+            $ok = is_array($b) && is_array($b['Node'] ?? null) && !empty($b['Node']['Addresses']) && in_array($ip, array_map(fn($a) => explode('/', (string)$a)[0], (array)$b['Node']['Addresses']), true);
+        }
+    }
+    @file_put_contents($f, $ok ? '1' : '0');
+    return $ok;
+}
 // true only while the switch is on Full control. The switch settings (panel-access.php, next to the StumpyWare page) must point at
 // this panel's own settings file; anything else counts as Read-only.
 function full_on() {
     $c = @include dirname(__DIR__) . '/panel-access.php';
     if (!is_array($c) || ($c['db'] ?? '') !== FBDB || !isset($c['id'], $c['full'])) return false;
-    // 1.7.38: only for a browser that gave the switch password itself in the last 8 hours (the same signed cookie as the page beside this panel)
+    // 1.7.38: only for a browser that gave the switch password itself (the same signed cookie as the page beside this panel); 1.8.9: remembered, or a Tailscale visitor
     $k = explode('.', (string)($_COOKIE['cl_perm'] ?? ''), 2);
-    if ((string)($c['hash'] ?? '') === '' || count($k) !== 2 || !ctype_digit($k[0]) || (int)$k[0] < time()
-        || !hash_equals(hash_hmac('sha256', 'cl-perm|' . $k[0], (string)$c['hash']), $k[1])) return false;
+    if ((string)($c['hash'] ?? '') === '') return false;
+    $ra = (string)($_SERVER['REMOTE_ADDR'] ?? '');
+    $tn = false;
+    if (@file_exists('/run/tailscale/tailscaled.sock')) {
+        if ($ra === '127.0.0.1' || $ra === '::1') { $u = (string)($_SERVER['HTTP_TAILSCALE_USER_LOGIN'] ?? ''); $tn = $u !== '' && strlen($u) < 200; }
+        else $tn = fb_ts_peer($ra);
+    }
+    if (!$tn && (count($k) !== 2 || !ctype_digit($k[0]) || (int)$k[0] < time()
+        || !hash_equals(hash_hmac('sha256', 'cl-perm|' . $k[0], (string)$c['hash']), $k[1]))) return false;
     try {
         $p = new PDO('sqlite:' . FBDB, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
         $p->exec('PRAGMA busy_timeout=2000');
@@ -10097,7 +10166,7 @@ fi
   fi
   if [ -e "$WEB/$ACCESS" ]; then
     say "  - At the top of the panel is a Full control / Read-only"
-    say "    switch. Full control is for whoever types the switch password, in that browser, for 8 hours: connect,"
+    say "    switch. Full control is for whoever types the switch password (the browser then remembers it), or for visitors on your own Tailscale: connect,"
     say "    disconnect, monitor, block and favorites. Everybody else can only look. It starts on Read-only."
     say "    Turning it off needs no password and turns it off for everybody."
     say "    To set or change that password:  sudo bash $0 $NODE --password"

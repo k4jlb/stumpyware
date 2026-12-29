@@ -258,13 +258,14 @@ THE FULL CONTROL / READ-ONLY SWITCH
 
   - READ-ONLY: visitors can only look. A first install starts this way.
   - FULL CONTROL: connect, disconnect, monitor, block and use favorites, only in a
-    browser where the switch password was typed, for 8 hours. Everybody else can
-    only look.
+    browser where the switch password was typed (the browser remembers it), or for a visitor
+    on your own Tailscale. Everybody else can only look.
     Anybody can turn it off, and that turns it off for everybody.
   - Clicking the switch asks for the password you chose at install. A browser
-    that gave the right password stays unlocked for up to 8 hours, or until you
-    turn Full control OFF. Turning it OFF never asks for the password and locks
-    the browser again, so turning it back ON asks for the password. After 5 wrong tries
+    that gave the right password is remembered (about 400 days) until you change
+    the switch password. Turning it OFF never asks for the password and the browser
+    stays remembered. Visitors on your own Tailscale (by the node's Tailscale address or a Tailscale Serve address; also a node shared with them) follow
+    your switch with no password, but cannot turn it ON. After 5 wrong tries
     in 10 minutes, further tries are held back (one every 5 minutes).
   - If you pressed Enter to skip the password, the switch is greyed out and the
     panel stays on Read-only. To set a password (or change it, or if you forgot
@@ -433,5 +434,5 @@ VERIFY YOUR COPY (optional)
   On the node:
     sha256sum install-connect-lookup.sh
   should print:
-    708e60e521436703ec0899a632f980b68f07b803758872a15345d0b2f0e29905
+    3fdd7eef9f0a6bea4819e633c5c3022242e4311410090fae888a95b0e69817ea
   You can also read the whole script in any text editor before running it.
