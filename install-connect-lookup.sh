@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.8.6"
+VERSION="1.8.7"
 KEYED_FEATURE=yes   # "who is keyed": set to no (and raise VERSION) to take it off every node that installs that version
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
@@ -438,8 +438,17 @@ while true; do
       [ $NA -ge 5 ] && break
       /usr/bin/php /etc/asterisk/custom/topology.php --slot; [ $? = 1 ] && break   # 1.7.34: out of questions for this minute; asked again on a later pass
       NA=$((NA + 1)); sleep 1
-      r=$(curl -s -m 8 --compressed -A ConnectLookup/1 -H "Accept: application/json" -w '\n%{http_code}' "https://stats.allstarlink.org/api/stats/$n")
-      hc=${r##*$'\n'}; res=NONE; c=
+      # 1.8.7: AllStarLink's new address first (api.allstarlink.org/v1/stats/NODE, same answer), the old one (stats.allstarlink.org/api/stats/NODE) only when the new one gives no
+      # answer at all or a server error (5xx). Every try counts against the same limit (the second asks for its own slot); a 429 from either one pauses everything (below).
+      r=; hc=0; SBN=0
+      for SB in https://api.allstarlink.org/v1/stats/ https://stats.allstarlink.org/api/stats/; do
+        if [ $SBN -gt 0 ]; then /usr/bin/php /etc/asterisk/custom/topology.php --slot; [ $? = 1 ] && break; sleep 1; fi
+        SBN=$((SBN + 1))
+        r=$(curl -s -m 8 --compressed -A ConnectLookup/1 -H "Accept: application/json" -w '\n%{http_code}' "$SB$n")
+        hc=${r##*$'\n'}
+        [[ $hc =~ ^[1-4][0-9][0-9]$ ]] && break
+      done
+      res=NONE; c=
       [ "$hc" = 429 ] && { : > $R/stats-429 2>/dev/null; break; }   # 1.7.27: one pause of 60 s for everything that asks the stats site; this node is asked again later
       if [ "$hc" = 200 ]; then res=$(printf '%s' "${r%$'\n'*}" | /usr/bin/php -r "$ASJ" "$n" 2>/dev/null)
       elif [ "$hc" = 404 ]; then res=NONE; else res=BAD; fi
@@ -964,7 +973,8 @@ $RUN = '/run/connect-lookup';
 $CACHE = (is_dir($RUN) && is_writable($RUN)) ? "$RUN/stats-cache" : "$D/stats-cache";
 $CACHE_MAX_FILES = 300;        // saved answers kept at most (the oldest go first) ...
 $CACHE_MAX_BYTES = 5000000;    // ... and at most about 5 MB in all
-$BASE = getenv('CL_STATS_BASE') ?: 'https://stats.allstarlink.org/api/stats/';
+// 1.8.7: AllStarLink's new address first (api.allstarlink.org/v1/stats/NODE), the old one as the fallback (CL_STATS_BASE, for tests, names one address only)
+$BASES = getenv('CL_STATS_BASE') ? [getenv('CL_STATS_BASE')] : ['https://api.allstarlink.org/v1/stats/', 'https://stats.allstarlink.org/api/stats/'];
 $OK_TTL = 120;        // a good answer older than this is refreshed, after everything not known yet has been asked
 $USE_TTL = 300;       // ... and until then it is still used (the limit is small, so stations not known yet come first)
 $NONE_TTL = 600;      // a node the stats site has nothing on is asked again after this long
@@ -1088,7 +1098,7 @@ function get_stats(string $node, int $ttl = 0): ?array {
     return $c;
 }
 function get_stats1(string $node, int $ttl): ?array {
-    global $CACHE, $BASE, $FAIL_TTL, $NONE_TTL, $MAX_FETCH, $PAUSE_US, $fetches;
+    global $CACHE, $BASES, $FAIL_TTL, $NONE_TTL, $MAX_FETCH, $PAUSE_US, $fetches;
     if (!public_node($node)) return null;   // 1.7.34: never asked
     $cf = "$CACHE/" . preg_replace('/[^0-9A-Za-z_-]/', '_', $node) . '.json';
     $c = is_readable($cf) ? json_decode((string)@file_get_contents($cf), true) : null;
@@ -1111,6 +1121,13 @@ function get_stats1(string $node, int $ttl): ?array {
     $mark = dirname($CACHE) . '/stats-tls12';
     $t12 = is_file($mark) && time() - (int)@filemtime($mark) < 21600;
     $code = 0; $body = '';
+    foreach ($BASES as $bi => $BASE) {
+    // 1.8.7: the second address is tried only when the first gave no answer at all or a server error (5xx), and it takes its own place in the limit (a slot, and one of this run's lookups)
+    if ($bi > 0) {
+        clearstatcache(true, $p429);
+        if (time() - (int)@filemtime($p429) < 300 || $fetches >= $MAX_FETCH || !topo_slot()) break;
+        usleep($PAUSE_US); $fetches++;
+    }
     for ($try = 0; $try < 2; $try++) {
         $t1 = microtime(true);
         $cmd = 'curl -s -m ' . ($t12 ? 8 : 6) . ($t12 ? ' --tls-max 1.2' : '') . ' --compressed -A ConnectLookup/1 -H "Accept: application/json" -w "\n%{http_code}" '
@@ -1127,6 +1144,8 @@ function get_stats1(string $node, int $ttl): ?array {
             || (is_file(dirname($CACHE) . '/stats-t12fail') && time() - (int)@filemtime(dirname($CACHE) . '/stats-t12fail') < 600)) break;
         $GLOBALS['t12tried'] = true;
         $t12 = !$t12;   // once more the other way (TLS 1.2 first time round, TLS 1.3 if the mark was old)
+    }
+    if ($code > 0 && $code < 500) break;   // 1.8.7: the site answered (good, not found, or "slow down"): the other address is not asked
     }
     if ($code === 200 && $t12 && !is_file($mark)) @touch($mark);
     if ($code === 429) { @touch($p429); return is_array($c) && !empty($c['ok']) ? $c : null; }   // 1.7.27: a good older answer is kept (it used to be overwritten by "failed")
@@ -7408,7 +7427,7 @@ function stats_gunzip($raw) {
 function stats_active($r): string {
     if (!isset($r->node)) return '0';
     if (($r->node->Status ?? '') === 'Active') return '1';
-    $rs = (int)($r->node->regseconds ?? 0);
+    $rs = max((int)($r->node->regseconds ?? 0), (int)($r->node->reg6seconds ?? 0));   // 1.8.7: a node registered over IPv6 has reg6seconds (AllScan 1.19 uses the newer of the two)
     return ($rs > 0 && time() - $rs <= 600 && $rs <= time() + 60) ? '1' : '0';
 }
 // 1.8.1: when each favorite last transmitted (for the faint "recently active" mark). The best of: the stats site's lastkeyup (the time it received the node's last key-up post; empty for nodes that
@@ -7534,15 +7553,16 @@ if (isset($_GET['fstats'])) {
     clearstatcache();
     $p429 = time() - (int)@filemtime($pause) < 300 || time() - (int)@filemtime('/run/connect-lookup/stats-429') < 300;   // 1.7.39: 5 minutes after any refusal, for every kind of question
     $held = $p429 || !stats_slot(RUN . '/asks-fav', stats_rate(0));
-    $urls = $held ? [] : (getenv('CL_STATSURL') ? [getenv('CL_STATSURL')] : ['https://stats.allstarlink.org/api/stats/', 'http://stats.allstarlink.org/api/stats/']);
-    foreach ($urls as $u) {
+    $urls = $held ? [] : (getenv('CL_STATSURL') ? [getenv('CL_STATSURL')] : ['https://api.allstarlink.org/v1/stats/', 'https://stats.allstarlink.org/api/stats/', 'http://stats.allstarlink.org/api/stats/']);   // 1.8.7: new address first
+    foreach ($urls as $ui => $u) {
+        if ($ui > 0 && !stats_slot(RUN . '/asks-fav', stats_rate(0))) break;   // 1.8.7: every further try takes its own place in the limit
         $ctx = stream_context_create(['http' => ['timeout' => 8, 'ignore_errors' => true, 'header' => "User-Agent: StumpyWare\r\nAccept-Encoding: " . (function_exists('gzdecode') ? 'gzip' : 'identity') . "\r\n"]]);
         $http_response_header = [];
         $raw = @file_get_contents($u . $n, false, $ctx);
         if ($raw !== false) $raw = stats_gunzip($raw);
         $code = 0;
         foreach ((array)($http_response_header ?? []) as $hl) if (preg_match('#^HTTP/\S+\s+(\d{3})#', $hl, $m)) $code = (int)$m[1];
-        if ($code !== 0) break;   // the site answered (good or not): do not ask again the other way
+        if ($code > 0 && $code < 500) break;   // the site answered (good, not found, or 429): do not ask again the other way; no answer or a server error (5xx): next address
     }
     if ($raw === false || $code !== 200) {
         $why = !$urls ? ($p429 ? 'site asked us to slow down (waiting a few minutes before asking again)' : 'waiting its turn (only so many questions a minute)') : ($code ? "HTTP return code $code" : 'Network response timeout');
@@ -7555,6 +7575,7 @@ if (isset($_GET['fstats'])) {
         echo json_encode(['status' => 'ASL stats ' . $why, 'node' => $n, 'retcode' => $held ? 429 : $code]); exit;
     }
     $r = json_decode($raw);
+    if (!is_object($r)) { echo json_encode(['status' => 'ASL stats invalid response', 'node' => $n, 'retcode' => 0]); exit; }   // 1.8.7: a 200 that is not a JSON answer (a proxy page, a cut-off reply) is not shown as zeros and not saved
     $s = ['node' => $n, 'active' => 0, 'keyed' => '0', 'keyups' => 0, 'txtime' => 0, 'busyPct' => '-', 'linkCnt' => '-', 'wt' => 0];
     if (isset($r->stats->data)) {
         $d = $r->stats->data; $up = (int)($d->apprptuptime ?? 0); $tt = (int)($d->totaltxtime ?? 0);
@@ -7775,7 +7796,7 @@ else {
         $pos = array_search($i, array_keys($favs), true) + 1;
         echo '<tr><td>' . h($i) . "</td>\n";
         echo '<td class="nodeNum" data-fav-desc="' . h($de) . '" data-fav-pos="' . $pos . '" data-s1="' . h($n) . '" data-s2="' . h($nm) . '" data-s4="' . h($lo) . '">' . h($n) . "</td>\n";
-        echo '<td>' . (((int)$n >= 2000 && (int)$n < 3000000) ? '<a href="http://stats.allstarlink.org/stats/' . h($n) . '" target="stats">' . $nmh . '</a>' : $nmh) . "</td>\n";
+        echo '<td>' . (((int)$n >= 2000 && (int)$n < 3000000) ? '<a href="https://www.allstarlink.org/stats/' . h($n) . '" target="stats">' . $nmh . '</a>' : $nmh) . "</td>\n";
         // 1.7.4: a favorite with no description shows an empty Description cell (before: a dash); the Location keeps its dash
         echo '<td>' . ($de === '' || $de === '-' ? '' : h($de)) . "</td>\n<td>" . ($lo === '' ? '-' : h(fav_loc($lo))) . "</td>\n<td>&nbsp;</td>\n<td>&nbsp;</td>\n</tr>\n";
     }
@@ -7795,7 +7816,7 @@ else {
   var logBox = $('statmsg');
   var sig = '', lastState = '';
   var rnode = $('node'), perm = $('permanent'), nf = $('nodeForm');
-  var ns = $('cl-nstats'); if (ns) ns.addEventListener('click', function(){ window.open('https://stats.allstarlink.org/stats/' + NODE, 'stats'); });
+  var ns = $('cl-nstats'); if (ns) ns.addEventListener('click', function(){ window.open('https://www.allstarlink.org/stats/' + NODE, 'stats'); });
   function esc(s){ return String(s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
   function two(n){ return (n < 10 ? '0' : '') + n; }
   // seconds since the station last transmitted, as hours:minutes:seconds, or Never
@@ -7827,7 +7848,7 @@ else {
         var n = String(x.n);
         h += '<tr' + (x.k == 1 ? ' class="rColor"' : (x.m === 'C' ? ' class="cColor"' : '')) + '>';
         h += '<td id="t' + esc(NODE) + 'c0r' + i + '" class="nodeNum">' + LQD(n) + esc(n) + '</td>';
-        if (x.info) h += '<td>' + (x.st == 1 ? '<a href="https://stats.allstarlink.org/stats/' + encodeURIComponent(n) + '" target="stats">' + esc(x.info) + '</a>' : esc(x.info)) + '</td>';
+        if (x.info) h += '<td>' + (x.st == 1 ? '<a href="https://www.allstarlink.org/stats/' + encodeURIComponent(n) + '" target="stats">' + esc(x.info) + '</a>' : esc(x.info)) + '</td>';
         else h += '<td>' + esc(x.ip) + '</td>';
         h += '<td id="lkey' + i + '">' + ago(x.lk) + '</td><td>' + esc(x.dir) + '</td><td id="elap' + i + '">' + esc(x.el) + '</td><td>' + esc(modeText(x.m)) + '</td></tr>';
       });
@@ -9644,11 +9665,15 @@ preflight() {
   else
     note "php command line is installed"
   fi
-  if curl -s -m 8 -o /dev/null -w '%{http_code}' https://stats.allstarlink.org/api/stats/$NODE 2>/dev/null | grep -q '^200$' \
-     || curl -s -m 8 --tls-max 1.2 -o /dev/null -w '%{http_code}' https://stats.allstarlink.org/api/stats/$NODE 2>/dev/null | grep -q '^200$'; then
+  STATS_OK=0
+  for SU in https://api.allstarlink.org/v1/stats/ https://stats.allstarlink.org/api/stats/; do   # 1.8.7: new address first, old one as the fallback
+    if curl -s -m 8 -o /dev/null -w '%{http_code}' $SU$NODE 2>/dev/null | grep -q '^200$' \
+       || curl -s -m 8 --tls-max 1.2 -o /dev/null -w '%{http_code}' $SU$NODE 2>/dev/null | grep -q '^200$'; then STATS_OK=1; break; fi
+  done
+  if [ $STATS_OK = 1 ]; then
     note "AllStarLink stats feed is reachable (used for the 'Connected through' column)"
   else
-    warn "could not reach stats.allstarlink.org or it has no data for node $NODE; the 'Connected through' column may stay blank"
+    warn "could not reach the AllStarLink stats feed (api.allstarlink.org, or the old stats.allstarlink.org) or it has no data for node $NODE; the 'Connected through' column may stay blank"
   fi
 
   # Never overwrite a hand-made copy or someone else's files.

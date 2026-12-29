@@ -1,9 +1,9 @@
-# Maintainer notes (for K4JLB) - StumpyWare 1.8.6
+# Maintainer notes (for K4JLB) - StumpyWare 1.8.7
 
 Two parts: (A) how the program is built, (B) how to publish an update.
 Friends just download the new installer and run it again; it updates in place.
 
-## A. How StumpyWare 1.8.6 is put together
+## A. How StumpyWare 1.8.7 is put together
 
 **One file does everything.** `install-connect-lookup.sh` contains the web page, the
 background scripts and the service files. Running it writes them to the node. It keeps
@@ -40,7 +40,7 @@ file becomes `1` at install), `Full control` counts only with the signed `cl_per
 dependence on the history or on an EchoLink module:
 - EchoLink stations (3NNNNNN) with no name: asked on echolink.org (`live.sh`).
 - AllStarLink nodes with no callsign in the node's own list (`astdb.txt`): asked on
-  stats.allstarlink.org (`live.sh`).
+  api.allstarlink.org (`live.sh`; since 1.8.7 the new address first, the old stats.allstarlink.org only as the fallback).
 - Names and towns from callsigns: with a QRZ login (`qrz.conf`) QRZ is asked first and its name is kept
   as it is (any number of words; `peopleqrz.txt`, `peopleqrzmiss.txt`, at most 10 a run); without one:
   callook.info, then HamDB and RadioID (a one-word name is asked again about once a day, the longest
@@ -50,7 +50,7 @@ dependence on the history or on an EchoLink module:
   (network down, error) = try again in 5 minutes, never remembered as "unknown". A real
   "nobody knows" = again after 1 h, then 6 h, then once a day (`elmiss.txt`, `aslmiss.txt`,
   `peoplemiss.txt`). The installer deletes these "miss" lists so old blanks are asked again.
-- The node must reach echolink.org, stats.allstarlink.org and callook.info.
+- The node must reach echolink.org, api.allstarlink.org (or the old stats.allstarlink.org) and callook.info.
 
 **Rules that must not be broken**
 - Left side of the page (the connected-stations display code) stays byte for byte the same
