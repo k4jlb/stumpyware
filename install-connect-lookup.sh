@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.9.1"
+VERSION="1.9.2"
 KEYED_FEATURE=yes   # "who is keyed": set to no (and raise VERSION) to take it off every node that installs that version
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
@@ -7128,6 +7128,7 @@ define('FAVS', favs_file());
 // favorites batch already asks about (the Favorites plus this node), or is linked to this node right now (the page tells). Last seen = the last time that was so.
 const CALLFAVS = '/var/lib/connect-lookup/panel/callfavs.txt';
 const CALLSEEN = '/var/lib/connect-lookup/panel/callseen.json';
+const CALLNAMES = '/var/lib/connect-lookup/panel/callnames.json';   // 1.9.2: the name of each callsign (shown in the Add favorite list); only for callsigns in the list
 function cf_ok(string $c): bool { return preg_match('#^[A-Z0-9]{3,10}(/[A-Z0-9]{1,4})?(-[A-Z0-9]{1,3})?$#', $c) === 1 && preg_match('/[A-Z]/', $c) === 1; }
 function cf_list(): array {
     $t = is_file(CALLFAVS) ? @file_get_contents(CALLFAVS, false, null, 0, 20000) : false;
@@ -7548,7 +7549,27 @@ function wide_post(int $now): string {
 }
 // 1.9.0-test9: a callsign is added only after a real lookup finds it: callook.info (US FCC), then HamDB, then RadioID (the sites StumpyWare already uses for names).
 // 'yes' = found on one of them; 'no' = all three answered normally and none knows it; 'unknown' = no site found it and at least one did not answer (nothing is added then, and the page says so).
-function cf_lookup(string $c): string {
+// 1.9.2: a name as the lookup sites give it (ALL CAPS) -> "Jerry L Boggs"; Jr / Sr / II / III / IV keep their usual look; nothing odd is kept
+function cf_tidy_name(string $n): string {
+    $n = trim((string)preg_replace('/\s+/u', ' ', $n)); if ($n === '' || strlen($n) > 80 || preg_match('/[\x00-\x1f\x7f<>&"]/', $n)) return '';
+    $o = []; foreach (explode(' ', $n) as $w) { $u = strtoupper($w);
+        if (in_array($u, ['II', 'III', 'IV', 'V', 'VI'], true)) $o[] = $u; elseif (in_array($u, ['JR', 'JR.'], true)) $o[] = 'Jr' . (substr($u, -1) === '.' ? '.' : ''); elseif (in_array($u, ['SR', 'SR.'], true)) $o[] = 'Sr' . (substr($u, -1) === '.' ? '.' : '');
+        else { if (!function_exists('mb_strtolower') && preg_match('/[\x80-\xff]/', $w)) { $o[] = $w; continue; }   // no mbstring on the node: an accented word is kept exactly as it came
+            $mu = function_exists('mb_strtolower'); $t = preg_replace_callback('/(^|[-\'])(\p{L})/u', fn($m) => $m[1] . ($mu ? mb_strtoupper($m[2]) : strtoupper($m[2])), $mu ? mb_strtolower($w) : strtolower($w)); if (preg_match('/^Mc[a-z]{2,}$/', $t)) $t = 'Mc' . ucfirst(substr($t, 2)); $o[] = $t; } }
+    return implode(' ', $o);
+}
+// 1.9.2: "WHITE PINE" + "tn" -> "White Pine, TN" (a town and state from the same lookup that gave the name)
+function cf_tidy_place(string $city, string $st): string {
+    $city = cf_tidy_name($city); $st = trim($st); if ($city === '') return '';
+    $st = (strlen($st) === 2) ? strtoupper($st) : cf_tidy_name($st);
+    return $st !== '' ? $city . ', ' . $st : $city;
+}
+function cf_names(): array { $o = @json_decode((string)@file_get_contents(CALLNAMES), true); if (!is_array($o)) return [];
+    foreach ($o as $k => $e) { if (!is_array($e)) continue;   // 1.9.2: names and towns saved earlier are shown in the same style as new ones, whichever site they came from
+        if (isset($e['n']) && $e['n'] !== '') $o[$k]['n'] = cf_tidy_name((string)$e['n']);
+        if (isset($e['l']) && $e['l'] !== '') { $p = strrpos((string)$e['l'], ', '); $o[$k]['l'] = $p === false ? cf_tidy_name((string)$e['l']) : cf_tidy_place(substr((string)$e['l'], 0, $p), substr((string)$e['l'], $p + 2)); } }
+    return $o; }
+function cf_lookup(string $c, ?string &$nm = null, ?string &$loc = null): string {
     $b = strtoupper((string)preg_replace('#[/-].*$#', '', $c)); $t0 = microtime(true); @ini_set('default_socket_timeout', '3');   // a site that hangs costs at most 3 seconds, and the whole lookup stops after 9
     $get = function (string $u) use ($t0): ?array {
         if (microtime(true) - $t0 > 9) return null;
@@ -7558,17 +7579,39 @@ function cf_lookup(string $c): string {
         if ($r === false || $code < 200 || $code > 299) return null;
         $j = @json_decode((string)$r, true); return is_array($j) ? $j : null;
     };
-    $bad = 0;
+    $bad = 0; $ok = false; $gn = ''; $gl = '';   // 1.9.2: a site that confirms the callsign but gives no usable name no longer ends the search; the first usable name (and its town) wins
+    $fin = function () use (&$nm, &$loc, &$gn, &$gl): string { $nm = $gn; $loc = $gl; return 'yes'; };
     $j = $get(rtrim((string)(getenv('CL_CALLOOK') ?: 'https://callook.info'), '/') . '/' . rawurlencode($b) . '/json');
-    if ($j === null || !isset($j['status'])) $bad++; elseif ($j['status'] === 'VALID') return 'yes'; elseif ($j['status'] !== 'INVALID') $bad++;
+    if ($j === null || !isset($j['status'])) $bad++; elseif ($j['status'] === 'VALID') { $ok = true; $n1 = cf_tidy_name((string)($j['name'] ?? '')); $l2 = (string)($j['address']['line2'] ?? ''); $p1 = ''; if (preg_match('/^(.+?),\\s*([A-Za-z]{2})\\b/', $l2, $pm)) $p1 = cf_tidy_place($pm[1], $pm[2]); if ($n1 !== '') { $gn = $n1; $gl = $p1; return $fin(); } } elseif ($j['status'] !== 'INVALID') $bad++;
     $j = $get(rtrim((string)(getenv('CL_HAMDB') ?: 'https://api.hamdb.org'), '/') . '/' . rawurlencode($b) . '/json/stumpyware');
     $h = is_array($j) ? ($j['hamdb'] ?? null) : null;
     if (!is_array($h)) $bad++; else { $hc = $h['callsign'] ?? null; $st = strtoupper((string)($h['messages']['status'] ?? ''));
-        if (is_array($hc) && strtoupper((string)($hc['call'] ?? '')) === $b) return 'yes'; if ($st !== 'NOT_FOUND') $bad++; }
+        if (is_array($hc) && strtoupper((string)($hc['call'] ?? '')) === $b) { $ok = true; $n1 = cf_tidy_name(trim((string)($hc['fname'] ?? '') . ' ' . (string)($hc['name'] ?? ''))); $p1 = cf_tidy_place((string)($hc['addr2'] ?? ''), (string)($hc['state'] ?? '')); if ($n1 !== '') { $gn = $n1; $gl = $p1; return $fin(); } } if ($st !== 'NOT_FOUND') $bad++; }
     $j = $get(rtrim((string)(getenv('CL_RADIOID') ?: 'https://radioid.net'), '/') . '/api/dmr/user/?callsign=' . rawurlencode($b));
     if ($j === null || !is_array($j['results'] ?? null)) { if (!($j !== null && isset($j['count']) && (int)$j['count'] === 0)) $bad++; }
-    else { foreach ($j['results'] as $x) if (is_array($x) && strtoupper(trim((string)($x['callsign'] ?? ''))) === $b) return 'yes'; }
+    else { foreach ($j['results'] as $x) if (is_array($x) && strtoupper(trim((string)($x['callsign'] ?? ''))) === $b) { $ok = true; $n1 = cf_tidy_name(trim((string)($x['fname'] ?? '') . ' ' . (string)($x['surname'] ?? ''))); $p1 = cf_tidy_place((string)($x['city'] ?? ''), (string)($x['state'] ?? '')); if ($n1 !== '') { $gn = $n1; $gl = $p1; return $fin(); } break; } }
+    if ($ok) return $fin();   // valid callsign, no usable name anywhere: accepted (name stays empty)
     return $bad ? 'unknown' : 'no';
+}
+// 1.9.2: names for callsigns that were added before names were kept: ONE lookup per request, at most one every 4 s (the same small lock and stamp as Add), a failed try waits 1 h, then 6 h, then a day; the page asks only while its Add favorite list is open
+function cf_names_fill(): array {
+    $now = time(); $nm = cf_names(); $l = cf_list(); $pick = null; $out = []; $lo = []; $more = 0;
+    foreach ($l as $c) { $e = $nm[$c] ?? null; if (is_array($e) && ($e['n'] ?? '') !== '') { $out[$c] = (string)$e['n']; $lo[$c] = (string)($e['l'] ?? ''); continue; }
+        $k = is_array($e) ? (int)($e['k'] ?? 1) : 0; $wait = [0, 3600, 21600][min($k, 2)] ?? 86400; if ($k >= 3) $wait = 86400;
+        if (!is_array($e) || $now - (int)($e['t'] ?? 0) >= $wait) { $more++; if ($pick === null) $pick = $c; } }
+    if ($pick === null) return ['names' => (object)$out, 'locs' => (object)$lo, 'more' => 0];
+    $tl = cf_lock(RUN . '/cf-lookup.lock'); if (!$tl) return ['names' => (object)$out, 'locs' => (object)$lo, 'more' => $more];
+    try { clearstatcache(); $lf = RUN . '/cf-lookup-try'; if (wide_mt_age($lf, time()) < 4 || !@touch($lf)) return ['names' => (object)$out, 'locs' => (object)$lo, 'more' => $more]; } finally { cf_unlock($tl); }
+    $got = ''; $gl = ''; $v = cf_lookup($pick, $got, $gl);   // the slow part (up to 9 s) is done before the list lock is taken
+    $lk = cf_lock(CFLOCK); if (!$lk) return ['names' => (object)$out, 'locs' => (object)$lo, 'more' => $more];
+    try {
+        if (in_array($pick, cf_list(), true)) {   // only while it is still in the list
+            $nm = cf_names(); $prev = is_array($nm[$pick] ?? null) ? $nm[$pick] : [];
+            $nm[$pick] = ($v === 'yes' && $got !== '') ? ['n' => $got, 'l' => $gl, 't' => time()] : ['n' => '', 't' => time(), 'k' => (int)($prev['k'] ?? 0) + 1];
+            if (cf_atomic_json(CALLNAMES, $nm) && $got !== '' && $v === 'yes') { $out[$pick] = $got; $lo[$pick] = $gl; $more--; } elseif ($v !== 'yes' || $got === '') $more--;
+        }
+    } finally { cf_unlock($lk); }
+    return ['names' => (object)$out, 'locs' => (object)$lo, 'more' => max(0, $more)];
 }
 function cf_post(string $act): string {
     $c = strtoupper(trim((string)($_POST['call'] ?? '')));
@@ -7581,7 +7624,7 @@ function cf_post(string $act): string {
         // test17: the check and the stamp are one step under their own small lock (not CFLOCK, and not held during the lookup); no lock = no lookup
         $tl = cf_lock(RUN . '/cf-lookup.lock'); if (!$tl) return 'Please wait a few seconds and try again.';
         try { clearstatcache(); $lf = RUN . '/cf-lookup-try'; if (wide_mt_age($lf, time()) < 4) return 'Please wait a few seconds and try again.'; if (!@touch($lf)) return 'Please wait a few seconds and try again.'; } finally { cf_unlock($tl); }
-        $v = cf_lookup($c);   // the slow part (up to 9 s) is done before the lock is taken
+        $nm = ''; $loc = ''; $v = cf_lookup($c, $nm, $loc);   // the slow part (up to 9 s) is done before the lock is taken
         if ($v === 'no') return "$c is not a valid callsign (no FCC or HamDB or RadioID record). Check the spelling.";
         if ($v === 'unknown') return "Could not check the callsign $c right now (the lookup sites did not answer). Try again in a minute.";
         $lk = cf_lock(CFLOCK); if (!$lk) return 'The callsign list could not be saved (busy). Try again.';
@@ -7590,6 +7633,7 @@ function cf_post(string $act): string {
             if (in_array($c, $l, true)) return "$c is already in the callsign list.";
             if (count($l) >= 40) return 'The callsign list holds up to 40.';
             $l[] = $c; $ok = cf_save($l);
+            if ($ok) { $nmap = cf_names(); $nmap[$c] = $nm !== '' ? ['n' => $nm, 'l' => (string)$loc, 't' => time()] : ['n' => '', 't' => time(), 'k' => 1]; cf_atomic_json(CALLNAMES, $nmap); }   // no usable name anywhere: noted as already asked, so the list does not ask all three sites again at once (next try in 1 hour)   // 1.9.2: the name found by the check just made (no second lookup)
         } finally { cf_unlock($lk); }
         return $ok ? "Added callsign $c. It shows in the App Users box when they are on an app." : 'The callsign list could not be saved.';
     }
@@ -7599,7 +7643,7 @@ function cf_post(string $act): string {
         if (!in_array($c, $l, true)) return "$c is not in the callsign list.";
         $l = array_values(array_diff($l, [$c]));
         $ok = cf_save($l);   // the list first: if it cannot be saved nothing else is touched
-        if ($ok) foreach ([CALLSEEN, CALLHUBS] as $ff) { $o = @json_decode((string)@file_get_contents($ff), true); if (is_array($o) && isset($o[$c])) { unset($o[$c]); cf_atomic_json($ff, $o); } }   // nothing is kept about a removed callsign
+        if ($ok) foreach ([CALLSEEN, CALLHUBS, CALLNAMES] as $ff) { $o = @json_decode((string)@file_get_contents($ff), true); if (is_array($o) && isset($o[$c])) { unset($o[$c]); cf_atomic_json($ff, $o); } }   // nothing is kept about a removed callsign
     } finally { cf_unlock($lk); }
     return $ok ? "Removed callsign $c." : 'The callsign list could not be saved.';
 }
@@ -8134,6 +8178,7 @@ function fav_batch(string $n, array $more = [], bool $fetch = true): ?array {
     }
     return $e;
 }
+if (isset($_GET['callnames'])) { header('Content-Type: application/json'); header('Cache-Control: no-store'); echo json_encode(same_site() ? cf_names_fill() : ['names' => (object)[], 'more' => 0]); exit; }
 if (isset($_GET['wideclaim'])) { header('Content-Type: application/json'); header('Cache-Control: no-store'); echo json_encode(same_site() ? wide_claim(time(), (string)($_GET['sid'] ?? '')) : ['go' => 0]); exit; }
 if (isset($_GET['wideids'])) { header('Content-Type: application/json'); header('Cache-Control: no-store'); $wi = @json_decode((string)@file_get_contents(RUN . '/wide-ids.json'), true); echo json_encode(same_site() && is_array($wi) && is_array($wi['ids'] ?? null) ? ['lh' => wide_ids_hash($wi['ids']), 'ids' => $wi['ids']] : ['lh' => '', 'ids' => []]); exit; }   // test15: the page scans exactly the hub list of its grant, taken from here (no hub list request to the stats site from the page any more)
 if (isset($_GET['widepost']) && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') { header('Content-Type: application/json'); header('Cache-Control: no-store'); echo json_encode(['r' => same_site() ? wide_post(time()) : 'refused']); exit; }
@@ -8504,10 +8549,10 @@ else {
 #cl-cf table.cl-cft{width:100% !important;margin:0 !important;border-collapse:collapse;background:transparent}
 #cl-cf .cl-cft th{text-align:left;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#a9b5c5;font-weight:600;padding:6px 8px;border-bottom:1px solid var(--cl-line,#1b2633)}
 #cl-cf .cl-cft td{padding:5px 8px;border-bottom:1px solid var(--cl-line,#1b2633)}
-#cl-cf table.cl-cft{table-layout:fixed}#cl-cf .cl-cft th:nth-child(1){width:7.5em}#cl-cf .cl-cft td.st{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#cl-cf .cl-cft td.ts{width:13em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#cl-cf .cl-cft th:last-child:not(:nth-child(3)),#cl-cf .cl-cft td:last-child:not(.ts){width:5.5em}@media (max-width:600px){#cl-cf .cl-cft td.ts,#cl-cf .cl-cft th:nth-child(3){display:none}}#cl-cf a.cl-ela{color:inherit;text-decoration:underline dotted;cursor:pointer}#cl-cf .on{color:var(--cl-gt,#35d07f);font-weight:700}#cl-cf .off{color:#8a97a8}#cl-cf .ls{color:#f2c94c;font-size:12px}
+#cl-cf table.cl-cft{table-layout:fixed}#cl-cf .cl-cft th:nth-child(1){width:7.5em}#cl-cf .cl-cft td.st{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#cl-cf .cl-cft td.ts{width:13em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#cl-cf .cl-cft th:last-child:not(.cl-hts),#cl-cf .cl-cft td:last-child:not(.ts){width:5.5em}@media (max-width:440px){#cl-cf .cl-cft td.ts,#cl-cf .cl-cft th.cl-hts{display:none}}#cl-cf a.cl-ela{color:inherit;text-decoration:underline dotted;cursor:pointer}#cl-cf .on{color:var(--cl-gt,#35d07f);font-weight:700}#cl-cf .off{color:#8a97a8}#cl-cf .ls{color:#f2c94c;font-size:12px}
 #cl-cf form{display:inline;margin:0}#cl-cf .cl-add{margin:6px 0}
-#cl-cf{max-width:min(100%,calc(100vw - 16px));box-sizing:border-box;overflow:hidden}#cl-cf input[type=text]{width:9em;max-width:60%;font-size:16px;padding:4px 8px;box-sizing:border-box}#cl-cf .cl-add button{padding:5px 14px}#cl-cf table.cl-cft{table-layout:auto}#cl-cf .cl-cft th:nth-child(2),#cl-cf .cl-cft td.st,#cl-cf .cl-cft th:nth-child(3),#cl-cf .cl-cft td.ts{display:none}#cl-cf .cl-cft th:nth-child(1){width:auto}#cl-cf small{overflow-wrap:anywhere}#cl-cf .cl-cfmsg{margin:4px 0;padding:4px 10px;border-radius:8px;background:rgba(242,201,76,.15);color:#f2c94c;font-size:13px}html[data-cl-day] #cl-cf .cl-cfmsg{color:#7a5a00}
-#cl-cf .cl-eb{display:block;margin:2px 0;padding:13px 8px;font-size:15px;font-weight:400;color:#8a97a8;text-decoration:underline dotted;cursor:pointer;text-align:center}#cl-cf .cl-wo{display:inline-block;margin:3px 8px 3px 0;color:#8a97a8}#cl-cf .cl-chip{display:inline-block;margin:3px 8px 3px 0;padding:3px 12px;border-radius:999px;background:rgba(255,159,46,.2);border:1px solid rgba(255,159,46,.7);color:#ff9f2e;font-weight:700;text-decoration:none;cursor:pointer}#cl-cf span.cl-chip{cursor:default}#cl-cf a.cl-chip,#cl-cf a.cl-chip:visited{color:#ff9f2e !important}html[data-cl-day] #cl-cf a.cl-chip,html[data-cl-day] #cl-cf a.cl-chip:visited{color:#a84f00 !important}#cl-cf .cl-chip:hover{background:rgba(255,159,46,.3)}html[data-cl-day] #cl-cf .cl-chip{color:#a84f00;background:rgba(200,100,0,.12);border-color:rgba(168,79,0,.6)}html[data-cl-day] #cl-cf .cl-eb,html[data-cl-day] #cl-cf .cl-wo{color:#666}
+#cl-cf{max-width:min(100%,calc(100vw - 16px));box-sizing:border-box;overflow:hidden}#cl-cf input[type=text]{width:9em;max-width:60%;font-size:16px;padding:4px 8px;box-sizing:border-box}#cl-cf .cl-add button{padding:5px 14px}#cl-cf table.cl-cft{table-layout:auto}#cl-cf .cl-cft th.cl-hst,#cl-cf .cl-cft td.st,#cl-cf .cl-cft th.cl-hts,#cl-cf .cl-cft td.ts{display:none}#cl-cf .cl-cft th.cl-nm,#cl-cf .cl-cft td.cl-nm{padding-left:.05in}#cl-cf .cl-cft th.cl-nm,#cl-cf .cl-cft td.cl-nm,#cl-cf .cl-cft th.cl-lc,#cl-cf .cl-cft td.cl-lc{text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:0;width:40%}#cl-cf .cl-cft th.cl-lc,#cl-cf .cl-cft td.cl-lc{padding-left:.15in}#cl-cf .cl-cft th.cl-nm{width:45%}#cl-cf .cl-cft td.cl-nm,#cl-cf .cl-cft td.cl-lc{color:var(--cl-txt,#d3d8df);font-size:13px}@media (max-width:440px){#cl-cf .cl-cft th.cl-lc,#cl-cf .cl-cft td.cl-lc{display:none}#cl-cf .cl-cft th.cl-nm,#cl-cf .cl-cft td.cl-nm{width:100%}}#cl-cf .cl-cft th:nth-child(1){width:auto}#cl-cf small{overflow-wrap:anywhere}#cl-cf .cl-cfmsg{margin:4px 0;padding:4px 10px;border-radius:8px;background:rgba(242,201,76,.15);color:#f2c94c;font-size:13px}html[data-cl-day] #cl-cf .cl-cfmsg{color:#7a5a00}
+#cl-cf .cl-eb{display:block;margin:2px 0;padding:13px 8px;font-size:15px;font-weight:400;color:#8a97a8;text-decoration:underline dotted;cursor:pointer;text-align:center}#cl-cf .cl-wo{display:inline-block;margin:3px 8px 3px 0;color:#8a97a8}#cl-cf .cl-chip{display:inline-block;margin:3px 8px 3px 0;padding:3px 12px;border-radius:999px;background:rgba(255,159,46,.2);border:1px solid rgba(255,159,46,.7);color:#ff9f2e;font-weight:700;text-decoration:none;cursor:pointer}#cl-cf span.cl-chip{cursor:default}#cl-cf a.cl-chip,#cl-cf a.cl-chip:visited{color:#ff9f2e !important}html[data-cl-day] #cl-cf a.cl-chip,html[data-cl-day] #cl-cf a.cl-chip:visited{color:#a84f00 !important}#cl-cf .cl-chip:hover{background:rgba(255,159,46,.3)}#cl-cf .cl-rowon,#cl-cf a.cl-rowon,#cl-cf a.cl-rowon:visited{color:#ff9f2e !important;font-weight:700;text-decoration:none}#cl-cf a.cl-rowon{cursor:pointer;text-decoration:underline dotted}html[data-cl-day] #cl-cf .cl-rowon,html[data-cl-day] #cl-cf a.cl-rowon,html[data-cl-day] #cl-cf a.cl-rowon:visited{color:#a84f00 !important}html[data-cl-day] #cl-cf .cl-chip{color:#a84f00;background:rgba(200,100,0,.12);border-color:rgba(168,79,0,.6)}html[data-cl-day] #cl-cf .cl-eb,html[data-cl-day] #cl-cf .cl-wo{color:#666}
 html[data-cl-day] #cl-cf{background:#f1eee6}html[data-cl-day] #cl-cf .ls{color:#7a5a00}html[data-cl-day] #cl-cf small,html[data-cl-day] #cl-cf .off{color:#666}html[data-cl-day] #cl-cf .cl-cft th{color:#444}
 </style>
 <h2>App Users</h2>
@@ -8518,16 +8563,16 @@ html[data-cl-day] #cl-cf{background:#f1eee6}html[data-cl-day] #cl-cf .ls{color:#
 <?php if ($full) { ?>
 <form method="post" action="./" class="cl-add"><input type="text" name="call" maxlength="16" placeholder="Callsign" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false" size="9"> <button class="small" name="Submit" value="Add Callsign" type="submit">Add</button></form>
 <?php } ?>
-<table class="cl-cft"><thead><tr><th>Callsign</th><th>Status</th><th>Last seen</th><?php if ($full) echo '<th></th>'; ?></tr></thead><tbody>
+<table class="cl-cft"><thead><tr><th>Callsign</th><th class="cl-nm">Name</th><th class="cl-lc">Location</th><th class="cl-hst">Status</th><th class="cl-hts">Last seen</th><?php if ($full) echo '<th></th>'; ?></tr></thead><tbody>
 <?php
-$cfl = cf_list(); $cfs = @json_decode((string)@file_get_contents(CALLSEEN), true); if (!is_array($cfs)) $cfs = [];
+$cfl = cf_list(); $cfs = @json_decode((string)@file_get_contents(CALLSEEN), true); if (!is_array($cfs)) $cfs = []; $cfn = cf_names();
 foreach ($cfl as $c) {
     $sn = isset($cfs[$c]) ? $cfs[$c] : null;
-    echo '<tr data-c="' . h($c) . '"><td>' . h($c) . '</td><td class="off st">checking...</td><td class="ls ts" data-t="' . ($sn ? (int)$sn[0] : 0) . '" data-n="' . h($sn ? $sn[1] : '') . '"></td>';
+    echo '<tr data-c="' . h($c) . '"><td>' . h($c) . '</td><td class="cl-nm">' . h((string)($cfn[$c]['n'] ?? '')) . '</td><td class="cl-lc">' . h((string)($cfn[$c]['l'] ?? '')) . '</td><td class="off st">checking...</td><td class="ls ts" data-t="' . ($sn ? (int)$sn[0] : 0) . '" data-n="' . h($sn ? $sn[1] : '') . '"></td>';
     if ($full) echo '<td><form method="post" action="./"><input type="hidden" name="call" value="' . h($c) . '"><button class="small" name="Submit" value="Remove Callsign" type="submit">Remove</button></form></td>';
     echo "</tr>\n";
 }
-if (!$cfl) echo '<tr><td colspan="4" class="off">No callsigns yet.' . ($full ? '' : ' (Adding needs Full control.)') . "</td></tr>\n";
+if (!$cfl) echo '<tr><td colspan="6" class="off">No callsigns yet.' . ($full ? '' : ' (Adding needs Full control.)') . "</td></tr>\n";
 ?>
 </tbody></table>
 <small>Seen only on nodes that report to AllStarLink, and on this node. Not seen does not always mean not online.</small><br><small id="cl-cfn"></small>
@@ -8537,7 +8582,12 @@ if (!$cfl) echo '<tr><td colspan="4" class="off">No callsigns yet.' . ($full ? '
   var box = document.getElementById('cl-cf'); if (!box) return;
   var rows = box.querySelectorAll('tbody tr[data-c]');
   var eb = document.getElementById('cl-cfeb'), ed = document.getElementById('cl-cfedit'), chips = document.getElementById('cl-cfchips');
-  function showEdit(o){ ed.style.display = o ? '' : 'none'; if (eb) eb.textContent = o ? 'Done' : 'Add favorite'; try { sessionStorage.setItem('cl-cfedit', o ? '1' : ''); } catch (e) {} }
+  var nmTries = 0, nmTm = null;
+  function fillNames(){ if (nmTm || nmTries >= 40 || ed.style.display === 'none') return; var need = box.querySelectorAll('td.cl-nm'), miss = 0; Array.prototype.forEach.call(need, function(c){ if (!c.textContent) miss++; }); if (!miss) return;
+    nmTries++; nmTm = true; fetchT('?callnames=1', {cache: 'no-store', credentials: 'same-origin'}, 15000, 'json').then(function(d){
+      Array.prototype.forEach.call(box.querySelectorAll('tbody tr[data-c]'), function(r){ var n = d.names && d.names[r.getAttribute('data-c')], c = r.querySelector('td.cl-nm'), lc = r.querySelector('td.cl-lc'); if (n && c && !c.textContent) c.textContent = n; var lo = d.locs && d.locs[r.getAttribute('data-c')]; if (lo && lc && !lc.textContent) lc.textContent = lo; });
+      nmTm = null; if (d.more > 0) nmTm = setTimeout(function(){ nmTm = null; fillNames(); }, 5000); }).catch(function(){ nmTm = null; }); }
+  function showEdit(o){ ed.style.display = o ? '' : 'none'; if (eb) eb.textContent = o ? 'Done' : 'Add favorite'; try { sessionStorage.setItem('cl-cfedit', o ? '1' : ''); } catch (e) {} if (o) fillNames(); }
   if (eb) eb.addEventListener('click', function(ev){ ev.preventDefault(); showEdit(ed.style.display === 'none'); });
 
   // add / remove: asked in the background so the button always shows something ('Checking...', then the answer) and the page never just sits there
@@ -8549,9 +8599,11 @@ if (!$cfl) echo '<tr><td colspan="4" class="off">No callsigns yet.' . ($full ? '
     var p = fetch(u, o).then(function(r){ if (!mode) return r; return r.json().then(function(j){ return mode === 'full' ? {r: r, j: j} : j; }, function(e){ if (mode === 'full') return {r: r, j: null}; throw e; }); });
     p.catch(function(){});
     return Promise.race([p, timer]).then(function(v){ clearTimeout(tm); return v; }, function(e){ clearTimeout(tm); throw e; }); }
-  function say(t){ if (!cfm) return; cfm.textContent = t; cfm.style.display = t ? '' : 'none'; }
+  var sayTm = null;
+  function say(t){ if (!cfm) return; cfm.textContent = t; cfm.style.display = t ? '' : 'none'; if (sayTm) { clearTimeout(sayTm); sayTm = null; } if (t) sayTm = setTimeout(function(){ sayTm = null; cfm.textContent = ''; cfm.style.display = 'none'; }, 10000); }   // 1.9.2: every note ("Added callsign ..." too) goes away after 10 seconds
+  if (cfm && cfm.textContent) say(cfm.textContent);
   try { var sm = sessionStorage.getItem('cl-cfmsg'); if (sm) { sessionStorage.removeItem('cl-cfmsg'); say(sm); showEdit(true); } } catch (e) {}
-  Array.prototype.forEach.call(box.querySelectorAll('form'), function(f){
+  function bindForm(f){
     f.addEventListener('submit', function(ev){
       ev.preventDefault();
       var inp = f.querySelector('input[name=call]'), btn = f.querySelector('button'), isAdd = f.classList.contains('cl-add'), call = (inp.value || '').trim().toUpperCase();
@@ -8562,11 +8614,30 @@ if (!$cfl) echo '<tr><td colspan="4" class="off">No callsigns yet.' . ($full ? '
       fetch(f.getAttribute('action') || './', {method: 'POST', body: body, credentials: 'same-origin', redirect: 'follow', signal: ac ? ac.signal : undefined}).then(function(r){
         var m = ''; try { m = new URL(r.url).searchParams.get('m') || ''; } catch (e) {}
         if (!m) m = 'No answer from the node. Try again.';
-        if (/^(Added|Removed) callsign/.test(m)) { try { if (/^Added/.test(m)) sessionStorage.setItem('cl-cfmsg', m); sessionStorage.setItem('cl-cfedit', '1'); } catch (e) {} location.reload(); return; }
+        if (/^(Added|Removed) callsign/.test(m)) {
+          // 1.9.2: the list changes in place (no reload, so the page stays where it is); only a list that was empty when the page loaded still reloads (its chips are not started yet)
+          if (rows.length && ed.querySelector('table.cl-cft tbody')) { inplace(m, call, isAdd, f); return; }
+          try { if (/^Added/.test(m)) sessionStorage.setItem('cl-cfmsg', m); sessionStorage.setItem('cl-cfedit', '1'); sessionStorage.setItem('cl-cfy', String(window.parent.scrollY || 0)); } catch (e) {} location.reload(); return; }
         say(m);
       }).catch(function(){ say('The node did not answer in time. Try again.'); }).then(function(){ clearTimeout(to); btn.disabled = false; btn.textContent = old; });
     });
-  });
+  }
+  function inplace(m, call, isAdd, f){
+    var tb = ed.querySelector('table.cl-cft tbody'); if (!tb) return;
+    if (isAdd) { Array.prototype.forEach.call(tb.querySelectorAll('tr:not([data-c])'), function(x){ x.parentNode.removeChild(x); });
+      var tr = document.createElement('tr'); tr.setAttribute('data-c', call);
+      function td(cls, t){ var c = document.createElement('td'); if (cls) c.className = cls; if (t) c.textContent = t; tr.appendChild(c); return c; }
+      td('', call); td('cl-nm', ''); td('cl-lc', ''); td('off st', 'checking...'); var ts = td('ls ts', ''); ts.setAttribute('data-t', '0'); ts.setAttribute('data-n', '');
+      if (box.getAttribute('data-full') === '1') { var rc = td('', ''), rf = document.createElement('form'), hi = document.createElement('input'), rb = document.createElement('button'); rf.method = 'post'; rf.setAttribute('action', './'); hi.type = 'hidden'; hi.name = 'call'; hi.value = call;
+        rb.className = 'small'; rb.name = 'Submit'; rb.value = 'Remove Callsign'; rb.type = 'submit'; rb.textContent = 'Remove'; rf.appendChild(hi); rf.appendChild(rb); rc.appendChild(rf); bindForm(rf); }
+      tb.appendChild(tr); var inp0 = f.querySelector('input[name=call]'); if (inp0) inp0.value = ''; say(m); fillNames();
+    } else { var row = tb.querySelector('tr[data-c="' + call + '"]'); if (row) row.parentNode.removeChild(row);
+      if (!tb.querySelector('tr[data-c]')) { var er = document.createElement('tr'), ec = document.createElement('td'); ec.colSpan = 6; ec.className = 'off'; ec.textContent = 'No callsigns yet.'; er.appendChild(ec); tb.appendChild(er); }   // the last one removed: the table says so, as after a reload
+      say(m); }
+    setTimeout(tick, 300);   // the watching line follows the list at once
+  }
+  Array.prototype.forEach.call(box.querySelectorAll('form'), bindForm);
+  try { var yy = sessionStorage.getItem('cl-cfy'); if (yy !== null) { sessionStorage.removeItem('cl-cfy'); [0, 200, 600, 1200].forEach(function(ms){ setTimeout(function(){ try { window.parent.scrollTo(0, Number(yy) || 0); } catch (e) {} }, ms); }); } } catch (e) {}
   if (!rows.length) { if (eb) { showEdit(true); chips.style.display = 'none'; } else box.style.display = 'none'; return; }
   try { if (eb && (sessionStorage.getItem('cl-cfedit') === '1' || (document.getElementById('cl-cfmsg') || {}).textContent)) showEdit(true); } catch (e) {}
   function ago(t){ var s = Math.max(0, Math.floor(Date.now() / 1000) - t); if (s < 90) return 'just now'; if (s < 5400) return Math.round(s / 60) + ' min ago'; if (s < 172800) return Math.round(s / 3600) + ' h ago'; return Math.round(s / 86400) + ' days ago'; }
@@ -8579,7 +8650,7 @@ if (!$cfl) echo '<tr><td colspan="4" class="off">No callsigns yet.' . ($full ? '
     if (busy || document.hidden) return; busy = true;
     fetchT('?callfavs=1', {cache: 'no-store'}, 10000, 'json').then(function(d){
       var m = {}, elAny = false; (d.calls || []).forEach(function(x){ m[x.c] = x; });
-      Array.prototype.forEach.call(rows, function(r){
+      Array.prototype.forEach.call(box.querySelectorAll('tbody tr[data-c]'), function(r){   // 1.9.2: the rows as they are NOW (a callsign added without a reload is included, a removed one is not)
         var x = m[r.getAttribute('data-c')], st = r.querySelector('.st'); if (!x) return;
         var parts = document.createDocumentFragment(), any = false, me = box.getAttribute('data-node'), nb = document.getElementById('node');
         function txt(t){ parts.appendChild(document.createTextNode(t)); }
@@ -8606,9 +8677,9 @@ if (!$cfl) echo '<tr><td colspan="4" class="off">No callsigns yet.' . ($full ? '
           if (x.on && x.on.length) {
             var hh = x.on.filter(function(n){ return n === me || linked[n]; })[0];
             var h = x.on.filter(function(n){ return n !== me && /^[0-9]{4,7}$/.test(n) && !linked[n]; })[0];
-            if (hh) { on = here = true; tip = 'Already connected here (' + (hh === me ? 'on this node' : 'on ' + hh) + ').'; }
-            else if (h) { on = true; num = h; tip = 'On ' + h + (x.el ? ' (EchoLink user)' : '') + '. Click to put ' + h + ' in the Node# box (it does not connect).'; } }
-          else if (x.e && x.e.length) { var e0 = x.e[0]; on = true; if (d.elmod && e0.n > 0 && e0.n < 1000000) { num = '3' + ('000000' + e0.n).slice(-6); tip = 'On EchoLink' + (e0.s === 'BUSY' ? ' (busy)' : '') + '. Click to put ' + num + ' in the Node# box (it does not connect).'; } else tip = 'On EchoLink' + (e0.s === 'BUSY' ? ' (busy)' : '') + '. This node has no EchoLink, so it cannot be put in the Node# box.'; }
+            if (hh) { on = here = true; if (hh !== me && /^[0-9]{4,7}$/.test(hh)) { num = hh; tip = 'Already connected here (on ' + hh + '). Click puts ' + hh + ' in the Node# box (you press Connect).'; } else tip = 'Already connected here (on this node).'; }
+            else if (h) { on = true; num = h; tip = 'Connect: on ' + h + (x.el ? ' (EchoLink user)' : '') + '. Click puts ' + h + ' in the Node# box (you press Connect).'; } }
+          else if (x.e && x.e.length) { var e0 = x.e[0]; on = true; if (d.elmod && e0.n > 0 && e0.n < 1000000) { num = '3' + ('000000' + e0.n).slice(-6); tip = 'Connect: on EchoLink' + (e0.s === 'BUSY' ? ' (busy)' : '') + '. Click puts ' + num + ' in the Node# box (you press Connect).'; } else tip = 'On EchoLink' + (e0.s === 'BUSY' ? ' (busy)' : '') + '. This node has no EchoLink, so it cannot be put in the Node# box.'; }
           var el;
           if (!on) { el = document.createElement('span'); el.className = 'cl-wo'; el.textContent = x.c;
             var ls = x.seen > 0 ? x.c + ': last seen ' + (x.seenon ? 'on ' + x.seenon + ', ' : '') + ago(x.seen) + '.' : x.c + ': not seen yet.'; el.title = ls; el.style.cursor = 'pointer';
@@ -8616,8 +8687,13 @@ if (!$cfl) echo '<tr><td colspan="4" class="off">No callsigns yet.' . ($full ? '
           else { any = true;
             if (num && nb) { el = document.createElement('a'); el.href = '#'; el.addEventListener('click', function(ev){ ev.preventDefault(); nb.value = num; try { nb.dispatchEvent(new Event('input', {bubbles: true})); nb.dispatchEvent(new Event('change', {bubbles: true})); } catch (e) {} try { nb.scrollIntoView({block: 'center'}); } catch (e) {} }); }
             else el = document.createElement('span');
-            el.className = 'cl-chip' + (here ? ' cl-here' : ''); el.textContent = x.c + (here ? ' (here)' : ''); el.title = tip; el.setAttribute('data-hub', num); }
-          chips.appendChild(el); });
+            el.className = 'cl-chip' + (here ? ' cl-here' : ''); el.textContent = x.c; el.title = tip; el.setAttribute('data-hub', num); }
+          chips.appendChild(el);
+          (function(){ var rr = box.querySelector('tbody tr[data-c="' + x.c + '"]'), c0 = rr && rr.cells[0]; if (!c0) return;   // 1.9.2: the callsign in the Add favorite list is orange too while they are on, and works like the chip above (a tap puts the hub in Node#, never connects)
+            c0.textContent = x.c; if (!on) return; var q;
+            if (num && nb) { q = document.createElement('a'); q.href = '#'; q.addEventListener('click', function(ev){ ev.preventDefault(); nb.value = num; try { nb.dispatchEvent(new Event('input', {bubbles: true})); nb.dispatchEvent(new Event('change', {bubbles: true})); } catch (e) {} try { nb.scrollIntoView({block: 'center'}); } catch (e) {} }); }
+            else q = document.createElement('span');
+            q.className = 'cl-rowon' + (here ? ' cl-here' : ''); q.textContent = x.c; q.title = tip; c0.textContent = ''; c0.appendChild(q); })(); });
         lab.textContent = d.fresh ? 'Watching: ' : 'Checking... Watching: '; })();
       var fn = document.getElementById('cl-cfn'); if (fn) fn.textContent = (elAny && !d.elmod) ? 'This node has no EchoLink, so EchoLink stations are shown but cannot be put in the Node# box.' : '';
     }).catch(function(){}).then(function(){ busy = false; });
