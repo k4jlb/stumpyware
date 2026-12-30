@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.9.0"
+VERSION="1.9.1"
 KEYED_FEATURE=yes   # "who is keyed": set to no (and raise VERSION) to take it off every node that installs that version
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
@@ -8586,11 +8586,11 @@ if (!$cfl) echo '<tr><td colspan="4" class="off">No callsigns yet.' . ($full ? '
         if (x.on && x.on.length) { any = true; txt('\u25CF On ');
           x.on.forEach(function(n, i){ if (i) txt(', '); if (n === me) { txt('this node'); return; }
             if (nb && /^[0-9]{4,7}$/.test(n)) { var a = document.createElement('a'); a.href = '#'; a.textContent = n; a.title = 'Put ' + n + ' in the Node# box (it does not connect)'; a.style.color = 'inherit'; a.style.textDecoration = 'underline dotted';
-              a.addEventListener('click', function(ev){ ev.preventDefault(); nb.value = n; try { nb.dispatchEvent(new Event('input', {bubbles: true})); nb.dispatchEvent(new Event('change', {bubbles: true})); } catch (e) {} nb.focus(); try { nb.scrollIntoView({block: 'center'}); } catch (e) {} }); parts.appendChild(a); }
+              a.addEventListener('click', function(ev){ ev.preventDefault(); nb.value = n; try { nb.dispatchEvent(new Event('input', {bubbles: true})); nb.dispatchEvent(new Event('change', {bubbles: true})); } catch (e) {} try { nb.scrollIntoView({block: 'center'}); } catch (e) {} }); parts.appendChild(a); }
             else txt(n); }); if (x.el) txt(' (EchoLink user)'); }
         if (x.e && x.e.length) { any = true; if (x.on && x.on.length) txt('  '); var e0 = x.e[0];
           function elink(label, num){ if (d.elmod && nb && num > 0 && num < 1000000) { var v = '3' + ('000000' + num).slice(-6), a = document.createElement('a'); a.href = '#'; a.className = 'cl-ela'; a.textContent = label; a.title = 'Put ' + v + ' in the Node# box (it does not connect)';
-              a.addEventListener('click', function(ev){ ev.preventDefault(); nb.value = v; try { nb.dispatchEvent(new Event('input', {bubbles: true})); nb.dispatchEvent(new Event('change', {bubbles: true})); } catch (e) {} nb.focus(); try { nb.scrollIntoView({block: 'center'}); } catch (e) {} }); parts.appendChild(a); } else txt(label); }
+              a.addEventListener('click', function(ev){ ev.preventDefault(); nb.value = v; try { nb.dispatchEvent(new Event('input', {bubbles: true})); nb.dispatchEvent(new Event('change', {bubbles: true})); } catch (e) {} try { nb.scrollIntoView({block: 'center'}); } catch (e) {} }); parts.appendChild(a); } else txt(label); }
           txt('\u25CF '); elink('EchoLink ' + e0.c, e0.n); txt((e0.s === 'BUSY' ? ' busy' : ' online'));
           var cm = /^(?:In Conference|Connect to)\s*(\*[^*]+\*)/i.exec(e0.l);
           if (cm) { txt(', ' + (/^Connect/i.test(e0.l) ? 'connected to ' : 'in conference ')); elink(cm[1], e0.cn); } else if (e0.l && /^In Conference|^Connect to/i.test(e0.l)) txt(', ' + e0.l);
@@ -8614,7 +8614,7 @@ if (!$cfl) echo '<tr><td colspan="4" class="off">No callsigns yet.' . ($full ? '
             var ls = x.seen > 0 ? x.c + ': last seen ' + (x.seenon ? 'on ' + x.seenon + ', ' : '') + ago(x.seen) + '.' : x.c + ': not seen yet.'; el.title = ls; el.style.cursor = 'pointer';
             el.addEventListener('click', function(){ say(ls); setTimeout(function(){ if (cfm && cfm.textContent === ls) say(''); }, 8000); }); }
           else { any = true;
-            if (num && nb) { el = document.createElement('a'); el.href = '#'; el.addEventListener('click', function(ev){ ev.preventDefault(); nb.value = num; try { nb.dispatchEvent(new Event('input', {bubbles: true})); nb.dispatchEvent(new Event('change', {bubbles: true})); } catch (e) {} nb.focus(); try { nb.scrollIntoView({block: 'center'}); } catch (e) {} }); }
+            if (num && nb) { el = document.createElement('a'); el.href = '#'; el.addEventListener('click', function(ev){ ev.preventDefault(); nb.value = num; try { nb.dispatchEvent(new Event('input', {bubbles: true})); nb.dispatchEvent(new Event('change', {bubbles: true})); } catch (e) {} try { nb.scrollIntoView({block: 'center'}); } catch (e) {} }); }
             else el = document.createElement('span');
             el.className = 'cl-chip' + (here ? ' cl-here' : ''); el.textContent = x.c + (here ? ' (here)' : ''); el.title = tip; el.setAttribute('data-hub', num); }
           chips.appendChild(el); });

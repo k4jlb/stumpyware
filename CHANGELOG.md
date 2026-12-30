@@ -3,6 +3,12 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-30 (version 1.9.1)
+- **Fixed (phone keyboard):** tapping an orange name in the App Users box put the cursor in the Node# box, which opened the phone's number keyboard. It now fills Node# without focusing it (no keyboard); the page still scrolls to show Node#. EchoLink names still put 3 plus the six-digit EchoLink number there (when the node has EchoLink). Nothing connects by itself.
+- **Unchanged:** everything else in 1.9.0. The only differences from 1.9.0 are three removed `focus()` calls and the version label.
+- **Proven:** practice machine with real Chromium (iPhone profile) and real touch taps: a hub name fills 680640, an EchoLink name fills 3123456 (and 3023456 for a short number), and no text box has focus. Fresh install, updates (also from 1.9.0) and going back to 1.8.9 are in the pull request.
+- **Not proven:** real iPhone Safari (only emulated).
+
 ## 2026-12-30 (version 1.9.0)
 - **Added (App Users box):** a small box under Favorites. Add the callsigns of friends with **Add favorite** (Full control only; the callsign is checked against callook.info, HamDB or RadioID first, and only the exact plain callsign counts, never -L, -R or -P radio nodes). A name turns **orange** while that person is on an AllStarLink phone or web app, or on EchoLink, and tapping it puts their server number in the Node# box. It never connects by itself. Names that are not on stay gray; a tap shows when they were last seen. The list is its own file (`/var/lib/connect-lookup/panel/callfavs.txt`); `favorites.ini` is never touched.
 - **How it looks (AllStarLink's public statistics):** a page open on a PC (browser) asks AllStarLink's many-nodes call for the 2,000 busiest servers about every minute and for all servers about every 4 minutes; the node only does this itself, at half speed, when no capable page is open. Phones never scan. All of it stays inside AllStarLink's limit (3,600 requests an hour per internet address, 500 nodes a request; a 429 pauses everything for 5 minutes). EchoLink's public login list is read at most every 2 minutes, only while the list has names.
