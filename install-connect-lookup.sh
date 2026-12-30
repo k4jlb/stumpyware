@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.8.9"
+VERSION="1.9.0"
 KEYED_FEATURE=yes   # "who is keyed": set to no (and raise VERSION) to take it off every node that installs that version
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
@@ -6848,7 +6848,8 @@ emit_panel_macros() { cat <<'CL_EOF_PANEL_MACROS'
     // 1.7.4-rc2: the whole Quick actions box (title, Edit macros link and the buttons) is BELOW the Favorites list, so a button is never pressed by accident; nothing of it is above Favorites
     var ft = doc.getElementById('favs') || doc.querySelector('table.favs') || anchor.nextElementSibling;
     if (ft === box) ft = box.previousElementSibling;
-    if (ft && ft.parentNode && ft.parentNode.id === 'cl-favscroll') ft = ft.parentNode;   // 1.7.20-rc4: the box goes below the scrolling Favorites box, not inside it
+    if (ft && ft.parentNode && ft.parentNode.id === 'cl-favscroll') ft = ft.parentNode;
+    { var cfb = doc.getElementById('cl-cf'); if (cfb && ft && cfb.parentNode === ft.parentNode && cfb.previousSibling === ft) ft = cfb; }   // 1.9.0-test: the callsign box sits right under Favorites, the Quick actions box below it   // 1.7.20-rc4: the box goes below the scrolling Favorites box, not inside it
     if (ft && ft.parentNode) { if (box.parentNode !== ft.parentNode || box.previousSibling !== ft) ft.parentNode.insertBefore(box, ft.nextSibling); }
     else if (box.parentNode) box.parentNode.removeChild(box);
     // 1.7.20-rc7: on a PC the small "Edit macros" link sits on the same line as the Restart Asterisk button (phone and read-only keep it in the Quick actions box)
@@ -7121,6 +7122,487 @@ function favs_file() {
     return (preg_match('#^/[A-Za-z0-9._/-]+\.ini$#', $p) === 1 && strpos($p, '..') === false && is_file($p)) ? $p : $d . '/favorites.ini';
 }
 define('FAVS', favs_file());
+
+// 1.9.0-test: CALLSIGN FAVORITES (experiment). Callsigns (guests and phone or computer app users show up as a T-name like TWB2JPQ in the node lists AllStarLink reports) are kept in
+// their own file, never in the Favorites list (favorites.ini is not touched, older versions simply do not know this file). Presence = the name is in the node list of a node the
+// favorites batch already asks about (the Favorites plus this node), or is linked to this node right now (the page tells). Last seen = the last time that was so.
+const CALLFAVS = '/var/lib/connect-lookup/panel/callfavs.txt';
+const CALLSEEN = '/var/lib/connect-lookup/panel/callseen.json';
+function cf_ok(string $c): bool { return preg_match('#^[A-Z0-9]{3,10}(/[A-Z0-9]{1,4})?(-[A-Z0-9]{1,3})?$#', $c) === 1 && preg_match('/[A-Z]/', $c) === 1; }
+function cf_list(): array {
+    $t = is_file(CALLFAVS) ? @file_get_contents(CALLFAVS, false, null, 0, 20000) : false;
+    $o = [];
+    if ($t !== false) foreach (preg_split('/\R/', $t) as $l) { $l = strtoupper(trim($l)); if (cf_ok($l)) $o[$l] = true; if (count($o) >= 40) break; }
+    return array_keys($o);
+}
+// 1.9.0-test14: every lock result is checked (a failed lock means: no write, a safe message or a retry later); locks are released on every exit path.
+// 1.9.0-test13: write helpers. Every write goes to a UNIQUE temporary file in the same folder and is then renamed over the real file (a complete file or the old one, never half a file); read-modify-write
+// jobs hold a lock (flock on a small lock file) while they read, change and write. Never hold two of these locks at once.
+const CFLOCK = '/var/lib/connect-lookup/panel/cf.lock';
+function cf_lock(string $f) {   // waits at most about 3 seconds; null = could not get it: the caller must then NOT do the protected write
+    $h = @fopen($f, 'c'); if (!$h) return null;
+    for ($i = 0; $i < 60; $i++) { if (@flock($h, LOCK_EX | LOCK_NB)) return $h; usleep(50000); }
+    @fclose($h); return null;
+}
+function cf_unlock($h): void { if ($h) { @flock($h, LOCK_UN); @fclose($h); } }
+function cf_atomic(string $path, string $data): bool {
+    $d = dirname($path); if (!is_dir($d) || !is_writable($d)) return false;
+    $tmp = @tempnam($d, '.cf'); if ($tmp === false) return false;
+    if (@file_put_contents($tmp, $data) !== strlen($data)) { @unlink($tmp); return false; }
+    @chmod($tmp, 0664);
+    if (!@rename($tmp, $path)) { @unlink($tmp); return false; }
+    return true;
+}
+function cf_atomic_json(string $path, $v): bool { $j = json_encode($v); if ($j === false || $j === 'null') return false; return cf_atomic($path, $j); }
+// the stats of a hub are good for "online now" only while its own updated_at is at most 10 minutes old (and not more than 60 s in the future). Hits are kept as [hub, updated_at] and checked again here, when they are shown.
+function cf_fresh_hubs($rows, int $now): array {
+    $o = [];
+    foreach ((array)$rows as $r) { if (!is_array($r) || count($r) < 2) continue; $ut = (int)$r[1]; if ($ut <= 0 || $now - $ut > 600 || $ut - $now > 60) continue; $o[] = (string)$r[0]; }
+    return array_values(array_unique($o));
+}
+function cf_save(array $l): bool {
+    $t = $l ? implode("\n", $l) . "\n" : '';
+    return cf_atomic(CALLFAVS, $t);   // test14: no direct write to the real file any more; if this fails the old list stays exactly as it was
+}
+// test15: one place that says whether the stats site must not be asked (5 minutes after any refusal: fstats-pause is the page's mark, stats-429 is the node's; both come from the original installer)
+// test19: a time stamp is only believed when it is real (above 0) and not from the future (more than 60 s ahead): a stamp that fails this is treated as missing / expired, so a damaged or clock-jumped file can never block the search for ever
+function wide_fresh(int $t, int $now, int $max): bool { return $t > 0 && $t <= $now + 60 && $now - $t <= $max; }
+function wide_mt_age(string $f, int $now): int { $m = (int)@filemtime($f); return ($m > 0 && $m <= $now + 60) ? $now - $m : 1000000; }   // age of a stamp file; missing or from the future = very old
+function wide_paused(int $now): bool { clearstatcache(); return wide_mt_age(RUN . '/fstats-pause', $now) < 300 || wide_mt_age('/run/connect-lookup/stats-429', $now) < 300; }
+// test15: a node-list token is ONE mode letter followed by the name (T684972, TWB2JPQ, R100). Anything else is ignored, never "repaired" by cutting off the first character.
+function cf_tok(string $tk): ?string { $tk = trim($tk); return preg_match('/^[A-Za-z][A-Za-z0-9\/-]{1,16}$/', $tk) === 1 ? substr($tk, 1) : null; }
+function wide_ids_hash(array $ids): string { return substr(sha1(implode(',', $ids)), 0, 16); }
+function cf_match(string $name, string $c): bool { $name = strtoupper($name); return $name === $c; /* EXACT match only: the plain callsign is a person using an app or EchoLink; K4JLB-L / -R (EchoLink links and repeaters) and K4JLB-P (a portable node) are radio nodes and never match (unless the owner typed that exact name into the list) */ }
+// called with every answer of the stats batch: which of the callsign favorites are named in a node's list ("nodes": T123,TWB2JPQ,R456 ...); only the hits are kept
+function cf_hits(array $nodes, int $now): void {
+    $cl = cf_list();
+    if (!$cl || !is_dir(RUN) || !is_writable(RUN)) return;
+    $hit = []; $elh = []; $elm = cf_elmap();
+    foreach ($nodes as $k => $e) {
+        $st = is_array($e) ? ($e['stats'] ?? null) : null;
+        if (!is_array($st) || !is_string($st['nodes'] ?? null)) continue;
+        $ts = strtotime((string)($st['updated_at'] ?? '')); if (!$ts || $now - $ts > 600 || $ts - $now > 60) continue;   // a hub that has not reported for 10 minutes (or reports from the future) says nothing about who is on it now
+        foreach (explode(',', $st['nodes']) as $tk) {
+            $nm = cf_tok($tk); if ($nm === null) continue;
+            if (ctype_digit($nm)) { if (isset($elm[$nm]) && count($hit[$elm[$nm]] ?? []) < 5) { $hit[$elm[$nm]][] = [(string)$k, $ts]; $elh[$elm[$nm]] = true; } continue; }
+            foreach ($cl as $c) if (cf_match($nm, $c)) { if (count($hit[$c] ?? []) < 5) $hit[$c][] = [(string)$k, $ts]; }
+            if (isset($elm[$nm]) && count($hit[$elm[$nm]] ?? []) < 5) { $hit[$elm[$nm]][] = [(string)$k, $ts]; $elh[$elm[$nm]] = true; }
+        }
+    }
+    cf_atomic_json(RUN . '/fbatch-calls.json', ['t' => $now, 'hits' => (object)$hit, 'el' => (object)$elh]);   // every hit carries the hub's own updated_at
+}
+// EchoLink: the public list of every station logged in to EchoLink (www.echolink.org/logins.jsp: callsign, place or "In Conference *NAME*", ON or BUSY, time, node number) is read at most every 2 minutes
+// (gzip, about 160 KB) and only the rows of the callsign favorites are kept (exact callsign match only: K4JLB does not match K4JLB-L or K4JLB-R). The node numbers found there also tie a callsign to the T3<number> names that
+// AllStar hubs report for EchoLink users. A failed read waits 5 minutes. Read only while callsign favorites exist.
+function cf_elogins(array $cl, int $now) {
+    $f = RUN . '/elogins.json';
+    if (!is_dir(RUN) || !is_writable(RUN)) return null;
+    clearstatcache();
+    $c = @json_decode((string)@file_get_contents($f), true);
+    $okAge = wide_mt_age(RUN . '/elogins-ok', $now);          // last successful download
+    $failAge = wide_mt_age(RUN . '/elogins-fail', $now);      // last failed download
+    // a download only when: the last good one is 120 s old, the last failure is 5 minutes old, and nobody else is downloading right now (flock). A changed callsign list does NOT shorten the 120 s.
+    if ($okAge >= 120 && $failAge >= 300 && wide_mt_age(RUN . '/elogins-try', $now) >= 10) {
+        $lk = @fopen(RUN . '/elogins.lock', 'c');
+        if ($lk && @flock($lk, LOCK_EX | LOCK_NB)) {
+            clearstatcache();
+            if (wide_mt_age(RUN . '/elogins-ok', $now) >= 120 && wide_mt_age(RUN . '/elogins-fail', $now) >= 300) {   // checked again inside the lock
+                @touch(RUN . '/elogins-try');
+                $ctx = stream_context_create(['http' => ['timeout' => 10, 'ignore_errors' => true, 'header' => "User-Agent: StumpyWare\r\nAccept-Encoding: " . (function_exists('gzdecode') ? 'gzip' : 'identity') . "\r\n"]]);
+                $http_response_header = [];
+                $raw = @file_get_contents(getenv('CL_ELLOGINS') ?: 'https://www.echolink.org/logins.jsp', false, $ctx, 0, 4000000); $code = 0;
+                foreach ((array)($http_response_header ?? []) as $hl) if (preg_match('#^HTTP/\S+\s+(\d{3})#', $hl, $m)) $code = (int)$m[1];
+                if ($raw !== false && $code === 200) $raw = stats_gunzip($raw);
+                $hits = []; $tot = 0;
+                if ($raw !== false && $code === 200 && strpos((string)$raw, 'Current Logins') !== false && preg_match_all('#<td>([^<]{2,16})</td><td>([^<]*)</td><td>(ON|BUSY)</td><td[^>]*>[^<]*</td><td[^>]*>([0-9]{1,6})</td>#', (string)$raw, $mm, PREG_SET_ORDER)) {
+                    $tot = count($mm);
+                    $conf = [];
+                    foreach ($mm as $x) { $nm = trim($x[1]); if ($nm !== '' && $nm[0] === '*') $conf[$nm] = (int)$x[4]; }
+                    foreach ($mm as $x) foreach ($cl as $cs) if (cf_match(trim($x[1]), $cs) && count($hits[$cs] ?? []) < 6) {
+                        $loc = substr(trim(html_entity_decode($x[2])), 0, 60); $cn = 0;
+                        if (preg_match('/^(?:In Conference|Connect to)\s*(\*[^*]+\*)/i', $loc, $q) && isset($conf[$q[1]])) $cn = $conf[$q[1]];
+                        $hits[$cs][] = [trim($x[1]), $loc, $x[3], (int)$x[4], $cn];
+                    }
+                }
+                if ($tot > 500 && cf_atomic_json($f, ['t' => $now, 'total' => $tot, 'for' => (object)array_fill_keys($cl, 1), 'hits' => (object)$hits])) @touch(RUN . '/elogins-ok');   // a real list (thousands of stations) replaces the cache; anything small or broken never does
+                else @touch(RUN . '/elogins-fail');   // no good answer: the old cache stays, nothing asks for 5 minutes
+            }
+            @flock($lk, LOCK_UN);
+        }
+        if ($lk) @fclose($lk);
+    }
+    $c = @json_decode((string)@file_get_contents($f), true);
+    $ct = is_array($c) ? (int)($c['t'] ?? 0) : 0;   // same rule as cf_elmap(): after 0, at most 5 minutes old, at most 60 s ahead
+    return ($ct > 0 && $now - $ct <= 300 && $ct - $now <= 60) ? $c : null;   // older than 5 minutes: not shown, so nothing stale counts as online
+}
+function cf_elmap(): array {
+    $c = @json_decode((string)@file_get_contents(RUN . '/elogins.json'), true); $m = []; $now = time(); $ct = is_array($c) ? (int)($c['t'] ?? 0) : 0;
+    if ($ct <= 0 || $now - $ct > 300 || $ct - $now > 60) return [];   // test14: a list older than 5 minutes (or with a bad time) never names anybody
+    if (is_array($c) && is_array($c['hits'] ?? null)) foreach ($c['hits'] as $cs => $rows) foreach ((array)$rows as $r) if (is_int($r[3] ?? null) && $r[3] > 0 && $r[3] < 1000000) $m['3' . sprintf('%06d', $r[3])] = (string)$cs;
+    return $m;
+}
+// 1.9.0-test3: WIDE SEARCH. A callsign that is not on a Favorite hub, not linked here and not in the batch is searched for on EVERY hub that has a link (about 7,000: the hub list comes from
+// /v1/stats/summary once an hour, then 500 hubs per question, 3 seconds apart, so one round is about 15 questions and about 45 seconds). A round is started at most every 3 minutes (WIDE_EVERY), only while a page asks
+// and only while some callsign is still unfound; callsigns found on a Favorite hub or this node never wait for it. Same stats-site limits as the Favorites batch (paused 5 minutes after any refusal, own cap of 20 questions a minute).
+// What a round finds is used for up to 7 minutes. No answer of the stats site is guessed or kept longer.
+function wide_every(): int { $v = (int)trim((string)@file_get_contents('/var/lib/connect-lookup/panel/wide-every.txt', false, null, 0, 20)); return ($v >= 60 && $v <= 900) ? $v : 60; }   // seconds between rounds; 60 is the minimum (test14): a number in panel/wide-every.txt (60 to 900) can only slow it down
+// test18: the once-an-hour hub list request: only one request at a time asks (a non-blocking lock; the others use the saved list), so the 120 s stamp cannot be passed by two requests together
+function wide_ids(int $now): ?array {
+    $il = @fopen(RUN . '/wide-ids.lock', 'c');
+    if ($il && @flock($il, LOCK_EX | LOCK_NB)) { try { return wide_ids_ask($now); } finally { @flock($il, LOCK_UN); @fclose($il); } }
+    if ($il) @fclose($il);
+    $c = @json_decode((string)@file_get_contents(RUN . '/wide-ids.json'), true);
+    return (is_array($c) && !empty($c['ids'])) ? $c['ids'] : null;
+}
+function wide_ids_ask(int $now): ?array {
+    $f = RUN . '/wide-ids.json'; clearstatcache();
+    $c = @json_decode((string)@file_get_contents($f), true);
+    if (is_array($c) && wide_fresh((int)($c['t'] ?? 0), $now, 3599) && !empty($c['ids'])) return $c['ids'];
+    if (wide_mt_age(RUN . '/wide-ids-try', $now) < 120 || wide_paused($now)) return (is_array($c) && !empty($c['ids'])) ? $c['ids'] : null;   // test15: no summary request while a pause is running (the caller checks the pause again after this returns, whatever it returns)
+    if (!@touch(RUN . '/wide-ids-try')) return (is_array($c) && !empty($c['ids'])) ? $c['ids'] : null;   // the stamp could not be written: no request
+    $ctx = stream_context_create(['http' => ['timeout' => 15, 'ignore_errors' => true, 'header' => "User-Agent: StumpyWare\r\nAccept-Encoding: " . (function_exists('gzdecode') ? 'gzip' : 'identity') . "\r\n"]]);
+    $http_response_header = [];
+    $raw = @file_get_contents(getenv('CL_WIDESUM') ?: 'https://api.allstarlink.org/v1/stats/summary', false, $ctx, 0, 3000000); $code = 0;
+    foreach ((array)($http_response_header ?? []) as $hl) if (preg_match('#^HTTP/\S+\s+(\d{3})#', $hl, $m)) $code = (int)$m[1];
+    if ($code === 429) { @touch(RUN . '/fstats-pause'); return (is_array($c) && !empty($c['ids'])) ? $c['ids'] : null; }
+    $j = ($raw !== false && $code === 200) ? json_decode((string)stats_gunzip($raw), true) : null;
+    if (!is_array($j)) return (is_array($c) && !empty($c['ids'])) ? $c['ids'] : null;
+    $fi = array_flip((array)($j['fields'] ?? [])); $ni = $fi['node'] ?? 0; $li = $fi['link_count'] ?? 1; $rows = null;
+    foreach ($j as $v) if (is_array($v) && $v && is_array($v[0] ?? null) && is_int($v[0][$ni] ?? null)) { $rows = $v; break; }
+    if (!$rows || count($rows) < 1000) return (is_array($c) && !empty($c['ids'])) ? $c['ids'] : null;   // not a real list
+    $ids = [];
+    foreach ($rows as $r) if (is_int($r[$ni] ?? null) && (int)($r[$li] ?? 0) > 0 && $r[$ni] >= 2000 && $r[$ni] < 2000000) $ids[$r[$ni]] = (int)$r[$li];
+    arsort($ids); $ids = array_slice(array_keys($ids), 0, 12000);
+    cf_atomic_json($f, ['t' => $now, 'ids' => $ids, 'h' => wide_ids_hash($ids)]);
+    return $ids;
+}
+// one step of a round: 500 hubs. Returns 'ok' (a batch is done, more to come), 'done' (round finished and saved), 'wait' (nothing asked) or 'fail' (a failure: the caller stops, nothing retries for a while).
+function wide_step(array $cl, int $now): string {
+    // measures what the search really costs on this node: processor time (user+system) and wall time of every step that asked the stats site, in RUN/wide-stats.json (read with ?widestats=1)
+    clearstatcache(); $m0 = (int)@filemtime(RUN . '/wide-try'); $u0 = getrusage(); $w0 = microtime(true);
+    $r = wide_step_run($cl, $now);
+    clearstatcache();
+    if ((int)@filemtime(RUN . '/wide-try') !== $m0) {
+        $u1 = getrusage();
+        $cpu = (int)round((($u1['ru_utime.tv_sec'] - $u0['ru_utime.tv_sec']) + ($u1['ru_stime.tv_sec'] - $u0['ru_stime.tv_sec'])) * 1000 + (($u1['ru_utime.tv_usec'] - $u0['ru_utime.tv_usec']) + ($u1['ru_stime.tv_usec'] - $u0['ru_stime.tv_usec'])) / 1000);
+        $wall = (int)round((microtime(true) - $w0) * 1000);
+        wide_stats_add($now, function (array $ws) use ($cpu, $wall, $now): array {
+            $ws['steps'] = (int)($ws['steps'] ?? 0) + 1; $ws['cpu_ms'] = (int)($ws['cpu_ms'] ?? 0) + $cpu; $ws['wall_ms'] = (int)($ws['wall_ms'] ?? 0) + $wall; $ws['last'] = $now; $ws['every'] = wide_every();
+            $wc = @json_decode((string)@file_get_contents(RUN . '/wide-calls.json'), true); if (is_array($wc)) { $ws['last_round_hubs'] = (int)($wc['n'] ?? 0); $ws['last_round_kind'] = (string)($wc['kind'] ?? ''); $ws['head_round_secs'] = (int)($wc['head']['t'] ?? 0) - (int)($wc['head']['t0'] ?? 0); }
+            return $ws; });
+    }
+    return $r;
+}
+// read-modify-write of wide-stats.json under its lock
+function wide_stats_add(int $now, callable $fn): void {
+    $lk = cf_lock(RUN . '/wide-data.lock'); if (!$lk) return;
+    try {
+        $ws = @json_decode((string)@file_get_contents(RUN . '/wide-stats.json'), true); if (!is_array($ws)) $ws = ['since' => $now, 'steps' => 0, 'cpu_ms' => 0, 'wall_ms' => 0];
+        cf_atomic_json(RUN . '/wide-stats.json', $fn($ws));
+    } finally { cf_unlock($lk); }
+}
+// test16: writes a FINISHED round (every batch already processed and counted) to wide-calls.json under wide-data.lock. Only after the write succeeded is the round's state file removed.
+// If the lock or the write fails, the complete state is kept with cp=1 ("commit pending") and a retry time; the next step only repeats this commit, it never asks the stats site again.
+function wide_commit(array $st, string $sf, string $wf, int $now): string {
+    $okw = false; $lk = cf_lock(RUN . '/wide-data.lock');
+    if ($lk) {
+        try {
+            $o = @json_decode((string)@file_get_contents($wf), true); if (!is_array($o)) $o = [];
+            $o['head'] = ['t' => $now, 't0' => (int)$st['t0'], 'hits' => (object)$st['hits'], 'el' => (object)$st['el']];
+            if ($st['kind'] === 'full') $o['tail'] = ['t' => $now, 't0' => (int)$st['t0'], 'hits' => (object)$st['hitsT'], 'el' => (object)$st['elT']];   // only a finished full round sets this
+            $o['n'] = (int)$st['n']; $o['kind'] = $st['kind'];
+            $okw = cf_atomic_json($wf, $o);
+        } finally { cf_unlock($lk); }
+    }
+    if ($okw) { @unlink($sf); return 'done'; }
+    $st['cp'] = 1; $st['retry'] = $now + 30; $st['fails'] = (int)($st['fails'] ?? 0) + 1;
+    if ($st['fails'] >= 3) @unlink($sf); else cf_atomic_json($sf, $st);   // the finished round is kept (not lost, not counted twice); after 3 failed commits it is dropped
+    return 'fail';
+}
+function wide_step_run(array $cl, int $now): string {
+    if (!$cl || !is_dir(RUN) || !is_writable(RUN)) return 'wait';
+    clearstatcache();
+    $sf = RUN . '/wide-state.json'; $wf = RUN . '/wide-calls.json';
+    if (wide_browser_here($now) || wide_lease_active($now)) return 'wait';   // a PC page is here and doing the search (it holds a lease while it scans)
+    $st = @json_decode((string)@file_get_contents($sf), true);
+    if (is_array($st) && isset($st['pos']) && !wide_fresh((int)($st['t0'] ?? 0), $now, 120)) { @unlink($sf); $st = null; }   // a round older than 2 minutes is dropped, never finished and stamped fresh
+    // test17: a finished round waiting to be written (cp=1) is a local file write: it needs neither the API pause nor the hub list, and it still finishes if the list has changed. Its retry time and failure limit are kept.
+    if (is_array($st) && isset($st['pos']) && !empty($st['cp'])) { if ((int)($st['retry'] ?? 0) > $now) return 'wait'; return wide_commit($st, $sf, $wf, $now); }
+    // from here on the stats site is involved (an unfinished or new round): the pause is checked first, then the hub list, then the pause again
+    if (wide_paused($now)) return 'wait';   // (test15: asks-pause was never written by anything, removed)
+    $ids = wide_ids($now); if (!$ids || wide_paused(time())) return 'wait';   // test15: checked again after wide_ids(): a refusal of the summary request must stop this step even when old hub numbers are at hand
+    $HEAD = 2000;   // the 2,000 busiest hubs (4 questions) hold about 89% of the app users: asked every minute; the other hubs (10 more questions) every 4 minutes
+    if (is_array($st) && (int)($st['retry'] ?? 0) > $now) return 'wait';   // after a failure the same batch is not asked again for a while
+    $lh = wide_ids_hash($ids);
+    if (is_array($st) && isset($st['pos']) && !hash_equals((string)($st['lh'] ?? ''), $lh)) { @unlink($sf); $st = null; }   // the hub list changed (or the state has no list hash): the unfinished round is dropped, never mixed with a new list
+    if (!is_array($st) || !isset($st['pos'])) {
+        $done = @json_decode((string)@file_get_contents($wf), true); $every = 2 * wide_every();   // the node's own search (only when no PC page is searching) is half as often
+        $needHead = $now - (int)($done['head']['t0'] ?? 0) >= $every; $needTail = $now - (int)($done['tail']['t0'] ?? 0) >= 360;
+        if (!$needHead && !$needTail) return 'wait';
+        $st = ['t0' => $now, 'pos' => 0, 'kind' => $needTail ? 'full' : 'head', 'hits' => [], 'el' => [], 'hitsT' => [], 'elT' => [], 'n' => 0, 'fails' => 0, 'lh' => $lh];
+    }
+    $limit = $st['kind'] === 'full' ? count($ids) : min($HEAD, count($ids));
+    if (!stats_slot(RUN . '/asks-wide', 40)) return 'wait';
+    $pos = (int)$st['pos']; $slice = array_slice($ids, $pos, max(0, min(500, $limit - $pos)));
+    if (!$slice) { @unlink($sf); return 'wait'; }
+    $rank = array_flip(array_map('strval', $slice));   // the batch is added to $st in memory; it is saved (or committed) only at the end of this step
+    $elm = cf_elmap();
+    $ctx = stream_context_create(['http' => ['method' => 'POST', 'timeout' => 10, 'ignore_errors' => true,
+        'header' => "User-Agent: StumpyWare\r\nContent-Type: application/json\r\nAccept: application/json\r\nAccept-Encoding: " . (function_exists('gzdecode') ? 'gzip' : 'identity') . "\r\n",
+        'content' => json_encode(['nodes' => array_map('intval', $slice)])]]);
+    $http_response_header = [];
+    if (wide_lease_active(time()) || wide_browser_here(time()) || wide_paused(time())) return 'wait';   // checked again right before the question: a page may have taken the round meanwhile
+    @touch(RUN . '/wide-try');
+    $raw = @file_get_contents(getenv('CL_BATCHURL') ?: 'https://api.allstarlink.org/v1/stats/multi-nodes', false, $ctx, 0, 6000000); $code = 0; $ra = 0;
+    foreach ((array)($http_response_header ?? []) as $hl) { if (preg_match('#^HTTP/\S+\s+(\d{3})#', $hl, $m)) $code = (int)$m[1]; if (preg_match('#^Retry-After:\s*(\d{1,6})#i', $hl, $m)) $ra = (int)$m[1]; }
+    if ($code === 429) { @file_put_contents(RUN . '/fbatch-pause', (string)max(300, $ra)); @touch(RUN . '/fstats-pause'); @unlink($sf); return 'fail'; }   // refused: the round is dropped, nothing asks for 5 minutes
+    $j = ($raw !== false && $code === 200) ? json_decode((string)stats_gunzip($raw), true) : null;
+    if (!is_array($j) || !isset($j['nodes']) || !is_array($j['nodes'])) {
+        $st['fails'] = (int)($st['fails'] ?? 0) + 1;   // an unreachable site or an unreadable answer: wait 1, then 2, then 3 minutes, then the round is dropped (earlier good results stay as they are)
+        if ($st['fails'] >= 3) @unlink($sf); else { $st['retry'] = $now + 60 * $st['fails']; cf_atomic_json($sf, $st); }
+        return 'fail';
+    }
+    // test14: the answer must be about the hubs that were asked: unknown keys are ignored, and at least 95% of the asked hubs must be in the answer (the stats site lists a hub it does not know as null)
+    $got = 0; foreach ($slice as $sid0) if (array_key_exists((string)$sid0, $j['nodes'])) $got++;
+    if ($got < 0.95 * count($slice)) {
+        $st['fails'] = (int)($st['fails'] ?? 0) + 1;
+        if ($st['fails'] >= 3) @unlink($sf); else { $st['retry'] = $now + 60 * $st['fails']; cf_atomic_json($sf, $st); }
+        return 'fail';
+    }
+    foreach ($j['nodes'] as $k => $e) {
+        if (!isset($rank[(string)$k])) continue;   // not one of the hubs asked about
+        $s2 = is_array($e) ? ($e['stats'] ?? null) : null;
+        if (!is_array($s2) || !is_string($s2['nodes'] ?? null)) continue;
+        $ts = strtotime((string)($s2['updated_at'] ?? '')); if (!$ts || $now - $ts > 600 || $ts - $now > 60) continue;   // the hub's own time must be real, at most 10 minutes old and not from the future
+        $tail = ($pos + (int)($rank[(string)$k] ?? 0)) >= $HEAD; $hk = $tail ? 'hitsT' : 'hits'; $ek = $tail ? 'elT' : 'el';
+        foreach (explode(',', $s2['nodes']) as $tk) {
+            $nm = cf_tok($tk); if ($nm === null) continue;
+            if (ctype_digit($nm)) { if (isset($elm[$nm]) && count($st[$hk][$elm[$nm]] ?? []) < 5) { $st[$hk][$elm[$nm]][] = [(string)$k, $ts]; $st[$ek][$elm[$nm]] = 1; } continue; }
+            foreach ($cl as $c) if (cf_match($nm, $c) && count($st[$hk][$c] ?? []) < 5) $st[$hk][$c][] = [(string)$k, $ts];
+        }
+    }
+    $st['pos'] = $pos + 500; $st['n'] = (int)$st['n'] + $got; $st['fails'] = 0; unset($st['retry']);
+    if ($st['pos'] >= $limit) return wide_commit($st, $sf, $wf, $now);   // the last batch is counted once, here; if the write fails the finished round stays saved (cp=1) and only the write is retried
+    return cf_atomic_json($sf, $st) ? 'ok' : 'fail';   // not saved = the old state file stays and the same batch is asked again (the file never held this batch)
+}
+// hubs where each callsign was last found (5 most recent per callsign, kept on the card): they are added to the Favorites batch, so a person who comes back to a hub we saw them on is found within
+// about 10 to 25 seconds, without waiting for the wide search
+const CALLHUBS = '/var/lib/connect-lookup/panel/callhubs.json';
+function cf_hubs_read(): array { $j = @json_decode((string)@file_get_contents(CALLHUBS), true); return is_array($j) ? $j : []; }
+function cf_hubs_note(array $hubs, array $cl, int $now): void {   // $hubs: CALL => [hub numbers found now]
+    $lk = cf_lock(CFLOCK); if (!$lk) return;   // no lock = no write (the note is only a convenience)
+    try {
+    $cl = cf_list();   // test17: the list is read again inside the lock: a callsign removed meanwhile is never written back
+    $h = cf_hubs_read(); $chg = false;
+    foreach ($hubs as $c => $ns) if (in_array($c, $cl, true)) foreach ($ns as $n) {
+        if (!preg_match('/^[0-9]{4,7}$/', (string)$n) || (int)$n < 2000 || (int)$n >= 2000000 || (string)$n === NODE) continue;
+        $row = $h[$c] ?? []; $new = [[(int)$n, $now]];
+        foreach ($row as $r) if ((int)$r[0] !== (int)$n) $new[] = $r; else if ($now - (int)$r[1] < 60) { $new[0][1] = (int)$r[1]; }
+        $new = array_slice($new, 0, 5);
+        if ($new !== $row) { $h[$c] = $new; $chg = true; }
+    }
+    foreach (array_keys($h) as $k) if (!in_array($k, $cl, true)) { unset($h[$k]); $chg = true; }
+    if ($chg) cf_atomic_json(CALLHUBS, $h);
+    } finally { cf_unlock($lk); }
+}
+// 1.9.0-test3: the search can be done by the PAGE (the viewing PC's browser asks the stats site itself: ~2.5 s and ~17 ms of its processor for a full round) instead of the node. The page asks ?wideclaim=1
+// when it is able to (a PC-size screen, not a phone, not on a slow or data-saving connection); the node says go only when a round is due and nobody else has claimed it in the last 25 s (so several open pages
+// never scan at the same time), and takes the page's answer in ?widepost=1. While a page keeps asking, the node does not search by itself; with no such page open (only a phone), the node falls back to its own search.
+// ---- the page's search: one scanner at a time, by a LEASE ----
+// wide-lease.json = {tok (128-bit one-time token), sid (the page's id), kind head|full, t (granted), exp (lease end: 60 s, renewed by every heartbeat, at most 5 minutes in all), max, expect (hubs a round of this kind has)}.
+// Locks (never two at once): wide-claim.lock = the lease file (grant, heartbeat, consume); wide-data.lock = wide-calls.json and wide-stats.json; wide-lock = the node's own scan (taken by the callfavs request that runs it).
+function wide_due(int $now): array {
+    $done = @json_decode((string)@file_get_contents(RUN . '/wide-calls.json'), true); $every = wide_every();
+    $h0 = (int)($done['head']['t0'] ?? 0); $t0 = (int)($done['tail']['t0'] ?? 0); if ($h0 > $now + 60) $h0 = 0; if ($t0 > $now + 60) $t0 = 0;   // test19: a finished-round time from the future counts as "never done"
+    return ['head' => $now - $h0 >= $every, 'tail' => $now - $t0 >= max(240, 4 * $every)];
+}
+// ---- ONE OWNER OF THE SEARCH (test14) ----
+// Both the page (wide_claim) and the node (wide_node_acquire) decide while holding wide-claim.lock, and each makes itself the owner BEFORE letting that lock go:
+//   page: lease file written (it first takes the node's wide-lock for a moment, so a running node scan blocks it) while holding wide-claim.lock;
+//   node: refuses if a lease is active or a PC page is present, then takes wide-lock (non-blocking) while holding wide-claim.lock, and keeps wide-lock for its whole scan.
+// So there is no moment in which both can see "free". Lock order everywhere: wide-claim.lock first, wide-lock (never waited for) second; wide-data.lock is never taken while holding either.
+function wide_node_acquire(int $now) {
+    $cl = cf_lock(RUN . '/wide-claim.lock'); if (!$cl) return null;
+    $nl = null;
+    try {
+        if (wide_browser_here($now) || wide_lease_active($now)) return null;
+        $h = @fopen(RUN . '/wide-lock', 'c'); if (!$h) return null;
+        if (!@flock($h, LOCK_EX | LOCK_NB)) { @fclose($h); return null; }
+        $nl = $h;
+    } finally { cf_unlock($cl); }
+    return $nl;   // the caller holds the node's scan lock and releases it when it is done
+}
+function wide_browser_here(int $now): bool { clearstatcache(); return wide_mt_age(RUN . '/wide-browser', $now) < 15; }   // a capable PC page is open (it asks every 5 s)
+function wide_lease_read(): ?array { $l = @json_decode((string)@file_get_contents(RUN . '/wide-lease.json'), true); return is_array($l) ? $l : null; }
+function wide_lease_active(int $now): bool { $l = wide_lease_read(); return $l !== null && (int)($l['exp'] ?? 0) > $now && (int)$l['exp'] <= $now + 300; }   // test19: an expiry more than 300 s ahead is damaged (a lease lasts 60 s, 300 s at most)
+function wide_claim(int $now, string $sid): array {
+    if (!is_dir(RUN) || !is_writable(RUN) || !preg_match('/^[a-f0-9]{16,32}$/', $sid)) return ['go' => 0];
+    @touch(RUN . '/wide-browser');
+    if (wide_paused($now)) return ['go' => 0, 'paused' => 1];   // test15: before anything (the hub list request included)
+    // test14: the node must know the hub list (the page's results are checked against it): read from /v1/stats/summary at most once an hour; without it nothing is granted
+    $hl = wide_ids($now); if (!is_array($hl) || count($hl) < 1000) return ['go' => 0];
+    if (wide_paused(time())) return ['go' => 0, 'paused' => 1];   // the hub list request may just have been refused
+    $lk = cf_lock(RUN . '/wide-claim.lock'); if (!$lk) return ['go' => 0];
+    $nl = null;
+    try {
+        $need = array_values(array_filter(explode(',', (string)@file_get_contents(RUN . '/wide-need.txt')), fn($c) => cf_ok($c)));
+        $due = wide_due($now); clearstatcache();
+        if (!$need || (!$due['head'] && !$due['tail'])) return ['go' => 0];
+        if (wide_lease_active($now)) return ['go' => 0];   // somebody holds the lease (a crashed page loses it after 60 s)
+        if (wide_mt_age(RUN . '/wide-fail', $now) < 60) return ['go' => 0, 'paused' => 1];   // a page gave a round up less than a minute ago: not at once again
+        $nl = @fopen(RUN . '/wide-lock', 'c'); if (!$nl) return ['go' => 0];
+        if (!@flock($nl, LOCK_EX | LOCK_NB)) { @fclose($nl); $nl = null; return ['go' => 0]; }   // the node's own scan is running right now; kept (not released) until the lease is written
+        // test18: the node's saved round is read again here, while wide-lock is held (the node cannot change it now)
+        $nst = @json_decode((string)@file_get_contents(RUN . '/wide-state.json'), true);
+        if (is_array($nst) && isset($nst['pos']) && !empty($nst['cp'])) {
+            if (wide_fresh((int)($nst['t0'] ?? 0), $now, 120)) {
+                // a FINISHED round, at most 2 minutes old, waiting to be written is never discarded and no grant is made. Writing it is only a local file write, so it is done right here when its retry time has come (the node itself would wait while a page is present).
+                if ((int)($nst['retry'] ?? 0) <= $now) wide_commit($nst, RUN . '/wide-state.json', RUN . '/wide-calls.json', $now);
+                return ['go' => 0];
+            }
+            @unlink(RUN . '/wide-state.json');   // test19: too old (or no usable time): never written, removed under wide-lock, and the claim goes on below
+        }
+        $kind = $due['tail'] ? 'full' : 'head';
+        $ids = @json_decode((string)@file_get_contents(RUN . '/wide-ids.json'), true); $nid = is_array($ids) ? count((array)($ids['ids'] ?? [])) : 0; $lh = $nid > 0 ? wide_ids_hash((array)$ids['ids']) : '';
+        $expect = $nid > 1000 ? ($kind === 'full' ? $nid : min(2000, $nid)) : 0;
+        $tok = bin2hex(random_bytes(16));
+        $lease = ['tok' => $tok, 'sid' => $sid, 'kind' => $kind, 't' => $now, 'exp' => $now + 60, 'max' => $now + 300, 'expect' => $expect, 'hb' => 0, 'lh' => $lh];
+        $okl = cf_atomic_json(RUN . '/wide-lease.json', $lease);
+        if ($okl) @unlink(RUN . '/wide-state.json');   // the page owns the search now: only now the node's unfinished round is dropped (if the lease could not be written, the node's round stays as it was)
+        @flock($nl, LOCK_UN); @fclose($nl); $nl = null;
+        if (!$okl) return ['go' => 0];
+        return ['go' => 1, 'tok' => $tok, 'now' => $now, 'full' => $kind === 'full' ? 1 : 0, 'calls' => $need, 'elmap' => (object)cf_elmap(), 'every' => wide_every(), 'head' => 2000, 'lh' => $lh];
+    } finally { if ($nl) { @flock($nl, LOCK_UN); @fclose($nl); } cf_unlock($lk); }
+}
+// the page's messages: op hb (heartbeat, renews the lease), op done (the finished round), op abort (gives the lease back; code 429 = the stats site refused the page)
+function wide_post(int $now): string {
+    $b = @json_decode((string)@file_get_contents('php://input', false, null, 0, 40000), true);
+    if (!is_array($b)) return 'bad';
+    $op = (string)($b['op'] ?? ''); $tok = (string)($b['tok'] ?? ''); $sid = (string)($b['sid'] ?? '');
+    if (!preg_match('/^[a-f0-9]{32}$/', $tok) || !preg_match('/^[a-f0-9]{16,32}$/', $sid) || !in_array($op, ['hb', 'done', 'abort'], true)) return 'refused';
+    $lk = cf_lock(RUN . '/wide-claim.lock'); if (!$lk) return 'busy';
+    $ls = wide_lease_read();
+    $own = $ls !== null && hash_equals((string)($ls['tok'] ?? ''), $tok) && hash_equals((string)($ls['sid'] ?? ''), $sid) && $now <= (int)($ls['exp'] ?? 0) + 3;   // the lease holder, in time (3 s grace for a slow answer)
+    if (!$own) { cf_unlock($lk); return 'refused'; }
+    $committing = ($ls['st'] ?? '') === 'commit' && $now < (int)($ls['ct'] ?? 0) + 20;   // another submission of this grant is being written right now
+    if ($op === 'hb') {
+        if ($committing || ($ls['st'] ?? '') === 'commit' || $now >= (int)($ls['max'] ?? 0)) { if ($now >= (int)($ls['max'] ?? 0)) @unlink(RUN . '/wide-lease.json'); cf_unlock($lk); return 'refused'; }   // a scan may not hold the lease for more than 5 minutes
+        $ls['exp'] = min($now + 60, (int)$ls['max']); $ls['hb'] = (int)($ls['hb'] ?? 0) + 1; $okh = cf_atomic_json(RUN . '/wide-lease.json', $ls); cf_unlock($lk); return $okh ? 'ok' : 'busy';
+    }
+    if ($op === 'abort') {
+        if ($committing) { cf_unlock($lk); return 'busy'; }
+        @unlink(RUN . '/wide-lease.json'); cf_unlock($lk);
+        if ((int)($b['code'] ?? 0) !== 429) @touch(RUN . '/wide-fail');   // a given-up round: no new grant for a minute
+        if ((int)($b['code'] ?? 0) === 429 && wide_mt_age(RUN . '/fstats-pause', $now) >= 300) @touch(RUN . '/fstats-pause');   // a page's report starts one 5-minute pause, never extends a running one
+        return 'aborted';
+    }
+    // op done. The grant is NOT used up yet: it is marked "committing" (which also keeps every other scan out), the results are written, and only then is the lease removed.
+    if ($committing) { cf_unlock($lk); return 'busy'; }
+    $kind = (string)($b['kind'] ?? ''); $n = (int)($b['n'] ?? 0); $ex = (int)($ls['expect'] ?? 0);
+    $batches = $ex > 0 ? (int)ceil($ex / 500) : 1;
+    // the claimed number of hubs must fit the round that was granted, the page must have used the hub list of the grant (same hash) and sent a heartbeat for each batch
+    if ($kind !== (string)$ls['kind'] || $n < 1 || ($ex > 0 && ($n < 0.9 * $ex || $n > 1.1 * $ex)) || (int)($ls['hb'] ?? 0) < max(1, (int)ceil(0.9 * $batches)) || !hash_equals((string)($ls['lh'] ?? ''), (string)($b['lh'] ?? '')) || (string)($ls['lh'] ?? '') === '') { cf_unlock($lk); return 'refused'; }
+    $idsf = @json_decode((string)@file_get_contents(RUN . '/wide-ids.json'), true);   // the list must still be the one the grant was made with
+    if (!is_array($idsf) || !is_array($idsf['ids'] ?? null) || !hash_equals((string)$ls['lh'], wide_ids_hash($idsf['ids']))) { @unlink(RUN . '/wide-lease.json'); cf_unlock($lk); return 'refused'; }
+    $ls['st'] = 'commit'; $ls['ct'] = $now; $ls['exp'] = max((int)$ls['exp'], $now + 25);
+    if (!cf_atomic_json(RUN . '/wide-lease.json', $ls)) { cf_unlock($lk); return 'busy'; }
+    cf_unlock($lk);
+    $cl = cf_list();
+    // the hubs this grant was allowed to scan: head = the first 2000 of the hub list, full = all of it; a head hit must come from the first 2000, a tail hit from the rest
+    $allow = [];
+    foreach (array_slice($idsf['ids'], 0, ((string)$ls['kind'] === 'full') ? 12000 : 2000) as $i0 => $id0) $allow[(string)$id0] = $i0;
+    $mk = function ($h, $e, bool $tail) use ($cl, $now, $allow) {
+        $hh = []; if (!is_array($h)) $h = [];
+        foreach ($h as $c => $ns) { if (!is_string($c) || !in_array($c, $cl, true) || !is_array($ns)) continue;
+            foreach (array_slice($ns, 0, 5) as $r) { if (!is_array($r) || count($r) < 2 || !is_scalar($r[0]) || !is_numeric($r[1])) continue; $hub = (string)$r[0]; $ut = (int)$r[1];
+                if (!preg_match('/^[0-9]{4,7}$/', $hub) || !isset($allow[$hub]) || ($allow[$hub] >= 2000) !== $tail) continue;   // a hub outside this grant
+                if ($ut > 0 && $now - $ut <= 600 && $ut - $now <= 60 && !in_array($hub, array_column($hh[$c] ?? [], 0), true)) $hh[$c][] = [$hub, $ut]; } }
+        $ee = []; if (is_array($e)) foreach ($e as $c => $v) if (is_string($c) && in_array($c, $cl, true) && isset($hh[$c])) $ee[$c] = 1;
+        return ['hits' => (object)$hh, 'el' => (object)$ee];
+    };
+    $dl = cf_lock(RUN . '/wide-data.lock');
+    if (!$dl) {   // the results could not be written now: the grant goes back to "running" so the same page can send them again (nothing was committed)
+        $lk = cf_lock(RUN . '/wide-claim.lock');
+        if ($lk) { try { $l2 = wide_lease_read(); if ($l2 !== null && hash_equals((string)($l2['tok'] ?? ''), $tok)) { unset($l2['st'], $l2['ct']); cf_atomic_json(RUN . '/wide-lease.json', $l2); } } finally { cf_unlock($lk); } }
+        return 'busy';
+    }
+    $okw = false; $again = false;
+    try {
+        $o = @json_decode((string)@file_get_contents(RUN . '/wide-calls.json'), true); if (!is_array($o)) $o = [];
+        if (hash_equals((string)($o['gid'] ?? ''), $tok)) { $again = true; $okw = true; }   // this grant was written before (the answer got lost): never written twice
+        else {
+            $t0 = (int)$ls['t'];
+            $o['head'] = ['t' => $now, 't0' => $t0] + $mk($b['hits'] ?? [], $b['el'] ?? [], false);
+            if ((string)$ls['kind'] === 'full') $o['tail'] = ['t' => $now, 't0' => $t0] + $mk($b['hitsT'] ?? [], $b['elT'] ?? [], true);   // only a granted, finished full round sets this
+            $o['n'] = $n; $o['kind'] = (string)$ls['kind']; $o['src'] = 'page'; $o['gid'] = $tok;
+            $okw = cf_atomic_json(RUN . '/wide-calls.json', $o);
+        }
+    } finally { cf_unlock($dl); }
+    $lk = cf_lock(RUN . '/wide-claim.lock');
+    if ($lk) { try { $l2 = wide_lease_read(); if ($l2 !== null && hash_equals((string)($l2['tok'] ?? ''), $tok)) { if ($okw) @unlink(RUN . '/wide-lease.json'); else { unset($l2['st'], $l2['ct']); cf_atomic_json(RUN . '/wide-lease.json', $l2); } } } finally { cf_unlock($lk); } }   // committed: the grant is gone; not written: it can be sent again
+    if (!$okw) return 'busy';
+    if ($again) return 'ok';
+    wide_stats_add($now, function (array $ws) use ($b, $now): array {
+        $ws['page_rounds'] = (int)($ws['page_rounds'] ?? 0) + 1; $ws['page_ms'] = (int)($ws['page_ms'] ?? 0) + min(600000, (int)($b['ms'] ?? 0)); $ws['page_cpu_ms'] = (int)($ws['page_cpu_ms'] ?? 0) + min(600000, (int)($b['cpu'] ?? 0)); $ws['last_page'] = $now; return $ws; });
+    return 'ok';
+}
+// 1.9.0-test9: a callsign is added only after a real lookup finds it: callook.info (US FCC), then HamDB, then RadioID (the sites StumpyWare already uses for names).
+// 'yes' = found on one of them; 'no' = all three answered normally and none knows it; 'unknown' = no site found it and at least one did not answer (nothing is added then, and the page says so).
+function cf_lookup(string $c): string {
+    $b = strtoupper((string)preg_replace('#[/-].*$#', '', $c)); $t0 = microtime(true); @ini_set('default_socket_timeout', '3');   // a site that hangs costs at most 3 seconds, and the whole lookup stops after 9
+    $get = function (string $u) use ($t0): ?array {
+        if (microtime(true) - $t0 > 9) return null;
+        $x = stream_context_create(['http' => ['timeout' => 3, 'ignore_errors' => true, 'header' => "User-Agent: StumpyWare\r\n"]]);
+        $r = @file_get_contents($u, false, $x); $code = 0;
+        foreach ((array)($http_response_header ?? []) as $hl) if (preg_match('#^HTTP/\S+\s+(\d{3})#', $hl, $m)) $code = (int)$m[1];
+        if ($r === false || $code < 200 || $code > 299) return null;
+        $j = @json_decode((string)$r, true); return is_array($j) ? $j : null;
+    };
+    $bad = 0;
+    $j = $get(rtrim((string)(getenv('CL_CALLOOK') ?: 'https://callook.info'), '/') . '/' . rawurlencode($b) . '/json');
+    if ($j === null || !isset($j['status'])) $bad++; elseif ($j['status'] === 'VALID') return 'yes'; elseif ($j['status'] !== 'INVALID') $bad++;
+    $j = $get(rtrim((string)(getenv('CL_HAMDB') ?: 'https://api.hamdb.org'), '/') . '/' . rawurlencode($b) . '/json/stumpyware');
+    $h = is_array($j) ? ($j['hamdb'] ?? null) : null;
+    if (!is_array($h)) $bad++; else { $hc = $h['callsign'] ?? null; $st = strtoupper((string)($h['messages']['status'] ?? ''));
+        if (is_array($hc) && strtoupper((string)($hc['call'] ?? '')) === $b) return 'yes'; if ($st !== 'NOT_FOUND') $bad++; }
+    $j = $get(rtrim((string)(getenv('CL_RADIOID') ?: 'https://radioid.net'), '/') . '/api/dmr/user/?callsign=' . rawurlencode($b));
+    if ($j === null || !is_array($j['results'] ?? null)) { if (!($j !== null && isset($j['count']) && (int)$j['count'] === 0)) $bad++; }
+    else { foreach ($j['results'] as $x) if (is_array($x) && strtoupper(trim((string)($x['callsign'] ?? ''))) === $b) return 'yes'; }
+    return $bad ? 'unknown' : 'no';
+}
+function cf_post(string $act): string {
+    $c = strtoupper(trim((string)($_POST['call'] ?? '')));
+    if (!cf_ok($c)) return 'That is not a valid callsign.';
+    $l = cf_list();
+    if ($act === 'Add Callsign') {
+        if (in_array($c, $l, true)) return "$c is already in the callsign list.";
+        if (count($l) >= 40) return 'The callsign list holds up to 40.';
+        // test14: this request already passed Full control and the same-site check (the page's own gate, before fav_post); the outside lookups are limited to one every 4 seconds
+        // test17: the check and the stamp are one step under their own small lock (not CFLOCK, and not held during the lookup); no lock = no lookup
+        $tl = cf_lock(RUN . '/cf-lookup.lock'); if (!$tl) return 'Please wait a few seconds and try again.';
+        try { clearstatcache(); $lf = RUN . '/cf-lookup-try'; if (wide_mt_age($lf, time()) < 4) return 'Please wait a few seconds and try again.'; if (!@touch($lf)) return 'Please wait a few seconds and try again.'; } finally { cf_unlock($tl); }
+        $v = cf_lookup($c);   // the slow part (up to 9 s) is done before the lock is taken
+        if ($v === 'no') return "$c is not a valid callsign (no FCC or HamDB or RadioID record). Check the spelling.";
+        if ($v === 'unknown') return "Could not check the callsign $c right now (the lookup sites did not answer). Try again in a minute.";
+        $lk = cf_lock(CFLOCK); if (!$lk) return 'The callsign list could not be saved (busy). Try again.';
+        try {
+            $l = cf_list();   // read again inside the lock: two adds at the same moment both stay
+            if (in_array($c, $l, true)) return "$c is already in the callsign list.";
+            if (count($l) >= 40) return 'The callsign list holds up to 40.';
+            $l[] = $c; $ok = cf_save($l);
+        } finally { cf_unlock($lk); }
+        return $ok ? "Added callsign $c. It shows in the App Users box when they are on an app." : 'The callsign list could not be saved.';
+    }
+    $lk = cf_lock(CFLOCK); if (!$lk) return 'The callsign list could not be saved (busy). Try again.';
+    try {
+        $l = cf_list();
+        if (!in_array($c, $l, true)) return "$c is not in the callsign list.";
+        $l = array_values(array_diff($l, [$c]));
+        $ok = cf_save($l);   // the list first: if it cannot be saved nothing else is touched
+        if ($ok) foreach ([CALLSEEN, CALLHUBS] as $ff) { $o = @json_decode((string)@file_get_contents($ff), true); if (is_array($o) && isset($o[$c])) { unset($o[$c]); cf_atomic_json($ff, $o); } }   // nothing is kept about a removed callsign
+    } finally { cf_unlock($lk); }
+    return $ok ? "Removed callsign $c." : 'The callsign list could not be saved.';
+}
 const FAVDESC = '/var/lib/connect-lookup/panel/favorites-desc.txt';   // descriptions typed in the "Change a favorite" box, one "node|description" line each
 
 function h($s) { return htmlspecialchars((string)$s, ENT_SUBSTITUTE | ENT_QUOTES | ENT_HTML5, 'UTF-8'); }
@@ -7429,6 +7911,7 @@ function fav_desc_put($node, $text, $drop = '') {
 function fav_post() {
     $n = trim((string)($_POST['node'] ?? ''));
     $act = (string)($_POST['Submit'] ?? '');
+    if ($act === 'Add Callsign' || $act === 'Remove Callsign') return cf_post($act);   // 1.9.0-test
     if (!preg_match('/^[1-9][0-9]{0,7}$/', $n)) return 'That is not a valid node number.';
     $lines = fav_lines();
     if ($lines === null) return 'The favorites list could not be read.';
@@ -7636,7 +8119,7 @@ function fav_batch(string $n, array $more = [], bool $fetch = true): ?array {
                         'up' => (int)($st['apprptuptime'] ?? 0), 'kt' => (isset($st['keytime']) && is_numeric($st['keytime'])) ? (int)$st['keytime'] : -1, 'wt' => !empty($e['webtransceiver']) ? 1 : 0, 'u' => (string)($st['updated_at'] ?? ''),
                         'lk' => (is_int($st['lastkeyup'] ?? null) && $st['lastkeyup'] > 0 && $st['lastkeyup'] <= $now + 60) ? (int)$st['lastkeyup'] : 0];
                 }
-                $out = fav_track($out, $now);
+                $out = fav_track($out, $now); cf_hits($j['nodes'], $now);
                 $b = ['t' => $now, 'nodes' => $out];
                 if (@file_put_contents("$bf." . getmypid(), json_encode($b)) !== false) @rename("$bf." . getmypid(), $bf);
                 $age = 0; $has = isset($out[$n]);
@@ -7650,6 +8133,69 @@ function fav_batch(string $n, array $more = [], bool $fetch = true): ?array {
         $ts = strtotime((string)($e['u'] ?? '')); $e['act'] = ($ts && $now - $ts <= 600) ? 1 : 0;
     }
     return $e;
+}
+if (isset($_GET['wideclaim'])) { header('Content-Type: application/json'); header('Cache-Control: no-store'); echo json_encode(same_site() ? wide_claim(time(), (string)($_GET['sid'] ?? '')) : ['go' => 0]); exit; }
+if (isset($_GET['wideids'])) { header('Content-Type: application/json'); header('Cache-Control: no-store'); $wi = @json_decode((string)@file_get_contents(RUN . '/wide-ids.json'), true); echo json_encode(same_site() && is_array($wi) && is_array($wi['ids'] ?? null) ? ['lh' => wide_ids_hash($wi['ids']), 'ids' => $wi['ids']] : ['lh' => '', 'ids' => []]); exit; }   // test15: the page scans exactly the hub list of its grant, taken from here (no hub list request to the stats site from the page any more)
+if (isset($_GET['widepost']) && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') { header('Content-Type: application/json'); header('Cache-Control: no-store'); echo json_encode(['r' => same_site() ? wide_post(time()) : 'refused']); exit; }
+if (isset($_GET['widestats'])) { header('Content-Type: application/json'); header('Cache-Control: no-store'); echo (string)@file_get_contents(RUN . '/wide-stats.json') ?: '{}'; exit; }
+if (isset($_GET['callfavs'])) {
+    // 1.9.0-test: where the callsign favorites are now, and when each was last seen. Reads the batch the Favorites already use (this node is added to it); the page also says which callsigns are linked to this node right now.
+    header('Content-Type: application/json'); header('Cache-Control: no-store');
+    $cl = cf_list(); $now = time(); $res = []; $chg = false;
+    $more = []; if ($cl) { foreach (cf_hubs_read() as $c0 => $rows) if (in_array($c0, $cl, true)) foreach ((array)$rows as $r) $more[(string)$r[0]] = true; $more = array_slice(array_keys($more), 0, 40); fav_batch(NODE, $more, true); }
+    $bc = @json_decode((string)@file_get_contents(RUN . '/fbatch-calls.json'), true);
+    $fresh = is_array($bc) && $now - (int)($bc['t'] ?? 0) <= 90 && (int)($bc['t'] ?? 0) - $now <= 5;
+    $el = $cl ? cf_elogins($cl, $now) : null;
+    $elm = cf_elmap(); $here = [];
+    // who is linked to this node comes from the node's own status file (written by the panel service), never from the page
+    $sj = @json_decode((string)@file_get_contents(RUN . '/status.json'), true);
+    $stt = is_array($sj) ? (int)($sj['t'] ?? 0) : 0;   // the panel service's own time: after 0, at most 30 s old, at most 5 s ahead (c = 1 means the link is still CONNECTING, checked in the 1.8.9 status writer)
+    if ($stt > 0 && $now - $stt <= 30 && $stt - $now <= 5 && is_array($sj['links'] ?? null)) foreach ($sj['links'] as $lk0) {
+        if (!is_array($lk0) || !empty($lk0['c'])) continue;   // a link that is still connecting does not count
+        $x = strtoupper(trim((string)($lk0['n'] ?? ''))); if (!preg_match('#^[A-Z0-9/-]{1,16}$#', $x)) continue;
+        foreach ($cl as $c) if (cf_match($x, $c) || ($elm[$x] ?? '') === $c) $here[$c] = true;
+    }
+    $seen = @json_decode((string)@file_get_contents(CALLSEEN), true); if (!is_array($seen)) $seen = [];
+    $wc = @json_decode((string)@file_get_contents(RUN . '/wide-calls.json'), true);
+    $whits = []; $wel = []; $wfresh = false; $ev = wide_every();
+    if (is_array($wc)) foreach (['head' => 3 * $ev + 30, 'tail' => 480] as $part => $maxage) {
+        if (!is_array($wc[$part] ?? null) || $now - (int)($wc[$part]['t'] ?? 0) > $maxage || (int)($wc[$part]['t'] ?? 0) - $now > 5) continue;
+        $wfresh = true;
+        foreach ((array)($wc[$part]['hits'] ?? []) as $c1 => $ns) foreach (cf_fresh_hubs($ns, $now) as $n1) $whits[$c1][] = (string)$n1;   // each hit is checked again against its hub's own updated_at
+        foreach ((array)($wc[$part]['el'] ?? []) as $c1 => $v1) $wel[$c1] = 1;
+    }
+    $unfound = [];
+    foreach ($cl as $c) {
+        $on = [];
+        if (isset($here[$c])) $on[] = NODE;
+        if ($fresh && !empty($bc['hits'][$c])) foreach (cf_fresh_hubs($bc['hits'][$c], $now) as $k) if (!in_array((string)$k, $on, true)) $on[] = (string)$k;
+        $wide = 0;
+        if (!$on && !empty($whits[$c])) { foreach (array_slice(array_unique($whits[$c]), 0, 5) as $k) $on[] = (string)$k; $wide = 1; }
+        if (!$on) $unfound[] = $c;
+        $ee = $el ? (array)($el['hits'][$c] ?? []) : [];
+        $first = $on ? $on[0] : ($ee ? 'EchoLink' : '');
+        if ($first !== '') { $on1 = [$first]; $o = $seen[$c] ?? null; if (!is_array($o) || $now - (int)$o[0] >= 60 || (string)$o[1] !== $on1[0]) { $seen[$c] = [$now, $on1[0]]; $chg = true; } }
+        $s = $seen[$c] ?? null;
+        $res[] = ['c' => $c, 'on' => $on, 'el' => (!empty($bc['el'][$c]) || ($wide && !empty($wel[$c]))) ? 1 : 0, 'w' => $wide, 'e' => $el ? array_map(fn($r) => ['c' => $r[0], 'l' => $r[1], 's' => $r[2], 'n' => $r[3], 'cn' => $r[4] ?? 0], (array)($el['hits'][$c] ?? [])) : null, 'seen' => is_array($s) ? (int)$s[0] : 0, 'seenon' => is_array($s) ? (string)$s[1] : ''];
+    }
+    $found = []; foreach ($res as $r0) if (!empty($r0['on'])) $found[$r0['c']] = $r0['on'];
+    if ($found) cf_hubs_note($found, $cl, $now);
+    if ($chg && count($seen) <= 200 && ($lk1 = cf_lock(CFLOCK))) { try { $disk = @json_decode((string)@file_get_contents(CALLSEEN), true); if (!is_array($disk)) $disk = []; $keep = []; $current = cf_list(); foreach ($current as $c) { $a1 = $seen[$c] ?? null; $b1 = $disk[$c] ?? null; $pick = (is_array($a1) && (!is_array($b1) || (int)$a1[0] >= (int)$b1[0])) ? $a1 : $b1; if (is_array($pick)) $keep[$c] = $pick; } cf_atomic_json(CALLSEEN, $keep); } finally { cf_unlock($lk1); } }
+    if (is_dir(RUN) && is_writable(RUN)) cf_atomic(RUN . '/wide-need.txt', implode(',', $unfound));
+    $out = json_encode(['elmod' => trim((string)@file_get_contents(RUN . '/elmod.txt')) === '1' ? 1 : 0, 'calls' => $res, 'elok' => $el ? 1 : 0, 'fresh' => $fresh ? 1 : 0, 'wide' => $wfresh ? 1 : 0, 'search' => $unfound ? 1 : 0, 't' => $now]);
+    // the answer goes out first; the wide search step (a question to the stats site) runs after it, so the page never waits for it
+    ignore_user_abort(true); header('Content-Length: ' . strlen($out)); header('Connection: close'); echo $out; @ob_flush(); @flush();
+    if ($unfound && function_exists('flock')) {
+        // a round (about 15 questions, 1.5 s apart) runs here, once at a time; the page has its answer already
+        $lk = wide_node_acquire(time());   // test14: the node becomes the owner under wide-claim.lock (see "ONE OWNER OF THE SEARCH"); null = a page owns it or is here
+        if ($lk) {
+            @set_time_limit(60);
+            try { for ($i = 0; $i < 30; $i++) { if (wide_browser_here(time()) || wide_lease_active(time())) break; if (wide_step($unfound, time()) !== 'ok') break; usleep(1500000); } } catch (Throwable $e) {}   // stops at the first failure or wait: nothing is retried every 1.5 s
+            @flock($lk, LOCK_UN); @fclose($lk);
+        }
+    }
+    exit;
+
 }
 if (isset($_GET['fstats']) && $_GET['fstats'] === 'all') {
     // 1.8.8: ASL stats for ALL favorites in one request, from the one batch (the page asks this every 5 seconds; the stats site is asked only when the batch is 10 seconds old).
@@ -7851,6 +8397,7 @@ table.favs{margin:0 auto .5em}
 table.favs thead tr{background-color:rgba(51,51,119,.75)}
 table.favs tbody tr{line-height:100%}
 table.favs th,table.favs td{padding:3px}
+@media (max-width:360px){body{min-width:0}}
 table.favs tbody tr:hover,table.grid tbody tr:hover{background-color:rgba(51,51,119,.67)}
 table.grid thead tr{background-color:rgba(51,51,119,.75)}
 h3{color:hsl(270,20%,60%);font-size:14px;margin-bottom:0;margin-top:.75em}
@@ -7949,6 +8496,216 @@ else {
     echo "</table>\n";
 }
 ?>
+<div id="cl-cf" data-full="<?php echo $full ? '1' : '0'; ?>" data-node="<?php echo h(NODE); ?>">
+<style>
+#cl-cf{margin:6px 0 0;padding:10px 16px 10px;background:#141d29;border:1px solid var(--cl-line,#1b2633);border-radius:12px;color:var(--cl-txt,#d3d8df);font-size:14px}
+#cl-cf h2{margin:0 0 4px !important;padding:0 !important;background:none !important;border:0 !important;font-size:16px}
+#cl-cf small{color:#8a97a8}
+#cl-cf table.cl-cft{width:100% !important;margin:0 !important;border-collapse:collapse;background:transparent}
+#cl-cf .cl-cft th{text-align:left;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#a9b5c5;font-weight:600;padding:6px 8px;border-bottom:1px solid var(--cl-line,#1b2633)}
+#cl-cf .cl-cft td{padding:5px 8px;border-bottom:1px solid var(--cl-line,#1b2633)}
+#cl-cf table.cl-cft{table-layout:fixed}#cl-cf .cl-cft th:nth-child(1){width:7.5em}#cl-cf .cl-cft td.st{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#cl-cf .cl-cft td.ts{width:13em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#cl-cf .cl-cft th:last-child:not(:nth-child(3)),#cl-cf .cl-cft td:last-child:not(.ts){width:5.5em}@media (max-width:600px){#cl-cf .cl-cft td.ts,#cl-cf .cl-cft th:nth-child(3){display:none}}#cl-cf a.cl-ela{color:inherit;text-decoration:underline dotted;cursor:pointer}#cl-cf .on{color:var(--cl-gt,#35d07f);font-weight:700}#cl-cf .off{color:#8a97a8}#cl-cf .ls{color:#f2c94c;font-size:12px}
+#cl-cf form{display:inline;margin:0}#cl-cf .cl-add{margin:6px 0}
+#cl-cf{max-width:min(100%,calc(100vw - 16px));box-sizing:border-box;overflow:hidden}#cl-cf input[type=text]{width:9em;max-width:60%;font-size:16px;padding:4px 8px;box-sizing:border-box}#cl-cf .cl-add button{padding:5px 14px}#cl-cf table.cl-cft{table-layout:auto}#cl-cf .cl-cft th:nth-child(2),#cl-cf .cl-cft td.st,#cl-cf .cl-cft th:nth-child(3),#cl-cf .cl-cft td.ts{display:none}#cl-cf .cl-cft th:nth-child(1){width:auto}#cl-cf small{overflow-wrap:anywhere}#cl-cf .cl-cfmsg{margin:4px 0;padding:4px 10px;border-radius:8px;background:rgba(242,201,76,.15);color:#f2c94c;font-size:13px}html[data-cl-day] #cl-cf .cl-cfmsg{color:#7a5a00}
+#cl-cf .cl-eb{display:block;margin:2px 0;padding:13px 8px;font-size:15px;font-weight:400;color:#8a97a8;text-decoration:underline dotted;cursor:pointer;text-align:center}#cl-cf .cl-wo{display:inline-block;margin:3px 8px 3px 0;color:#8a97a8}#cl-cf .cl-chip{display:inline-block;margin:3px 8px 3px 0;padding:3px 12px;border-radius:999px;background:rgba(255,159,46,.2);border:1px solid rgba(255,159,46,.7);color:#ff9f2e;font-weight:700;text-decoration:none;cursor:pointer}#cl-cf span.cl-chip{cursor:default}#cl-cf a.cl-chip,#cl-cf a.cl-chip:visited{color:#ff9f2e !important}html[data-cl-day] #cl-cf a.cl-chip,html[data-cl-day] #cl-cf a.cl-chip:visited{color:#a84f00 !important}#cl-cf .cl-chip:hover{background:rgba(255,159,46,.3)}html[data-cl-day] #cl-cf .cl-chip{color:#a84f00;background:rgba(200,100,0,.12);border-color:rgba(168,79,0,.6)}html[data-cl-day] #cl-cf .cl-eb,html[data-cl-day] #cl-cf .cl-wo{color:#666}
+html[data-cl-day] #cl-cf{background:#f1eee6}html[data-cl-day] #cl-cf .ls{color:#7a5a00}html[data-cl-day] #cl-cf small,html[data-cl-day] #cl-cf .off{color:#666}html[data-cl-day] #cl-cf .cl-cft th{color:#444}
+</style>
+<h2>App Users</h2>
+<?php $cfm = (string)($_GET['m'] ?? ''); $cfm = ($cfm !== '' && preg_match('#^(Added callsign [A-Z0-9/-]{3,16}\. It shows|[A-Z0-9/-]{3,16} (is not a valid callsign|is already in the callsign list)|Could not check the callsign [A-Z0-9/-]{3,16} right now|That is not a valid callsign|The callsign list )#', $cfm)) ? substr($cfm, 0, 200) : ''; echo '<div class="cl-cfmsg" id="cl-cfmsg"' . ($cfm === '' ? ' style="display:none"' : '') . '>' . h($cfm) . '</div>'; ?>
+<div id="cl-cfchips"><span class="off">Watching:</span></div>
+<?php if ($full) echo '<a href="#" id="cl-cfeb" class="cl-eb">Add favorite</a>'; else echo '<div class="off cl-ro" style="text-align:center;margin:8px 0 2px;font-size:13px">To add or remove names, switch to Full control.</div>'; ?>
+<div id="cl-cfedit" style="display:none">
+<?php if ($full) { ?>
+<form method="post" action="./" class="cl-add"><input type="text" name="call" maxlength="16" placeholder="Callsign" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false" size="9"> <button class="small" name="Submit" value="Add Callsign" type="submit">Add</button></form>
+<?php } ?>
+<table class="cl-cft"><thead><tr><th>Callsign</th><th>Status</th><th>Last seen</th><?php if ($full) echo '<th></th>'; ?></tr></thead><tbody>
+<?php
+$cfl = cf_list(); $cfs = @json_decode((string)@file_get_contents(CALLSEEN), true); if (!is_array($cfs)) $cfs = [];
+foreach ($cfl as $c) {
+    $sn = isset($cfs[$c]) ? $cfs[$c] : null;
+    echo '<tr data-c="' . h($c) . '"><td>' . h($c) . '</td><td class="off st">checking...</td><td class="ls ts" data-t="' . ($sn ? (int)$sn[0] : 0) . '" data-n="' . h($sn ? $sn[1] : '') . '"></td>';
+    if ($full) echo '<td><form method="post" action="./"><input type="hidden" name="call" value="' . h($c) . '"><button class="small" name="Submit" value="Remove Callsign" type="submit">Remove</button></form></td>';
+    echo "</tr>\n";
+}
+if (!$cfl) echo '<tr><td colspan="4" class="off">No callsigns yet.' . ($full ? '' : ' (Adding needs Full control.)') . "</td></tr>\n";
+?>
+</tbody></table>
+<small>Seen only on nodes that report to AllStarLink, and on this node. Not seen does not always mean not online.</small><br><small id="cl-cfn"></small>
+</div>
+<script>
+(function(){
+  var box = document.getElementById('cl-cf'); if (!box) return;
+  var rows = box.querySelectorAll('tbody tr[data-c]');
+  var eb = document.getElementById('cl-cfeb'), ed = document.getElementById('cl-cfedit'), chips = document.getElementById('cl-cfchips');
+  function showEdit(o){ ed.style.display = o ? '' : 'none'; if (eb) eb.textContent = o ? 'Done' : 'Add favorite'; try { sessionStorage.setItem('cl-cfedit', o ? '1' : ''); } catch (e) {} }
+  if (eb) eb.addEventListener('click', function(ev){ ev.preventDefault(); showEdit(ed.style.display === 'none'); });
+
+  // add / remove: asked in the background so the button always shows something ('Checking...', then the answer) and the page never just sits there
+  var cfm = document.getElementById('cl-cfmsg');
+  // every request has a time limit that covers the WHOLE answer (headers and body): mode 'json' gives the parsed answer, mode 'full' gives {r: response, j: parsed body or null}, no mode gives the response (headers only; the caller reads no body).
+  // Without AbortController the wait still ends at the limit (the request itself just finishes in the background), so a stuck node can never leave the page waiting.
+  function fetchT(u, o, ms, mode){ o = o || {}; var ac = ('AbortController' in window) ? new AbortController() : null, tm = null; if (ac) o.signal = ac.signal;
+    var timer = new Promise(function(res, rej){ tm = setTimeout(function(){ if (ac) { try { ac.abort(); } catch (e) {} } rej(new Error('timeout')); }, ms); });
+    var p = fetch(u, o).then(function(r){ if (!mode) return r; return r.json().then(function(j){ return mode === 'full' ? {r: r, j: j} : j; }, function(e){ if (mode === 'full') return {r: r, j: null}; throw e; }); });
+    p.catch(function(){});
+    return Promise.race([p, timer]).then(function(v){ clearTimeout(tm); return v; }, function(e){ clearTimeout(tm); throw e; }); }
+  function say(t){ if (!cfm) return; cfm.textContent = t; cfm.style.display = t ? '' : 'none'; }
+  try { var sm = sessionStorage.getItem('cl-cfmsg'); if (sm) { sessionStorage.removeItem('cl-cfmsg'); say(sm); showEdit(true); } } catch (e) {}
+  Array.prototype.forEach.call(box.querySelectorAll('form'), function(f){
+    f.addEventListener('submit', function(ev){
+      ev.preventDefault();
+      var inp = f.querySelector('input[name=call]'), btn = f.querySelector('button'), isAdd = f.classList.contains('cl-add'), call = (inp.value || '').trim().toUpperCase();
+      if (!call) { say('Type a callsign first.'); return; }
+      var old = btn.textContent; btn.disabled = true; btn.textContent = isAdd ? 'Checking...' : 'Removing...'; say(isAdd ? 'Checking ' + call + '...' : 'Removing ' + call + '...');
+      var ac = ('AbortController' in window) ? new AbortController() : null, to = setTimeout(function(){ if (ac) ac.abort(); }, 25000);
+      var body = new URLSearchParams(); body.set('call', call); body.set('Submit', isAdd ? 'Add Callsign' : 'Remove Callsign');
+      fetch(f.getAttribute('action') || './', {method: 'POST', body: body, credentials: 'same-origin', redirect: 'follow', signal: ac ? ac.signal : undefined}).then(function(r){
+        var m = ''; try { m = new URL(r.url).searchParams.get('m') || ''; } catch (e) {}
+        if (!m) m = 'No answer from the node. Try again.';
+        if (/^(Added|Removed) callsign/.test(m)) { try { if (/^Added/.test(m)) sessionStorage.setItem('cl-cfmsg', m); sessionStorage.setItem('cl-cfedit', '1'); } catch (e) {} location.reload(); return; }
+        say(m);
+      }).catch(function(){ say('The node did not answer in time. Try again.'); }).then(function(){ clearTimeout(to); btn.disabled = false; btn.textContent = old; });
+    });
+  });
+  if (!rows.length) { if (eb) { showEdit(true); chips.style.display = 'none'; } else box.style.display = 'none'; return; }
+  try { if (eb && (sessionStorage.getItem('cl-cfedit') === '1' || (document.getElementById('cl-cfmsg') || {}).textContent)) showEdit(true); } catch (e) {}
+  function ago(t){ var s = Math.max(0, Math.floor(Date.now() / 1000) - t); if (s < 90) return 'just now'; if (s < 5400) return Math.round(s / 60) + ' min ago'; if (s < 172800) return Math.round(s / 3600) + ' h ago'; return Math.round(s / 86400) + ' days ago'; }
+  function setLast(r, t, n){ var c = r.querySelector('.ts'); if (!c) return; c.setAttribute('data-t', t); c.setAttribute('data-n', n); c.textContent = t > 0 ? ('last seen ' + (n ? 'on ' + n + ', ' : '') + ago(t)) : ''; }
+  Array.prototype.forEach.call(rows, function(r){ setLast(r, Number(r.querySelector('.ts').getAttribute('data-t')) || 0, r.querySelector('.ts').getAttribute('data-n') || ''); });
+
+  var busy = false;
+  function localNames(){ var o = []; (window.clLinks || []).forEach(function(x){ o.push(String(x.n).toUpperCase()); }); return o; }
+  function tick(){
+    if (busy || document.hidden) return; busy = true;
+    fetchT('?callfavs=1', {cache: 'no-store'}, 10000, 'json').then(function(d){
+      var m = {}, elAny = false; (d.calls || []).forEach(function(x){ m[x.c] = x; });
+      Array.prototype.forEach.call(rows, function(r){
+        var x = m[r.getAttribute('data-c')], st = r.querySelector('.st'); if (!x) return;
+        var parts = document.createDocumentFragment(), any = false, me = box.getAttribute('data-node'), nb = document.getElementById('node');
+        function txt(t){ parts.appendChild(document.createTextNode(t)); }
+        if (x.on && x.on.length) { any = true; txt('\u25CF On ');
+          x.on.forEach(function(n, i){ if (i) txt(', '); if (n === me) { txt('this node'); return; }
+            if (nb && /^[0-9]{4,7}$/.test(n)) { var a = document.createElement('a'); a.href = '#'; a.textContent = n; a.title = 'Put ' + n + ' in the Node# box (it does not connect)'; a.style.color = 'inherit'; a.style.textDecoration = 'underline dotted';
+              a.addEventListener('click', function(ev){ ev.preventDefault(); nb.value = n; try { nb.dispatchEvent(new Event('input', {bubbles: true})); nb.dispatchEvent(new Event('change', {bubbles: true})); } catch (e) {} nb.focus(); try { nb.scrollIntoView({block: 'center'}); } catch (e) {} }); parts.appendChild(a); }
+            else txt(n); }); if (x.el) txt(' (EchoLink user)'); }
+        if (x.e && x.e.length) { any = true; if (x.on && x.on.length) txt('  '); var e0 = x.e[0];
+          function elink(label, num){ if (d.elmod && nb && num > 0 && num < 1000000) { var v = '3' + ('000000' + num).slice(-6), a = document.createElement('a'); a.href = '#'; a.className = 'cl-ela'; a.textContent = label; a.title = 'Put ' + v + ' in the Node# box (it does not connect)';
+              a.addEventListener('click', function(ev){ ev.preventDefault(); nb.value = v; try { nb.dispatchEvent(new Event('input', {bubbles: true})); nb.dispatchEvent(new Event('change', {bubbles: true})); } catch (e) {} nb.focus(); try { nb.scrollIntoView({block: 'center'}); } catch (e) {} }); parts.appendChild(a); } else txt(label); }
+          txt('\u25CF '); elink('EchoLink ' + e0.c, e0.n); txt((e0.s === 'BUSY' ? ' busy' : ' online'));
+          var cm = /^(?:In Conference|Connect to)\s*(\*[^*]+\*)/i.exec(e0.l);
+          if (cm) { txt(', ' + (/^Connect/i.test(e0.l) ? 'connected to ' : 'in conference ')); elink(cm[1], e0.cn); } else if (e0.l && /^In Conference|^Connect to/i.test(e0.l)) txt(', ' + e0.l);
+          if (x.e.length > 1) txt(' (+' + (x.e.length - 1) + ' more)'); elAny = true; }
+        if (any) { st.className = 'on st'; st.textContent = ''; st.appendChild(parts); st.title = st.textContent; r.querySelector('.ts').textContent = ''; }
+        else { st.className = 'off st'; st.textContent = '\u25CB not seen' + (d.elok ? '' : ' (EchoLink list not read yet)') + (d.fresh ? '' : ' (waiting for the stats site)'); setLast(r, x.seen, x.seenon); }
+      });
+      (function(){ var nb = document.getElementById('node'), me = box.getAttribute('data-node'), any = false, list = d.calls || []; chips.textContent = '';
+        var lab = document.createElement('span'); lab.className = 'off'; chips.appendChild(lab);
+        var linked = {}; (window.clLinks || []).forEach(function(l){ linked[String(l.n)] = 1; });
+        list.forEach(function(x, idx){
+          var num = '', tip = '', here = false, on = false;
+          if (x.on && x.on.length) {
+            var hh = x.on.filter(function(n){ return n === me || linked[n]; })[0];
+            var h = x.on.filter(function(n){ return n !== me && /^[0-9]{4,7}$/.test(n) && !linked[n]; })[0];
+            if (hh) { on = here = true; tip = 'Already connected here (' + (hh === me ? 'on this node' : 'on ' + hh) + ').'; }
+            else if (h) { on = true; num = h; tip = 'On ' + h + (x.el ? ' (EchoLink user)' : '') + '. Click to put ' + h + ' in the Node# box (it does not connect).'; } }
+          else if (x.e && x.e.length) { var e0 = x.e[0]; on = true; if (d.elmod && e0.n > 0 && e0.n < 1000000) { num = '3' + ('000000' + e0.n).slice(-6); tip = 'On EchoLink' + (e0.s === 'BUSY' ? ' (busy)' : '') + '. Click to put ' + num + ' in the Node# box (it does not connect).'; } else tip = 'On EchoLink' + (e0.s === 'BUSY' ? ' (busy)' : '') + '. This node has no EchoLink, so it cannot be put in the Node# box.'; }
+          var el;
+          if (!on) { el = document.createElement('span'); el.className = 'cl-wo'; el.textContent = x.c;
+            var ls = x.seen > 0 ? x.c + ': last seen ' + (x.seenon ? 'on ' + x.seenon + ', ' : '') + ago(x.seen) + '.' : x.c + ': not seen yet.'; el.title = ls; el.style.cursor = 'pointer';
+            el.addEventListener('click', function(){ say(ls); setTimeout(function(){ if (cfm && cfm.textContent === ls) say(''); }, 8000); }); }
+          else { any = true;
+            if (num && nb) { el = document.createElement('a'); el.href = '#'; el.addEventListener('click', function(ev){ ev.preventDefault(); nb.value = num; try { nb.dispatchEvent(new Event('input', {bubbles: true})); nb.dispatchEvent(new Event('change', {bubbles: true})); } catch (e) {} nb.focus(); try { nb.scrollIntoView({block: 'center'}); } catch (e) {} }); }
+            else el = document.createElement('span');
+            el.className = 'cl-chip' + (here ? ' cl-here' : ''); el.textContent = x.c + (here ? ' (here)' : ''); el.title = tip; el.setAttribute('data-hub', num); }
+          chips.appendChild(el); });
+        lab.textContent = d.fresh ? 'Watching: ' : 'Checking... Watching: '; })();
+      var fn = document.getElementById('cl-cfn'); if (fn) fn.textContent = (elAny && !d.elmod) ? 'This node has no EchoLink, so EchoLink stations are shown but cannot be put in the Node# box.' : '';
+    }).catch(function(){}).then(function(){ busy = false; });
+  }
+  // sits right under the Favorites list (the page builds that box a moment after loading), before the Quick actions row
+  var placeTries = 0, placeTm = null;
+  function place(){ var fw = document.getElementById('cl-favscroll'); if (fw && fw.parentNode) { if (fw.nextSibling !== box) fw.parentNode.insertBefore(box, fw.nextSibling); placeTm = null; return; }   // placed: no timer keeps running
+    if (++placeTries < 120) placeTm = setTimeout(place, 500); }   // the Favorites box is not there yet: look again every half second, for one minute at most
+  place();
+  document.addEventListener('cl-redraw', function(){ var fw = document.getElementById('cl-favscroll'); if (fw && fw.parentNode && fw.nextSibling !== box) fw.parentNode.insertBefore(box, fw.nextSibling); });   // the page redraws its lists: put the box back if it was moved
+
+  // ---- the search done by this PC's browser ----
+  // The page asks the node for a LEASE (?wideclaim=1) and gets a one-time token; it renews the lease before every batch (heartbeat) and stops at once if the node says it no longer holds it. Only a PC-size, fine-pointer page asks; a phone never does.
+  function capableNow(){
+    try { var c = navigator.connection; if (c && (c.saveData || c.type === 'cellular' || /^(slow-2g|2g|3g)$/.test(c.effectiveType || ''))) return false;   // extra caution where the browser tells (iPhone Safari does not, and is kept out by its width and touch pointer)
+      var w = (window.top && window.top.innerWidth) || window.innerWidth; return w >= 900 && window.matchMedia('(pointer: fine)').matches; } catch (e) { return false; }
+  }
+  var scanning = false, curTok = '', scanSid = '';
+  try { scanSid = sessionStorage.getItem('cl-wide-sid') || ''; } catch (e) {}
+  if (!/^[a-f0-9]{32}$/.test(scanSid)) { var ab = new Uint8Array(16); try { (window.crypto || window.msCrypto).getRandomValues(ab); } catch (e) { for (var q = 0; q < 16; q++) ab[q] = Math.floor(Math.random() * 256); }
+    scanSid = Array.prototype.map.call(ab, function(x){ return ('0' + x.toString(16)).slice(-2); }).join(''); try { sessionStorage.setItem('cl-wide-sid', scanSid); } catch (e) {} }
+  function sleep(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }
+  function wpost(o){ o.tok = curTok; o.sid = scanSid; return fetchT('?widepost=1', {method: 'POST', body: JSON.stringify(o), cache: 'no-store'}, 10000, 'json').catch(function(){ return null; }); }
+  // the hub list is the one the node gave this grant (same hash); a list kept from an earlier grant is used only if its hash is the same, otherwise it is fetched again
+  function hubIds(lh){
+    try { var c = JSON.parse(sessionStorage.getItem('cl-wide-ids2') || 'null'); if (lh && c && c.lh === lh && Array.isArray(c.ids) && c.ids.length > 1000) return Promise.resolve(c.ids); } catch (e) {}
+    return fetchT('?wideids=1', {cache: 'no-store'}, 20000, 'json').then(function(j){
+      if (!j || !lh || j.lh !== lh || !Array.isArray(j.ids) || j.ids.length < 1000) throw 'bad';   // the node's list changed meanwhile: the round is given back (abort), the next grant brings the new list
+      try { sessionStorage.setItem('cl-wide-ids2', JSON.stringify({lh: lh, ids: j.ids})); } catch (e) {}
+      return j.ids; });
+  }
+  function maybeScan(){
+    if (scanning || document.hidden || !scanSid || !capableNow()) return;
+    scanning = true; curTok = '';
+    fetchT('?wideclaim=1&sid=' + scanSid, {cache: 'no-store'}, 10000, 'json').then(function(g){
+      if (!g || !g.go) return;
+      curTok = String(g.tok || '');
+      var t0 = performance.now(), cpu = 0, calls = g.calls || [], elmap = g.elmap || {}, HEAD = g.head || 2000, kind = g.full ? 'full' : 'head';
+      var skew = (Number(g.now) > 0) ? Number(g.now) * 1000 - Date.now() : 0;   // the node's clock is the reference for every updated_at (this PC's clock may be wrong)
+      return hubIds(String(g.lh || '')).then(function(ids){
+        var limit = g.full ? ids.length : Math.min(HEAD, ids.length), pos = 0, hits = {}, hitsT = {}, el = {}, elT = {}, n = 0;
+        function step(){
+          if (document.hidden) throw 'hid';   // page went to the background: stop, the next look starts when it is back
+          if (pos >= limit) { var fin = {op: 'done', kind: kind, lh: String(g.lh || ''), hits: hits, el: el, hitsT: hitsT, elT: elT, n: n, ms: Math.round(performance.now() - t0), cpu: Math.round(cpu)};
+            var send = function(i){ return wpost(fin).then(function(r){ if ((!r || r.r === 'busy') && i < 3) return sleep(1500).then(function(){ return send(i + 1); }); return r; }); };   // 'busy' = the node could not write just now: the same results are sent again (it never writes one grant twice)
+            return send(0); }
+          var slice = ids.slice(pos, Math.min(pos + 500, limit)), base = pos;
+          return wpost({op: 'hb'}).then(function(r){
+            if (!r || r.r !== 'ok') throw 'lost';   // the node no longer gives this page the round: stop
+            return fetchT('https://api.allstarlink.org/v1/stats/multi-nodes', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({nodes: slice})}, 15000, 'full'); }).then(function(x){
+            if (x.r.status === 429) return wpost({op: 'abort', code: 429}).then(function(){ throw 'stop'; });
+            if (!x.r.ok) throw 'bad';
+            var j = x.j;
+            // test14: the answer must be an object with a "nodes" object; only hubs that were asked about count; at least 95% of them must be in the answer (the stats site lists a hub it does not know as null), and n counts only those
+            if (!j || typeof j.nodes !== 'object' || j.nodes === null || Array.isArray(j.nodes)) throw 'bad';
+            var c0 = performance.now(), idx = {}, ref = Date.now() + skew, k, got = 0;
+            slice.forEach(function(id, i){ idx[String(id)] = i; });
+            for (k in j.nodes) { if (!Object.prototype.hasOwnProperty.call(j.nodes, k)) continue; if (!Object.prototype.hasOwnProperty.call(idx, k)) continue; got++; }
+            if (got < 0.95 * slice.length) throw 'bad';
+            for (k in j.nodes) {
+              if (!Object.prototype.hasOwnProperty.call(j.nodes, k) || !Object.prototype.hasOwnProperty.call(idx, k)) continue;   // an unexpected hub number is ignored
+              var s2 = j.nodes[k] && j.nodes[k].stats; if (!s2 || typeof s2.nodes !== 'string') continue;
+              var ts = Date.parse(s2.updated_at); if (!ts || ref - ts > 600000 || ts - ref > 60000) continue;   // a real time, at most 10 minutes old, not from the future
+              var tu = Math.floor(ts / 1000), tail = (base + idx[k]) >= HEAD, H = tail ? hitsT : hits, E = tail ? elT : el;
+              s2.nodes.split(',').forEach(function(tk){
+                var tt = tk.trim(); if (!/^[A-Za-z][A-Za-z0-9\/-]{1,16}$/.test(tt)) return; var nm = tt.slice(1);
+                if (/^[0-9]+$/.test(nm)) { var cc = elmap[nm]; if (cc) { (H[cc] = H[cc] || []); if (H[cc].length < 5) { H[cc].push([String(k), tu]); E[cc] = 1; } } return; }
+                nm = nm.toUpperCase();
+                calls.forEach(function(c){ if (nm === c) { (H[c] = H[c] || []); if (H[c].length < 5) H[c].push([String(k), tu]); } });
+              });
+            }
+            n += got; pos += 500; cpu += performance.now() - c0; return sleep(600).then(step); });
+        }
+        return step();
+      });
+    }).catch(function(e){ if (e === 'stop' || e === 'lost') return; if (curTok) return wpost({op: 'abort', code: e === '429' ? 429 : 0}); }).then(function(){ scanning = false; curTok = ''; }, function(){ scanning = false; curTok = ''; });
+  }
+  var lastSig = '', lastRun = 0;
+  function sigNow(){ return localNames().join(','); }
+  var tk0 = tick; tick = function(){ lastRun = Date.now(); lastSig = sigNow(); tk0(); maybeScan(); };
+  // every 5 seconds (a small page-side question that reads files only; the stats sites are asked by the Favorites batch and, for EchoLink, once in 2 minutes), and at once when the node's own links change
+  document.addEventListener('cl-redraw', function(){ if (sigNow() !== lastSig && Date.now() - lastRun > 1500) tick(); });
+  setTimeout(tick, 1500); setInterval(tick, 5000);
+  // when the page comes back from a minimized or background tab, look at once (browsers slow a hidden page's timers down to one a minute)
+  document.addEventListener('visibilitychange', function(){ if (!document.hidden) { busy = false; tick(); } });
+})();
+</script>
+</div>
 <p id="scanmsg"></p><div id="statmsg"><?php echo h($msgIn); ?></div><br>
 <?php if ($temp !== '') echo '<span id="cputemp">' . $temp . '</span>&ensp;|&ensp;' . "\n"; ?>
 <input class="small" type="button" value="Node Stats" id="cl-nstats">
@@ -8015,7 +8772,7 @@ else {
     fetch('?st=1', {cache: 'no-store'}).then(function(r){ return r.json(); }).then(function(d){
       if (d && d.err) state('Error: ' + d.err);
       else if (d && d.wait) state('Waiting for the panel service on the node...');
-      else if (d && d.node) { state('Live'); selfTx = d.tx == 1; window.clLQ = d.lq || null; draw(d); favLinked(Array.isArray(d.lnodes) ? d.lnodes.map(String) : [], Array.isArray(d.links) ? d.links : []); // 1.7.23: the page's finishing touches (hidden Mode column, callsign links, "nodes linked" line, tags) are applied in this same moment, so the rebuilt table never shows for a split second without them (that made the right side jump on every key / un-key)
+      else if (d && d.node) { state('Live'); selfTx = d.tx == 1; window.clLQ = d.lq || null; window.clLinks = Array.isArray(d.links) ? d.links : []; draw(d); favLinked(Array.isArray(d.lnodes) ? d.lnodes.map(String) : [], Array.isArray(d.links) ? d.links : []); // 1.7.23: the page's finishing touches (hidden Mode column, callsign links, "nodes linked" line, tags) are applied in this same moment, so the rebuilt table never shows for a split second without them (that made the right side jump on every key / un-key)
         try { document.dispatchEvent(new Event('cl-redraw')); } catch (e) {} }
       nowLinks = (d && d.node && !d.err && !d.wait) ? (Array.isArray(d.links) ? d.links : []) : null; showMode();
     }).catch(function(){ state('Could not reach the node.'); nowLinks = null; showMode(); }).then(function(){ busy = false; });
@@ -9034,7 +9791,7 @@ function net_update(): array {
     return $o;
 }
 
-$fp = null; $last = 0; $used = 0; $errAt = 0; $elAt = 0; $elM = 0;
+$fp = null; $last = 0; $used = 0; $errAt = 0; $elAt = 0; $elM = 0; $elmAt = 0;
 while (true) {
     $t0 = microtime(true);
     clearstatcache();
@@ -9097,6 +9854,8 @@ while (true) {
         // EchoLink favorites: looked up again every minute, or at once when the list changed
         $fm = (int)@filemtime($FAVS);
         if ($fp && (time() - $elAt >= 60 || $fm !== $elM)) { $elAt = time(); $elM = $fm; put_el_favs($fp, $RUN, $FAVS); }
+        // 1.9.0-test: does this node have EchoLink? (asked of Asterisk now and then: a node without the module answers "No such command"); the page uses it to decide whether EchoLink stations can be put in the Node# box
+        if ($fp && time() - $elmAt >= 600) { $elmAt = time(); try { $er = ami_req($fp, ['Action: Command', 'Command: echolink dbget nodename 0']); if ($er !== false) { $eo = '1'; foreach ($er as $l) if (stripos($l, 'No such command') !== false || stripos($l, 'Unknown command') !== false) $eo = '0'; @file_put_contents($RUN . '/elmod.txt', $eo); @chmod($RUN . '/elmod.txt', 0644); } } catch (Throwable $e) {} }
     }
     // 1.7.1: the half-second wait is cut into tenths, and ends as soon as a button press is waiting (it is then run at once, not up to half a second later)
     $w = 500000 - (int)((microtime(true) - $t0) * 1000000);
