@@ -3,6 +3,15 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-30 (version 1.9.4)
+- **Fixed (wrong name for an EchoLink station behind a hub):** only a number travels over a link, and that number can belong to somebody else, so other nodes could show the wrong person. The hub now sends the callsign the station itself signed in with, and the other nodes show that, in Connected now, Last 24 hours and the who-is-keyed marks. **The hub must run 1.9.4 too.** Behind a hub on an older version a new EchoLink station shows only its number for 30 seconds, then the name that goes with the number, as before.
+- **Fixed (names of new EchoLink visits):** a new visit is never named by its number in the first 30 seconds, a callsign never carries over to the next station under the same number, and two quick visits under one number get two rows in the history. A node that links to a hub where the station is already connected hears the callsign within seconds. A number that a hub has given a callsign for before waits up to 140 seconds for it instead of showing somebody else's name.
+- **Changed (App Users box):** the list is open by itself (Full control). **Edit** and **Close** sit on the title line; the Remove buttons show only after Edit is tapped; the row under the mouse changes shade.
+- **Fixed (address button):** on a page opened by its Tailscale name (Tailscale Serve) the green button opens the node's Tailscale address, because Linux Admin does not open by that name.
+- **Unchanged:** the left-side display code, the saved lists, the packet filter. Older versions understand the new messages and ignore the callsign.
+- **Known limits:** the same number at two hubs at once can make extra history rows; right after updating, a station that is connected already can keep its old name until the hub's next turn (about 2 minutes).
+- **Not proven:** a real EchoLink station on a real node, IPv6 links, real iPhone Safari, Firefox, Android.
+
 ## 2026-12-30 (version 1.9.3)
 - **Added (address button):** in the bottom row of the right side, a green pill with this node's own address sits left of **Restart Asterisk** (same size and shape; Full control only, not on phones). Clicking it opens the node's AllStarLink web page (`https://<address>/`) in a **new tab**. The address is the one the page was reached on.
 - **Fixed (names):** a stray " ." after Jr is gone ("James W Tate Jr"), "DeJesus" and a few similar names keep their capital, and dotted initials (A.B.) are capitalised.

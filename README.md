@@ -226,7 +226,7 @@ curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connec
 ```
 
 Check the download is intact. It should print exactly this:
-`2dc2a7bd9f927ddf90e3c39b7d5ad12257a0d84e625f5d68e24e620025a1b599`
+`6c0fd804f51551837f5412191c047e01dc6139bb08706adc183b813d175a2dd9`
 
 ```
 sha256sum install-connect-lookup.sh
@@ -391,8 +391,8 @@ switch: **Full control: ON** or **Full control: OFF (read-only)**.
 
 Below Favorites there is a box called **App Users**. It shows only callsigns **you** add.
 
-- **Add:** switch to Full control, tap **Add favorite**, type a callsign and tap **Add**. The callsign is checked first (callook.info, HamDB, RadioID); one that does not exist is refused. Remove it the same way (the **Remove** button next to it). In Read-only the box only shows the list.
-- **Names and town:** the Add favorite list shows each person's name and (except on phones) town next to the callsign, looked up once when you add it (older entries get theirs one at a time). A callsign in that list turns orange while that person is on, and tapping it does the same as the orange name above: it puts the number in the Node# box (you press Connect).
+- **Add:** switch to Full control, type a callsign and tap **Add**. The list is open by itself; **Close** hides it, **Open list** brings it back. The callsign is checked first (callook.info, HamDB, RadioID); one that does not exist is refused. To take one off, tap **Edit**, then the **Remove** button next to it. In Read-only the box only shows the list.
+- **Names and town:** the list shows each person's name and (except on phones) town next to the callsign, looked up once when you add it (older entries get theirs one at a time). A callsign in that list turns orange while that person is on, and tapping it does the same as the orange name above: it puts the number in the Node# box (you press Connect).
 - **Orange name:** that person is on an AllStarLink phone or web app, or on EchoLink, right now. Only the exact plain callsign counts (not -L, -R or -P radio nodes). Tap the name and their server number goes into the **Node#** box. **Nothing connects by itself**: you press Connect.
 - **Gray name:** not seen right now. Tap it to see when they were last seen. **(here)** means they are on this node or on a server already linked to it.
 - **How fast:** about a minute for the 2,000 busiest servers, a few minutes for the rest, plus AllStarLink's own delay (their statistics can be up to a minute old). Keep the page open on a computer: the computer does the searching. A phone never searches; the node searches by itself, slower, only when no computer page is open.

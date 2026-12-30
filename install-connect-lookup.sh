@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.9.3"
+VERSION="1.9.4"
 KEYED_FEATURE=yes   # "who is keyed": set to no (and raise VERSION) to take it off every node that installs that version
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
@@ -304,6 +304,54 @@ if [ -d $RUN ] && [ -w $RUN ]; then
   { exec {CL_SFD}<> $RUN/live.wake; } 2>/dev/null || CL_SFD=
 fi
 if [ -z "$CL_SFD" ]; then { exec {CL_SFD}<> <(:); } 2>/dev/null || CL_SFD=; fi
+# 1.9.4: the callsign of an EchoLink station as the hub it is linked to gives it (elown.txt: stations linked to this node; eltold.txt: behind other hubs that run
+# StumpyWare). Asterisk picks an EchoLink number by the caller's internet address, so the number alone can be somebody else's. One line per visit in elcalls.txt, beside
+# the history logs: "time number callsign". Only a callsign heard after the last round in which that number was NOT connected is used: the number may have had
+# another owner before (Asterisk's list can be some 10 seconds late, so one that was heard for the first time just before that round is used as well). "-" instead of a callsign: that station left (told by the two programs above, or seen here), so the callsign before that line is over.
+# rc3: when another callsign follows (or the same one, after its hub said that it had left) and Asterisk's list never showed the gap, a "D" and a "C" are logged: a new visit.
+# elold.txt: the EchoLink numbers that have been connected for 30 seconds: the page may look those up by number.
+declare -A ELSEEN ELCALL ELAT ELOFF ELWAS ELNEW
+ELPRUNE=0
+ELOLD=-
+printf -v ELABS '%(%s)T' -1   # the last round with a real answer of Asterisk, before this one (for a station that is new now: it was not connected then)
+el_calls() {
+  local a n c t f x
+  local -A here=() say=() first=()
+  [ -f $R/live.txt ] || return 0
+  while read -r n; do [[ $n == 3?????? && $n != *[!0-9]* ]] && { here[$n]=1; [ -n "${ELSEEN[$n]}" ] || ELSEEN[$n]=$ELABS; }; done < $R/live.txt
+  for n in "${!ELSEEN[@]}"; do [ -n "${here[$n]}" ] || { [ -z "${ELCALL[$n]}" ] || echo "$now $n -" >> $H/elcalls.txt; [ -z "${ELCALL[$n]}" ] || { ELOFF[$n]=$now; ELWAS[$n]=${ELCALL[$n]}; }; unset "ELSEEN[$n]" "ELCALL[$n]" "ELAT[$n]" "ELNEW[$n]"; } 2>/dev/null; done
+  x=; for n in "${!here[@]}"; do [ -n "${ELNEW[$n]}" ] || ELNEW[$n]=$now; [ $((now - ELNEW[$n])) -ge 30 ] && x+=$n$'\n'; done
+  [ "$x" = "$ELOLD" ] || { ELOLD=$x; printf '%s' "$x" > $R/elold.tmp && mv -f $R/elold.tmp $R/elold.txt; } 2>/dev/null
+  [ "$OKLIVE" = 1 ] && ELABS=$now
+  [ ${#here[@]} -gt 0 ] || return 0
+  for f in $RUN/eltold.txt $RUN/elown.txt; do
+    [ -f $f ] && [ -r $f ] || continue
+    while read -r n c t x; do
+      [ "$c" = - ] && [ -n "${here[$n]}" ] && [ -z "${say[$n]}" ] && say[$n]=-
+      [[ -n ${here[$n]} && $c =~ ^[A-Z0-9]+(/[A-Z0-9]+)?(-[A-Z])?$ && $t =~ ^[1-9][0-9]{8,10}$ ]] || continue
+      [[ $x =~ ^[1-9][0-9]{8,10}$ ]] || x=0
+      { [ $t -gt ${ELSEEN[$n]} ] || [ $x -ge $((ELSEEN[$n] - 12)) ]; } && [ $((now - t)) -lt 1200 ] || continue
+      say[$n]=$c; first[$n]=$x
+    done < $f
+  done
+  for n in "${!say[@]}"; do
+    if [ "${say[$n]}" = - ]; then [ -z "${ELCALL[$n]}" ] || { echo "$now $n -" >> $H/elcalls.txt; ELOFF[$n]=$now; ELWAS[$n]=-; } 2>/dev/null; unset "ELCALL[$n]" "ELAT[$n]"; continue; fi
+    [ -z "${ELOFF[$n]}" ] && [ -n "${ELCALL[$n]}" ] && [ "${ELCALL[$n]}" != "${say[$n]}" ] && { ELOFF[$n]=$((now - 1)); ELWAS[$n]=-; }
+    if [ -n "${ELOFF[$n]}" ]; then
+      if [ "${ELWAS[$n]}" != "${say[$n]}" ]; then
+        read -r a f c < <(grep -h " [CD] @NODE@ $n\$" $(ls $H/20??-??-??.log 2>/dev/null | tail -n 3) /dev/null 2>/dev/null | tail -n 1)
+        x=${first[$n]}; [ $x -ge ${ELOFF[$n]} ] && [ $x -lt $now ] || x=$((now - 1))
+        [[ $c == C* ]] && [ "$a" -lt "${ELOFF[$n]}" ] && printf '%s %(%F_%T)T %s @NODE@ %s\n' "$x" "$x" D "$n" "$x" "$x" C "$n" >> $H/$(date +%F).log
+      fi
+      unset "ELOFF[$n]" "ELWAS[$n]"
+    fi
+    [ "${ELCALL[$n]}" = "${say[$n]}" ] && [ $((now - ELAT[$n])) -lt 86400 ] && continue   # noted again once a day: old lines are dropped after 3 days, and a station can stay for weeks
+    echo "$now $n ${say[$n]}" >> $H/elcalls.txt 2>/dev/null && { ELCALL[$n]=${say[$n]}; ELAT[$n]=$now; LASTN=0; }   # LASTN=0: its name and town are looked up right away
+  done
+  if [ $((now - ELPRUNE)) -ge 3600 ]; then ELPRUNE=$now
+    [ -s $H/elcalls.txt ] && awk -v c=$((now - 259200)) '$1 >= c' $H/elcalls.txt > $H/elcalls.tmp 2>/dev/null && mv -f $H/elcalls.tmp $H/elcalls.txt; fi
+  return 0
+}
 cl_nap() {
   local s
   if [ -n "$CL_SFD" ]; then
@@ -508,6 +556,7 @@ while true; do
   if [ $((now - LASTP)) -ge 3600 ] && [ -f $D/direct-starts.txt ]; then LASTP=$now; awk -v c=$((now - 259200)) '$2 >= c' $D/direct-starts.txt > $D/direct-starts.tmp && mv -f $D/direct-starts.tmp $D/direct-starts.txt; fi
   if [ $((now - LASTN)) -ge 60 ]; then LASTN=$now; /usr/bin/flock -n $D/names.lock /etc/asterisk/custom/names.sh >/dev/null 2>&1 & fi
   track
+  el_calls
   if [ "${NEWC:-0}" = 1 ]; then NEWC=0; LASTSCAN=0; LAST=0; /usr/bin/flock $D/names.lock /etc/asterisk/custom/names.sh >/dev/null 2>&1 & fi
   if [ "${SCANUNTIL:-0}" -gt "$now" ]; then IVL=15; else IVL=120; fi
   if [ $((now - LASTSCAN)) -ge $IVL ]; then LASTSCAN=$now; /usr/bin/php /etc/asterisk/custom/topology.php @NODE@ >/dev/null 2>&1 & fi
@@ -810,6 +859,9 @@ FAVN=$(grep -oE 'ilink [0-9]+ [0-9]{3,7}' "$FF" 2>/dev/null | awk '{print $3}' |
 # rc3: the callsign written in a favorite's label ("KD4PBH-R 3530247"): used only where no other source gives the node's callsign (node|CALL)
 FAVL=$(awk -F'"' '/^label\[\]/ {lab=$2} /^cmd\[\]/ { if (match($0, /ilink [0-9]+ [0-9][0-9][0-9]+/)) { split(substr($0, RSTART, RLENGTH), a, " "); print a[3] "|" lab } }' "$FF" 2>/dev/null | while IFS='|' read -r fn fl; do fl=${fl^^}; [[ $fl =~ ([A-Z0-9]{1,3}[0-9][A-Z]{1,4}) ]] && echo "$fn|${BASH_REMATCH[1]}"; done)
 BASEN=$( { cat $L; cat $H/$(date +%F).log $H/$(date -d yesterday +%F).log 2>/dev/null | awk '{print $5}'; } | sort -u )
+# 1.9.4: the callsigns hubs gave for their EchoLink stations (elcalls.txt) get a name and town as well
+ELC=$(awk -v c=$(($(date +%s) - 172800)) '$1 >= c {print $3}' $H/elcalls.txt 2>/dev/null | grep -E '^[A-Z0-9/-]{3,16}$' | sort -u | head -n 60)
+[ -n "$ELC" ] && BASEN=$(printf '%s\n%s\n' "$ELC" "$BASEN")
 FAVONLY=$(printf '%s\n' "$FAVN" | grep -vxF -f <(printf '%s\n' "$BASEN") 2>/dev/null)
 FK=0
 for n in $( { printf '%s\n' "$BASEN"; printf '%s\n' "$FAVONLY"; } | awk 'NF && !s[$0]++' ); do
@@ -1537,7 +1589,10 @@ phone, web) is transmitting into this node, it sends "K <asker> <that station> 1
 
 It only believes packets that belong to one of this node's own link calls (address, port and call number).
 The box at the top of the page is the switch: when it is off (or the page no longer has the box, after going back to
-an older version), nothing is read, asked or answered. It asks only while somebody has the page open.
+an older version), nothing is asked or answered. It asks only while somebody has the page open.
+1.9.4: a hub sends the callsign of each EchoLink station linked to it along with the number ("K * 3123456 0 0 W1ABC").
+That is kept in /run/connect-lookup/eltold.txt (number, callsign, when) and the page shows it instead of looking the
+number up. This works with the box off too: then the kernel hands over text messages only, no sound packets.
 It never records sound.
 
 It also believes a station that says so itself, unasked: "K * <station> <1|0> 0".
@@ -1600,6 +1655,8 @@ BIGGROUP = 8     # more stations than this behind a link: those that have the pa
 WATCHING = 900   # ... this often: "K? 1 <we> 0 0", a question to nobody (no node has the number 1). Nodes pass it on to all, none answers
 STUCK = 45       # "keyed" for this much longer than the link has been talking = a stuck node, not the talker
 ECHOLINK = r"3\d{6}"
+ECHOCALL = r"(?=[A-Z0-9]*[A-Z])(?=[A-Z0-9]*[0-9])[A-Z0-9]{3,9}(?:/[A-Z0-9]{1,4})?(?:-[A-Z])?"
+TOLD = "eltold.txt"
 NOAPP = r"3\d{6}|(?=[A-Z0-9-]*[A-Z])[A-Z0-9]{3,8}(-[PW])?"     # EchoLink numbers and phone / web names: they never answer
 
 
@@ -1881,6 +1938,111 @@ def udp_of(d):
     return src, sp, dp, d[start + 8:]
 
 
+def kernel_filter(sock, code):
+    buf = ctypes.create_string_buffer(b"".join(struct.pack("HBBI", *c) for c in code))
+    sock.setsockopt(socket.SOL_SOCKET, 26, struct.pack("HL", len(code), ctypes.addressof(buf)))      # SO_ATTACH_FILTER
+
+
+def text_only(sock):
+    """Box off: have the kernel hand over arriving IAX2 text messages only (full frame, type 7), nothing else."""
+    kernel_filter(sock, [
+        (0x20, 0, 0, 0xFFFFF004),   # 0 packet type
+        (0x15, 16, 0, 4),           # 1 one we are sending: drop
+        (0x30, 0, 0, 0),            # 2 first byte
+        (0x54, 0, 0, 0xF0),         # 3 its version half
+        (0x15, 0, 7, 0x40),         # 4 IPv4? else 12
+        (0x30, 0, 0, 9),            # 5 protocol
+        (0x15, 0, 11, 17),          # 6 UDP, else drop
+        (0xB1, 0, 0, 0),            # 7 X = length of the IPv4 header
+        (0x50, 0, 0, 8),            # 8 first byte of the message
+        (0x45, 0, 8, 0x80),         # 9 a full frame, else drop
+        (0x50, 0, 0, 18),           # 10 its type
+        (0x05, 0, 0, 5),            # 11 go to 17
+        (0x15, 0, 5, 0x60),         # 12 IPv6? else drop
+        (0x30, 0, 0, 6),            # 13 next header
+        (0x15, 0, 3, 17),           # 14 UDP, else drop
+        (0x30, 0, 0, 58),           # 15 type (IPv6 header is always 40 long)
+        (0x05, 0, 0, 0),            # 16
+        (0x15, 1, 0, 7),            # 17 text: keep
+        (0x06, 0, 0, 0),            # 18 drop
+        (0x06, 0, 0, 0x40000)])     # 19 keep
+
+
+def echo_word(f):
+    """(number, callsign) when a hub's message carries the callsign of an EchoLink station, else None."""
+    if len(f) >= 6 and f[0] == "K" and f[1] == "*" and f[3] in ("0", "1") and f[4] == "0" and re.fullmatch(ECHOLINK, f[2]) and (re.fullmatch(ECHOCALL, f[5]) or f[3] + f[5] == "0-"):
+        return f[2], f[5]
+    return None
+
+
+class Told:
+    """What the hubs say EchoLink stations are called: number -> (callsign, when, link). Kept in RAM for the page."""
+
+    def __init__(self):
+        self.calls, self.kept_at, self.looked_at = {}, -999.0, -999.0
+        self.early = {}             # number -> (callsign, link, when): heard before the station was in Asterisk's lists
+
+    def hear(self, number, call, link):
+        """Believed only from the link that station is behind (and never about one linked to this node itself)."""
+        old = self.calls.get(number)
+        if call == "-":             # the hub: it left
+            self.early.pop(number, None)
+            if old and old[0] != "-" and old[2] == link:
+                self.over([number])
+            return True
+        if not here(number, link):
+            if number in self.early or len(self.early) < 100:
+                self.early[number] = (call, link, time.monotonic())
+            return False
+        self.early.pop(number, None)
+        if not old or old[0] != call:
+            log("EchoLink", number, "is", call, "says the hub, via", link)
+        self.calls[number] = (call, time.time(), link, old[3] if old and old[0] == call else time.time())
+        now = time.monotonic()
+        if (not old or old[0] != call) or now - self.kept_at >= 15 or time.time() - old[1] > 30:
+            self.keep(now)
+        if not old or old[0] != call:
+            wake()
+        return True
+
+    def left(self, now):
+        """Stations that are no longer behind their link (it dropped, say): their callsign is over as well.
+        And those whose callsign came too early: used as soon as they are there, forgotten after two minutes."""
+        if now - self.looked_at < 0.2 or not (self.calls or self.early):
+            return
+        self.looked_at = now
+        for n, (call, link, at) in list(self.early.items()):
+            if now - at > 130:
+                del self.early[n]
+            elif here(n, link):
+                self.hear(n, call, link)
+        txt = links_now()
+        out = [n for n, v in self.calls.items() if v[0] != "-" and n not in behind(txt, v[2]) and not here(n, v[2])] if txt else []
+        if out:
+            self.over(out)
+
+    def over(self, numbers):
+        """That callsign is over ("-"), whoever comes back under that number. live.sh is woken, so the page knows at once."""
+        for n in numbers:
+            self.calls[n] = ("-", time.time(), self.calls[n][2], 0)
+        self.keep(time.monotonic())
+        wake()
+
+    def keep(self, now):
+        self.calls = {n: v for n, v in self.calls.items() if time.time() - v[1] < 3600}
+        while len(self.calls) > 300:
+            del self.calls[min(self.calls, key=lambda n: self.calls[n][1])]
+        self.kept_at = now
+        put(TOLD, "".join("%s %s %d %d\n" % (n, v[0], v[1], v[3]) for n, v in sorted(self.calls.items())))
+
+
+def text_words(p):
+    """The words of an IAX2 text message that starts with K, else None."""
+    if len(p) < 14 or not p[0] & 0x80 or p[10] != 7 or p[12:14] not in (b"K ", b"K?"):
+        return None
+    return p[12:].split(b"\0")[0].decode("ascii", "replace").split()
+
+
 def udp_only(sock):
     """Have the kernel hand over arriving UDP packets only: not our own, not the rest of the node's traffic."""
     code = [(0x20, 0, 0, 0xFFFFF004),   # packet type
@@ -1895,8 +2057,7 @@ def udp_only(sock):
             (0x15, 0, 1, 17),
             (0x06, 0, 0, 0x40000),      # keep
             (0x06, 0, 0, 0)]            # drop
-    buf = ctypes.create_string_buffer(b"".join(struct.pack("HBBI", *c) for c in code))
-    sock.setsockopt(socket.SOL_SOCKET, 26, struct.pack("HL", len(code), ctypes.addressof(buf)))      # SO_ATTACH_FILTER
+    kernel_filter(sock, code)
 
 
 def audio_event(p):
@@ -1960,6 +2121,35 @@ def links_now():
             return f.read()
     except OSError:
         return ""
+
+
+def here(number, link):
+    """Is that EchoLink station behind that link? RPT_LINKS (links.txt) is only renewed when something happens on the node, so on
+    a quiet one a new station can be missing in it. The list live.sh reads every 3 seconds has it: good enough when the station is
+    in no other place, because the word about it came in over this link."""
+    txt = links_now()
+    if number in behind(txt, link):
+        return True
+    ln = txt.split("\n")
+    if len(ln) < 2 or link not in ln[1].split(",") or number in ln[1].split(",") or number in [t[1:] for t in ln[0].split(",")[1:]]:
+        return False
+    try:
+        if time.time() - os.stat(RUN + "/live.txt").st_mtime > 15:
+            return False
+        with open(RUN + "/live.txt") as f:
+            return number in f.read().split()
+    except OSError:
+        return False
+
+
+def wake():
+    """live.sh looks at once instead of within 3 seconds."""
+    try:
+        fd = os.open(RUN + "/live.wake", os.O_WRONLY | os.O_NONBLOCK)
+        os.write(fd, b"\n")
+        os.close(fd)
+    except OSError:
+        pass
 
 
 def probable(stations, link, answered):
@@ -2120,13 +2310,16 @@ def new_over(st, now):
 def main():
     sock = socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(0x0003))
     sock.settimeout(0.2)
+    filtered = True                   # does the kernel take this program's filters? (without them: no reading while the box is off)
     to_now = 0.2                      # the wait of one recvfrom; follows the link state below (1.7.39: it used to be set only right after links.clear(), so it was always 0.2)
     try:
         udp_only(sock)
     except OSError as e:
         log("no packet filter:", e)
+        filtered = False
     ami = Ami()
     lines = Lines()
+    echo = Told()
     names = {}                      # station -> (when it last said "keyed", the link it is behind)
     spoke = {}                      # EchoLink, phone or web station -> (when its own node last announced it, link): it is never guessed
     maybe = {}                      # EchoLink station -> (when it was last the only one left, link)
@@ -2159,7 +2352,7 @@ def main():
     last_look = last_ask = last_write = 0.0
     shown = None
     said = set()
-    on = None
+    on = were = None
     log("watching", OWN)
 
     def tell(station, keyed, link):
@@ -2180,6 +2373,7 @@ def main():
         looked = now - last_look >= (0.02 if links else 0.2)
         if looked:
             last_look = now
+            echo.left(now)
             want = 0.05 if links else 0.2      # a short wait while there are links to watch, the long one while there are none
             if want != to_now:
                 sock.settimeout(want)
@@ -2195,6 +2389,12 @@ def main():
                 lines.set({})
                 chans_at, shown = 0.0, None
                 write([])
+                if filtered:
+                    try:
+                        (udp_only if on else text_only)(sock)
+                    except OSError as e:
+                        log("no packet filter:", e)
+                        filtered = False
                 if on:                                  # throw away what piled up while off
                     sock.settimeout(0.0)
                     try:
@@ -2205,7 +2405,24 @@ def main():
                     sock.settimeout(0.2)
                     to_now = 0.2
         if not on:
-            time.sleep(0.5)
+            if not filtered or not page_has_box():
+                time.sleep(0.5)
+                continue
+            # box off: only the callsigns hubs send for their EchoLink stations are read (see the top)
+            near = links_now().split("\n")[1:2]     # our direct links; looked up every 30 seconds, and at once (and 2 seconds later) when they changed
+            if now - chans_at >= 30 or near != were:
+                chans_at, were = now if near == were else now - 28, near
+                lines.set(link_chans() if near and near[0].strip() else {})
+            sock.settimeout(0.5)
+            to_now = 0.5
+            try:
+                u = udp_of(sock.recvfrom(4096)[0])
+            except OSError:
+                continue
+            link = lines.of(u[0], u[1], u[3]) if u else None
+            w = echo_word(text_words(u[3]) or []) if link else None
+            if w:
+                echo.hear(w[0], w[1], link)
             continue
         if looked:
             cur = talking_links() | {n for n, t in heard.items() if now - t < 1.0}
@@ -2467,10 +2684,8 @@ def main():
                     last_look = 0.0                  # start of an over: ask right now
             continue
         # full IAX2 text frames only
-        if len(p) < 14 or not p[0] & 0x80 or p[10] != 7 or p[12:14] not in (b"K ", b"K?"):
-            continue
-        f = p[12:].split(b"\0")[0].decode("ascii", "replace").split()
-        if len(f) < 5:
+        f = text_words(p)
+        if not f or len(f) < 5:
             continue
         now = time.monotonic()
         key = (link, p[4:9])           # time stamp and number sent: the same on a resend (the "received" count after them can move on)
@@ -2514,6 +2729,11 @@ def main():
             continue
         if f[0] == "K" and f[1] == "*" and f[3] in ("0", "1") and re.fullmatch(NOAPP + r"|\d{4,7}", f[2]) and f[2] != OWN:
             station, st = f[2], links.get(link)
+            w = echo_word(f)
+            if w:
+                echo.hear(w[0], w[1], link)
+                if f[3] == "0" and station not in names and station not in told and not own_word.get(station):
+                    continue        # only its callsign: it was not talking
             crowd.append(now)
             if f[3] == "1":
                 put("others.txt", "1 %.2f" % time.time())       # our own announcer waits while another station is announced
@@ -2667,6 +2887,10 @@ emit_announce() { cat <<'CL_EOF_ANN'
 Sends the app_rpt text  K * <station> <1|0> 0  over each link (AMI SendText: nothing is spoken, nothing is put on
 the air). AllStar nodes pass it along and ignore it; only StumpyWare reads it.
 <station> is this node (its own receiver) or an EchoLink / phone / web station transmitting into this node.
+1.9.4: for an EchoLink station the message ends with the callsign that station itself signed in with, as Asterisk has it:
+K * 3123456 <1|0> 0 W1ABC. The number alone can belong to somebody else: Asterisk picks it by the caller's internet
+address. The same words are also sent, quietly, when an EchoLink station connects and every two minutes after that, so
+the other pages can show the right callsign although nobody talks. Older versions ignore the extra word.
 Runs as the asterisk user: python3 -I stumpy-announce.py <our node>
 """
 import os
@@ -2692,7 +2916,11 @@ OTHERS = "/run/connect-lookup/others.txt"   # was the last word we heard from an
 SPOKEN = "/run/connect-lookup/spoken.txt"   # links whose hub has just said for us that we talk: no need to say it there too
 HUBHANG = 0.25      # a hub says "stopped" when that station has been quiet this long
 GAP = 1.0           # never two messages about that station closer than this
+ECHOTELL = 120.0    # the callsign of each EchoLink station linked here is said again this often (and twice just after it connected)
+ECHOFILE = "/run/connect-lookup/elown.txt"  # ... and kept here for this node's own page: number, callsign, when
+LIVEFILE = "/run/connect-lookup/live.txt"   # all linked nodes, near and far (live.sh, every 3 seconds)
 CAP = 3             # never more than this many messages a second from this node, all stations together
+ECHOCALL = r"(?=[A-Z0-9]*[A-Z])(?=[A-Z0-9]*[0-9])[A-Z0-9]{3,9}(?:/[A-Z0-9]{1,4})?(?:-[A-Z])?"
 NOAPP = r"3\d{6}|(?=[A-Z0-9-]*[A-Z])[A-Z0-9]{3,8}(-[PW])?"
 
 
@@ -2820,6 +3048,114 @@ def logged_in(s):
     raise OSError("no answer to the login")     # Asterisk is still starting, or went away: tried again soon
 
 
+def echo_calls(text):
+    """{link name: the callsign that station signed in with}, from "echolink show nodes" (number, callsign, address, name).
+    Two stations under one number: which is which cannot be told, so neither is named."""
+    got, two = {}, set()
+    for line in text.splitlines():
+        m = re.match(r"\s*(\d{1,6})\s+(\S+)\s+\d{1,3}(?:\.\d{1,3}){3}(?:\s|$)", line)
+        if not m:
+            continue
+        n, c = "3%06d" % int(m.group(1)), m.group(2).upper()
+        if not re.fullmatch(ECHOCALL, c):
+            continue
+        if got.get(n, c) != c:
+            two.add(n)
+        got[n] = c
+    return {n: c for n, c in got.items() if n not in two}
+
+
+class Echo:
+    """The callsigns of the EchoLink stations linked to this node, and when to tell the others."""
+
+    def __init__(self):
+        self.calls = {}             # link name -> callsign
+        self.next = {}              # link name -> when it is said next
+        self.times = {}             # link name -> how often it was said
+        self.look_at = 0.0
+        self.said_at = -9.0
+        self.left = {}              # link name -> when it left ("-" in the file: the callsign it had is over)
+        self.since = {}             # link name -> since when its callsign is known
+        self.bye = {}               # stations that left -> when to tell the others (again) that this callsign is over
+        self.bye_at = -9.0
+        self.kept = None
+        self.kept_at = -999.0
+        self.nodes = None           # every node linked, near and far (from live.sh) -> when it was seen in that list last
+        self.nodes_at = self.came_at = -99.0
+        self.came = 0               # so many more rounds of all callsigns are owed to a node that is new in that list
+
+    def news(self, now):
+        """A node that has just been linked, here or further back, has not heard the callsigns of the EchoLink stations that
+        were here before it: all are said about 1 and 11 seconds later. For all that come within 20 seconds together, still
+        one a second at most. True when a round starts (the list of links is read again then)."""
+        if now - self.nodes_at >= 1:
+            self.nodes_at = now
+            try:
+                with open(LIVEFILE) as f:
+                    nodes = set(re.findall(r"^(?!3\d{6}$)\d{4,7}$", f.read(), re.M))
+            except (OSError, ValueError):
+                nodes = None
+            if nodes is not None:
+                if self.nodes is not None and any(now - self.nodes.get(n, -9.0) > 2.5 for n in nodes):
+                    self.came = 2
+                self.nodes = {**{n: t for n, t in (self.nodes or {}).items() if now - t < 9}, **dict.fromkeys(nodes, now)}
+        if not self.came or now - self.came_at < (10 if self.came == 1 else 20):
+            return False
+        self.came, self.came_at = self.came - 1, now
+        for n in self.calls:
+            self.next[n] = min(self.next[n], now + 1)
+        return bool(self.calls)
+
+    def look(self, linked, now, gone=()):
+        """Which are linked, and what are they called? Asked when one connected, and once a minute. gone: those that left
+        since the last look, also when that number is linked again already: it can be somebody else now."""
+        for n in [n for n in self.next if n not in linked or n in gone]:
+            del self.next[n], self.times[n]
+            if self.calls.pop(n, None):
+                self.bye[n] = [now, now + 1, now + 5]
+            self.left[n] = now
+        new = [n for n in linked if n not in self.next]
+        for n in new:
+            self.next[n], self.times[n] = now + 1 + random.random(), 0
+        if new:
+            self.look_at = min(self.look_at, now + 0.5)
+        if linked and now >= self.look_at:
+            self.look_at = now + (3 if any(n not in self.calls for n in linked) and min(self.times.values()) < 3 else 60)
+            calls = echo_calls(cli("echolink show nodes"))
+            for n in linked:
+                if n in calls and calls[n] != self.calls.get(n):
+                    self.calls[n], self.since[n] = calls[n], int(time.time())
+                    self.next[n], self.times[n] = min(self.next[n], now + random.random()), 0
+                    log("EchoLink", n, "is", calls[n])
+        self.left = {n: t for n, t in self.left.items() if now - t < 600 and n not in self.calls}
+        text = "".join("%s %s\n" % (n, self.calls.get(n, "-")) for n in sorted({**self.left, **self.calls}))
+        if text != self.kept or self.calls and now - self.kept_at >= 60:
+            self.kept, self.kept_at = text, now
+            try:
+                with open(ECHOFILE + ".tmp", "w") as f:
+                    f.write("".join("%s %d %d\n" % (line, time.time(), self.since.get(line.split()[0], 0)) for line in text.splitlines()))
+                os.replace(ECHOFILE + ".tmp", ECHOFILE)
+            except OSError:
+                pass
+
+    def due(self, now, busy):
+        """The one station whose callsign is said now, or None: never two in the same second, and never while somebody
+        keys or unkeys (busy). With many stations each one is said less often, so it stays a trickle."""
+        if busy or now - self.said_at < 1.0:
+            return None
+        for n, t in sorted(self.next.items(), key=lambda x: x[1]):
+            if t > now:
+                return None
+            self.times[n] += 1
+            if n not in self.calls:
+                self.next[n] = now + (3 if self.times[n] < 5 else 60)
+                continue
+            self.next[n] = now + (20 if self.times[n] < 2 else max(ECHOTELL, 6.0 * len(self.next)) * (0.9 + random.random() * 0.2))
+            self.said_at = now
+            return n
+        return None
+
+
 class Talkers:
     """Who is talking into this node right now: {station: when we last said so}."""
 
@@ -2847,6 +3183,8 @@ class Talkers:
         self.direct = {}            # directly linked station -> is it talking to us?
         self.leaf = set()           # directly linked stations with nothing behind them: when they key, it is their own voice
         self.linked = set()         # ... which of them we said are talking
+        self.echo = set()           # EchoLink stations linked directly to this node
+        self.gone = set()           # ... those that left since the callsigns were looked at last
         self.crowd = set()          # stations that key(ed) while others talk, in a big group
         self.free = {}
         self.first = {}            # when the wait of a station that keyed ends (a choppy signal does not start it again)
@@ -2874,6 +3212,8 @@ class Talkers:
             names = e.get("EventValue", "").split(",")[1:]
             self.direct = {t[:-2]: t[-1:] == "K" for t in names if re.fullmatch(r"\d{4,7}", t[:-2]) and not re.fullmatch(NOAPP, t[:-2]) and t[-2:-1] == "T"}
             self.leaves()
+            before, self.echo = self.echo, {t[:-2] for t in names if re.fullmatch(r"3\d{6}", t[:-2])}
+            self.gone |= before - self.echo
             if self.busy:
                 self.busy_at = time.monotonic()
             self.busy = any(t.endswith("K") and not re.fullmatch(NOAPP, t[:-2]) for t in names)
@@ -3060,7 +3400,15 @@ def switched_off():
 
 
 def main():
-    talk = Talkers()
+    talk, echo = Talkers(), Echo()
+
+    def word(station, keyed):
+        """The message; an EchoLink station's callsign goes with its number."""
+        known = station in echo.calls and station not in talk.gone
+        if known:
+            echo.bye.pop(station, None)         # it is back and has a callsign again: that says it all
+        return "K * %s %d 0%s" % (station, keyed, " " + echo.calls[station] if known else "")
+
     while True:
         s = None
         try:
@@ -3108,8 +3456,8 @@ def main():
                         if (node not in hubs or node in told) if keyed else (hub or node in told):
                             told.add(node)
                             count += 1
-                            s.sendall(("Action: SendText\r\nChannel: %s\r\nMessage: K * %s %d 0\r\n\r\n"
-                                       % (chan, station, keyed)).encode())
+                            s.sendall(("Action: SendText\r\nChannel: %s\r\nMessage: %s\r\n\r\n"
+                                       % (chan, word(station, keyed))).encode())
                     if not keyed:
                         talk.told.pop(station, None)
                     log("told", count, "links:", station, "talking" if keyed else "stopped")
@@ -3120,8 +3468,35 @@ def main():
                             for station in talk.on:
                                 if node != station:
                                     talk.told.setdefault(station, set()).add(node)
-                                    s.sendall(("Action: SendText\r\nChannel: %s\r\nMessage: K * %s 1 0\r\n\r\n"
-                                               % (chan, station)).encode())
+                                    s.sendall(("Action: SendText\r\nChannel: %s\r\nMessage: %s\r\n\r\n"
+                                               % (chan, word(station, 1))).encode())
+                # 1.9.4: the callsigns of the EchoLink stations linked here (see the top)
+                if page_has_box():
+                    echo.look(talk.echo, now, talk.gone)
+                    talk.gone = set()
+                    if echo.news(now):
+                        chans_at = 0.0
+                    n = min(echo.bye, key=echo.bye.get) if echo.bye and now - echo.bye_at >= 0.5 else None
+                    if n and echo.bye[n][0] <= now:     # one left: said at once, so nobody shows its callsign for the next one
+                        echo.bye_at = now
+                        del echo.bye[n][0]
+                        if not echo.bye[n]:
+                            del echo.bye[n]
+                        for node, chan in chans:
+                            s.sendall(("Action: SendText\r\nChannel: %s\r\nMessage: K * %s 0 0 -\r\n\r\n" % (chan, n)).encode())
+                        try:                                        # and this node's own live.sh looks at once
+                            fd = os.open("/run/connect-lookup/live.wake", os.O_WRONLY | os.O_NONBLOCK)
+                            os.write(fd, b"\n")
+                            os.close(fd)
+                        except OSError:
+                            pass
+                    n = echo.due(now, bool(news or talk.wait or talk.others - set(talk.on) and not switched_off()))
+                    if n:
+                        if not news and now - chans_at >= 5:
+                            chans, chans_at = links(), now
+                        for node, chan in chans:
+                            s.sendall(("Action: SendText\r\nChannel: %s\r\nMessage: %s\r\n\r\n"
+                                       % (chan, word(n, 1 if n in talk.on else 0))).encode())
         except OSError as e:
             log("lost AMI:", e)
             time.sleep(5)
@@ -3402,6 +3777,8 @@ CapabilityBoundingSet=
 ProtectHome=true
 PrivateTmp=true
 ProtectSystem=strict
+ReadWritePaths=-/run/connect-lookup
+ExecStartPre=-+/usr/bin/systemd-tmpfiles --create /etc/tmpfiles.d/connect-lookup.conf
 ExecStart=/usr/bin/python3 -I -u /etc/asterisk/custom/announce.py @NODE@
 Restart=always
 RestartSec=5
@@ -3886,9 +4263,21 @@ function own_groups($cur) {
     foreach ($res as $n => $d) { if (!isset($live[(string)$n])) unset($res[$n]); }
     return $res;
 }
+// 1.9.4: the callsign the hub gave for an EchoLink station (elcalls.txt, written by live.sh: time, number, callsign), for one visit. It wins over looking the number up:
+// Asterisk picks that number by the caller's internet address, so it can belong to somebody else.
+function el_told() { $f = hist_dir() . '/elcalls.txt'; if (!is_readable($f) && is_readable(HISTDIR . '/elcalls.txt')) $f = HISTDIR . '/elcalls.txt'; $o = []; if (is_readable($f)) foreach (file($f, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $l) if (preg_match('~^([0-9]{9,11}) (3[0-9]{6}) (-|[A-Z0-9]{3,9}(?:/[A-Z0-9]{1,4})?(?:-[A-Z])?)$~', $l, $m)) $o[$m[2]][] = [(int)$m[1], $m[3] === '-' ? '' : $m[3]]; return $o; }
+// rc3: a visit that has just begun (or was over within 10 seconds) and has no callsign yet: the number alone could name somebody else, so it is not looked up yet
+// ($k: a hub has given a callsign for this number in the last 3 days, so it will do so again, at the latest at its next turn after about 2 minutes)
+function el_new($s, $k = false) { static $o = null; if (($s['start'] ?? null) !== null) return ($s['end'] ?? time()) - $s['start'] < ($k ? 140 : ($s['end'] === null ? 30 : 10));
+    if ($s['end'] !== null) return false; if ($o === null) { $f = sfile('elold.txt'); $o = is_readable($f) ? array_flip(file($f, FILE_IGNORE_NEW_LINES)) : false; } return $o !== false && !isset($o[(string)$s['node']]); }
+// rc2: "-" in elcalls.txt = that callsign is over. It still names a visit that ended with it; in a visit that goes on, nobody is named until the new
+// callsign is there: then '-' is given back, and the page shows the number alone.
+function el_call_of($told, $s) { $b = ''; $g = 0; foreach ($told[(string)$s['node']] ?? [] as $t) if ($t[0] >= ($s['start'] ?? ($s['end'] ?? time()) - 86400) && $t[0] <= ($s['end'] ?? time() + 5)) { if ($t[1] === '') $g = $t[0]; elseif ($s['end'] !== null && (int)$t[0] === (int)$s['end']) { if ($b === '') $g = $t[0]; } else { $b = $t[1]; $g = 0; } }   // a callsign noted in the very second this visit ended is the next visit's
+    if (!$g) return $b === '' && preg_match('/^3[0-9]{6}$/', (string)$s['node']) && el_new($s, !empty(array_filter($told[(string)$s['node']] ?? [], static fn($t) => $t[1] !== ''))) ? '-' : $b;
+    return $s['end'] !== null && $s['end'] - $g <= 30 && $b !== '' ? $b : '-'; }
 function add_via($r) {
     $vm = via_map();
-    $em = ei_map();
+    $em = ei_map(); $et = el_told();
     $hs = []; $sf = LOGDIR . "/direct-starts.txt"; if (is_readable($sf)) foreach (file($sf, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $hl) { $hp = preg_split("/[[:space:]]+/", trim($hl)); if (count($hp) >= 2) $hs[$hp[0]][] = (int)$hp[1]; }
     $ds = [];
     $df = sfile('direct.txt');
@@ -3906,7 +4295,10 @@ function add_via($r) {
         if ($s['start'] === null && $s['end'] === null && isset($ds[$n])) $r['sessions'][$k]['start'] = $ds[$n];
         if ($s["start"] === null && $s["end"] !== null && !empty($hs[$n])) { $c = array_filter($hs[$n], fn($t) => $t <= $s["end"]); if ($c) $r["sessions"][$k]["start"] = max($c); }
         $e = $em[$n] ?? null;
-        if ($e && $s['call'] === '') {
+        $tc = isset($et[$n]) || preg_match('/^3[0-9]{6}$/', $n) ? el_call_of($et, $r['sessions'][$k]) : '';
+        if ($tc === '-') foreach (['call', 'loc', 'desc', 'name'] as $x) { if (isset($s[$x])) $r['sessions'][$k][$x] = ''; }
+        elseif ($tc !== '') { if ($s['call'] !== $tc) $r['sessions'][$k]['loc'] = ''; $r['sessions'][$k]['call'] = $tc; }
+        elseif ($e && $s['call'] === '') {
             $r['sessions'][$k]['call'] = $e['callsign'];
             if (($s['loc'] ?? '') === '') $r['sessions'][$k]['loc'] = clean_loc($e['location'] ?? '');
         }
@@ -4424,6 +4816,7 @@ function view_mark() {
     sort($fs);
     $m = [$hd];
     foreach (array_slice($fs, -3) as $f) $m[] = $f . '=' . fmark($f);
+    $m[] = fmark($hd . '/elcalls.txt');
     foreach (['live.txt', 'monitor.txt', 'direct.txt', 'links.txt'] as $n) { $m[] = fmark(RUNDIR . '/' . $n); $m[] = fmark(LOGDIR . '/' . $n); }
     foreach ([LOGDIR . '/topology.json', ASTDB, LOGDIR . '/direct-starts.txt', LOGDIR . '/elnames.txt', LOGDIR . '/aslnames.txt', LOGDIR . '/people.txt', LOGDIR . '/peopleloc.txt',
               '/var/www/html/connect-lookup/names.txt', '/var/www/html/connect-lookup/people.txt'] as $f) $m[] = fmark($f);
@@ -8568,13 +8961,18 @@ else {
 #cl-cf table.cl-cft{table-layout:fixed}#cl-cf .cl-cft th:nth-child(1){width:7.5em}#cl-cf .cl-cft td.st{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#cl-cf .cl-cft td.ts{width:13em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#cl-cf .cl-cft th:last-child:not(.cl-hts),#cl-cf .cl-cft td:last-child:not(.ts){width:5.5em}@media (max-width:440px){#cl-cf .cl-cft td.ts,#cl-cf .cl-cft th.cl-hts{display:none}}#cl-cf a.cl-ela{color:inherit;text-decoration:underline dotted;cursor:pointer}#cl-cf .on{color:var(--cl-gt,#35d07f);font-weight:700}#cl-cf .off{color:#8a97a8}#cl-cf .ls{color:#f2c94c;font-size:12px}
 #cl-cf form{display:inline;margin:0}#cl-cf .cl-add{margin:6px 0}
 #cl-cf{max-width:min(100%,calc(100vw - 16px));box-sizing:border-box;overflow:hidden}#cl-cf input[type=text]{width:9em;max-width:60%;font-size:16px;padding:4px 8px;box-sizing:border-box}#cl-cf .cl-add button{padding:5px 14px}#cl-cf table.cl-cft{table-layout:auto}#cl-cf .cl-cft th.cl-hst,#cl-cf .cl-cft td.st,#cl-cf .cl-cft th.cl-hts,#cl-cf .cl-cft td.ts{display:none}#cl-cf .cl-cft th.cl-nm,#cl-cf .cl-cft td.cl-nm{padding-left:.05in}#cl-cf .cl-cft th.cl-nm,#cl-cf .cl-cft td.cl-nm,#cl-cf .cl-cft th.cl-lc,#cl-cf .cl-cft td.cl-lc{text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:0;width:40%}#cl-cf .cl-cft th.cl-lc,#cl-cf .cl-cft td.cl-lc{padding-left:.15in}#cl-cf .cl-cft th.cl-nm{width:45%}#cl-cf .cl-cft td.cl-nm,#cl-cf .cl-cft td.cl-lc{color:var(--cl-txt,#d3d8df);font-size:13px}@media (max-width:440px){#cl-cf .cl-cft th.cl-lc,#cl-cf .cl-cft td.cl-lc{display:none}#cl-cf .cl-cft th.cl-nm,#cl-cf .cl-cft td.cl-nm{width:100%}}#cl-cf .cl-cft th:nth-child(1){width:auto}#cl-cf small{overflow-wrap:anywhere}#cl-cf .cl-cfmsg{margin:4px 0;padding:4px 10px;border-radius:8px;background:rgba(242,201,76,.15);color:#f2c94c;font-size:13px}html[data-cl-day] #cl-cf .cl-cfmsg{color:#7a5a00}
+#cl-cf .cl-ebs{display:flex;justify-content:center;gap:10px}#cl-cf .cl-cfh{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:8px;margin:0 0 6px}#cl-cf .cl-cfh h2{margin:0 !important;white-space:nowrap}#cl-cf .cl-ebs a.cl-eb{display:inline-block;margin:0;padding:6px 18px;min-width:2.6em;border-radius:999px;border:1px solid #4a5d75;background:rgba(120,150,190,.08);color:#c6d2e0 !important;font-size:16px;font-weight:600;line-height:1.2;text-decoration:none;transition:background .15s,color .15s}#cl-cf .cl-ebs a.cl-eb:hover{background:#4a5d75;color:#fff !important}
+#cl-cf .cl-ebs a#cl-cfrm{border-color:#9277e6;background:rgba(146,119,230,.12);color:#c5b2ff !important}#cl-cf .cl-ebs a#cl-cfrm:hover,#cl-cf .cl-ebs a#cl-cfrm[aria-pressed=true]{background:#7a5cd6;border-color:#9277e6;color:#fff !important}
+html[data-cl-day] #cl-cf .cl-ebs a.cl-eb{border-color:#8794a5;background:#fff;color:#33404f !important}html[data-cl-day] #cl-cf .cl-ebs a.cl-eb:hover{background:#5d6b7d;color:#fff !important}html[data-cl-day] #cl-cf .cl-ebs a#cl-cfrm{border-color:#6a4bc4;color:#5535ad !important}html[data-cl-day] #cl-cf .cl-ebs a#cl-cfrm:hover,html[data-cl-day] #cl-cf .cl-ebs a#cl-cfrm[aria-pressed=true]{background:#6a4bc4;color:#fff !important}
+#cl-cf[data-full="1"] #cl-cfedit:not(.cl-rm) .cl-cft tr>*:nth-child(6){display:none}
+#cl-cf .cl-cft tbody tr[data-c]:hover{background:#1e2a3b !important}#cl-cf .cl-cft tbody tr[data-c]:hover td{background:transparent !important}html[data-cl-day] #cl-cf .cl-cft tbody tr[data-c]:hover{background:#e5e0d2 !important}
 #cl-cf .cl-eb{display:block;margin:2px 0;padding:13px 8px;font-size:15px;font-weight:400;color:#8a97a8;text-decoration:underline dotted;cursor:pointer;text-align:center}#cl-cf .cl-wo{display:inline-block;margin:3px 8px 3px 0;color:#8a97a8}#cl-cf .cl-chip{display:inline-block;margin:3px 8px 3px 0;padding:3px 12px;border-radius:999px;background:rgba(255,159,46,.2);border:1px solid rgba(255,159,46,.7);color:#ff9f2e;font-weight:700;text-decoration:none;cursor:pointer}#cl-cf span.cl-chip{cursor:default}#cl-cf a.cl-chip,#cl-cf a.cl-chip:visited{color:#ff9f2e !important}html[data-cl-day] #cl-cf a.cl-chip,html[data-cl-day] #cl-cf a.cl-chip:visited{color:#a84f00 !important}#cl-cf .cl-chip:hover{background:rgba(255,159,46,.3)}#cl-cf .cl-rowon,#cl-cf a.cl-rowon,#cl-cf a.cl-rowon:visited{color:#ff9f2e !important;font-weight:700;text-decoration:none}#cl-cf a.cl-rowon{cursor:pointer;text-decoration:underline dotted}html[data-cl-day] #cl-cf .cl-rowon,html[data-cl-day] #cl-cf a.cl-rowon,html[data-cl-day] #cl-cf a.cl-rowon:visited{color:#a84f00 !important}html[data-cl-day] #cl-cf .cl-chip{color:#a84f00;background:rgba(200,100,0,.12);border-color:rgba(168,79,0,.6)}html[data-cl-day] #cl-cf .cl-eb,html[data-cl-day] #cl-cf .cl-wo{color:#666}
 html[data-cl-day] #cl-cf{background:#f1eee6}html[data-cl-day] #cl-cf .ls{color:#7a5a00}html[data-cl-day] #cl-cf small,html[data-cl-day] #cl-cf .off{color:#666}html[data-cl-day] #cl-cf .cl-cft th{color:#444}
 </style>
-<h2>App Users</h2>
+<div class="cl-cfh"><h2>App Users</h2><?php if ($full) echo '<div class="cl-ebs"><a href="#" id="cl-cfrm" class="cl-eb" style="display:none" aria-pressed="false" title="Show or hide the Remove buttons">Edit</a><a href="#" id="cl-cfeb" class="cl-eb">Open list</a></div>'; ?></div>
 <?php $cfm = (string)($_GET['m'] ?? ''); $cfm = ($cfm !== '' && preg_match('#^(Added callsign [A-Z0-9/-]{3,16}\. It shows|[A-Z0-9/-]{3,16} (is not a valid callsign|is already in the callsign list)|Could not check the callsign [A-Z0-9/-]{3,16} right now|That is not a valid callsign|The callsign list )#', $cfm)) ? substr($cfm, 0, 200) : ''; echo '<div class="cl-cfmsg" id="cl-cfmsg"' . ($cfm === '' ? ' style="display:none"' : '') . '>' . h($cfm) . '</div>'; ?>
 <div id="cl-cfchips"><span class="off">Watching:</span></div>
-<?php if ($full) echo '<a href="#" id="cl-cfeb" class="cl-eb">Add favorite</a>'; else echo '<div class="off cl-ro" style="text-align:center;margin:8px 0 2px;font-size:13px">To add or remove names, switch to Full control.</div>'; ?>
+<?php if (!$full) echo '<div class="off cl-ro" style="text-align:center;margin:8px 0 2px;font-size:13px">To add or remove names, switch to Full control.</div>'; ?>
 <div id="cl-cfedit" style="display:none">
 <?php if ($full) { ?>
 <form method="post" action="./" class="cl-add"><input type="text" name="call" maxlength="16" placeholder="Callsign" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false" size="9"> <button class="small" name="Submit" value="Add Callsign" type="submit">Add</button></form>
@@ -8603,7 +9001,10 @@ if (!$cfl) echo '<tr><td colspan="6" class="off">No callsigns yet.' . ($full ? '
     nmTries++; nmTm = true; fetchT('?callnames=1', {cache: 'no-store', credentials: 'same-origin'}, 15000, 'json').then(function(d){
       Array.prototype.forEach.call(box.querySelectorAll('tbody tr[data-c]'), function(r){ var n = d.names && d.names[r.getAttribute('data-c')], c = r.querySelector('td.cl-nm'), lc = r.querySelector('td.cl-lc'); if (n && c && !c.textContent) c.textContent = n; var lo = d.locs && d.locs[r.getAttribute('data-c')]; if (lo && lc && !lc.textContent) lc.textContent = lo; });
       nmTm = null; if (d.more > 0) nmTm = setTimeout(function(){ nmTm = null; fillNames(); }, 5000); }).catch(function(){ nmTm = null; }); }
-  function showEdit(o){ ed.style.display = o ? '' : 'none'; if (eb) eb.textContent = o ? 'Done' : 'Add favorite'; try { sessionStorage.setItem('cl-cfedit', o ? '1' : ''); } catch (e) {} if (o) fillNames(); }
+  var rm = document.getElementById('cl-cfrm');   // 1.9.4: the Remove buttons show only after "Edit" (beside Close) is tapped
+  function showRm(o){ ed.classList.toggle('cl-rm', o); if (rm) rm.setAttribute('aria-pressed', o ? 'true' : 'false'); }
+  if (rm) rm.addEventListener('click', function(ev){ ev.preventDefault(); showRm(!ed.classList.contains('cl-rm')); });
+  function showEdit(o){ if (rm) rm.style.display = o ? '' : 'none'; if (!o) showRm(false); ed.style.display = o ? '' : 'none'; if (eb) eb.textContent = o ? 'Close' : 'Open list'; try { sessionStorage.setItem('cl-cfedit', o ? '1' : ''); } catch (e) {} if (o) fillNames(); }
   if (eb) eb.addEventListener('click', function(ev){ ev.preventDefault(); showEdit(ed.style.display === 'none'); });
 
   // add / remove: asked in the background so the button always shows something ('Checking...', then the answer) and the page never just sits there
@@ -8655,7 +9056,8 @@ if (!$cfl) echo '<tr><td colspan="6" class="off">No callsigns yet.' . ($full ? '
   Array.prototype.forEach.call(box.querySelectorAll('form'), bindForm);
   try { var yy = sessionStorage.getItem('cl-cfy'); if (yy !== null) { sessionStorage.removeItem('cl-cfy'); [0, 200, 600, 1200].forEach(function(ms){ setTimeout(function(){ try { window.parent.scrollTo(0, Number(yy) || 0); } catch (e) {} }, ms); }); } } catch (e) {}
   if (!rows.length) { if (eb) { showEdit(true); chips.style.display = 'none'; } else box.style.display = 'none'; return; }
-  try { if (eb && (sessionStorage.getItem('cl-cfedit') === '1' || (document.getElementById('cl-cfmsg') || {}).textContent)) showEdit(true); } catch (e) {}
+  // 1.9.4: the list is open unless "Close" was tapped in this browser tab
+  if (eb) { var clo = false; try { clo = sessionStorage.getItem('cl-cfedit') === '' && !(document.getElementById('cl-cfmsg') || {}).textContent; } catch (e) {} if (!clo) showEdit(true); }
   function ago(t){ var s = Math.max(0, Math.floor(Date.now() / 1000) - t); if (s < 90) return 'just now'; if (s < 5400) return Math.round(s / 60) + ' min ago'; if (s < 172800) return Math.round(s / 3600) + ' h ago'; return Math.round(s / 86400) + ' days ago'; }
   function setLast(r, t, n){ var c = r.querySelector('.ts'); if (!c) return; c.setAttribute('data-t', t); c.setAttribute('data-n', n); c.textContent = t > 0 ? ('last seen ' + (n ? 'on ' + n + ', ' : '') + ago(t)) : ''; }
   Array.prototype.forEach.call(rows, function(r){ setLast(r, Number(r.querySelector('.ts').getAttribute('data-t')) || 0, r.querySelector('.ts').getAttribute('data-n') || ''); });
@@ -8801,7 +9203,11 @@ if (!$cfl) echo '<tr><td colspan="6" class="off">No callsigns yet.' . ($full ? '
 <p id="scanmsg"></p><div id="statmsg"><?php echo h($msgIn); ?></div><br>
 <?php if ($temp !== '') echo '<span id="cputemp">' . $temp . '</span>&ensp;|&ensp;' . "\n"; ?>
 <input class="small" type="button" value="Node Stats" id="cl-nstats">
-<?php if ($full) { $ipa = (string)($_SERVER['SERVER_ADDR'] ?? ''); if ($ipa === '' || $ipa === '::1' || strpos($ipa, '127.') === 0) { $ipa = (string)preg_replace('/:\d+$/', '', (string)($_SERVER['HTTP_HOST'] ?? '')); }   // 1.9.3: the address this page was reached on (an IP; a name only when a proxy hides the IP)
+<?php if ($full) { $ipa = (string)($_SERVER['SERVER_ADDR'] ?? ''); if ($ipa === '' || $ipa === '::1' || strpos($ipa, '127.') === 0) { $ipa = (string)preg_replace('/:\d+$/', '', (string)($_SERVER['HTTP_HOST'] ?? ''));
+    // 1.9.4: reached by the Tailscale name (Tailscale Serve) from a device in the same Tailscale network: the node's Tailscale address, because Linux Admin does not open by that name
+    $tsr = '/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+$/';
+    if (preg_match('/\.ts\.net$/i', $ipa) && preg_match($tsr, trim(explode(',', (string)($_SERVER['HTTP_X_FORWARDED_FOR'] ?? ''))[0])) && function_exists('net_get_interfaces'))
+        foreach ((array)@net_get_interfaces() as $ifn => $ifc) if (strpos((string)$ifn, 'tailscale') === 0) foreach ((array)($ifc['unicast'] ?? []) as $ifu) if (preg_match($tsr, (string)($ifu['address'] ?? ''))) { $ipa = $ifu['address']; break 2; } }   // 1.9.3: the address this page was reached on (an IP; a name only when a proxy hides the IP)
   if ($ipa !== '' && preg_match('/^[A-Za-z0-9.:\[\]-]{3,80}$/', $ipa)) { $ipu = (strpos($ipa, ':') !== false && $ipa[0] !== '[') ? '[' . $ipa . ']' : $ipa; echo '<input class="small" type="button" value="' . h($ipa) . '" id="cl-ipp" data-u="https://' . h($ipu) . '/" title="Open the AllStarLink web page of this node in a new tab">' . "\n"; }
   echo '<input class="small" type="button" value="Restart Asterisk" id="astrestart">' . "\n"; } ?>
 <div id="sw-mark">SW <?php echo h(VER); ?></div>
@@ -9347,6 +9753,9 @@ function astdb(array $files): array {
 // an EchoLink station's callsign from this node's EchoLink list ('-' if it is not known); kept 5 minutes (30 seconds when not known)
 function el_call($fp, string $e): string {
     static $el = [];
+    // 1.9.4: the callsign the station itself signed in with (elown.txt, kept by announce.py while it is linked), before the one the EchoLink list has for its number
+    $own = '/run/connect-lookup/elown.txt';
+    if (is_readable($own) && time() - (int)@filemtime($own) < 200) foreach (@file($own, FILE_IGNORE_NEW_LINES) ?: [] as $l) if (preg_match('~^3([0-9]{6}) (-|[A-Z0-9/-]{3,16}) [0-9]+(?: [0-9]+)?$~', $l, $m) && (int)$m[1] === (int)$e) return $m[2];
     if (!isset($el[$e]) || $el[$e][0] < time()) {
         $c = '-';
         $r = ami_req($fp, ['Action: Command', 'Command: echolink dbget nodename ' . $e]);
