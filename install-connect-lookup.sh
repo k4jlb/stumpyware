@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.9.2"
+VERSION="1.9.3"
 KEYED_FEATURE=yes   # "who is keyed": set to no (and raise VERSION) to take it off every node that installs that version
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
@@ -6439,6 +6439,17 @@ html:not([data-cl-ph]) #cl-mac#cl-mac button.cl-mb{padding:2px 8px !important;fo
 html:not([data-cl-ph]) #cl-mac#cl-mac #cl-botrow{display:inline-flex !important;align-items:center;margin:0 !important;padding:0;border:0}
 html:not([data-cl-ph]) #cl-mac#cl-mac #astrestart{margin:0 !important;border:2px solid #5b88bd !important;border-radius:999px !important;padding:1px 12px !important;cursor:pointer !important;transition:background-color .25s ease}
 html:not([data-cl-ph]) #cl-mac#cl-mac a.cl-mac-edit{transition:background-color .25s ease}
+/* 1.9.3: the green address pill (same size and shape as Restart Asterisk) */
+html:not([data-cl-ph]) #cl-mac#cl-mac #cl-ipp{margin:0 10px 0 0 !important;border:2px solid #3fae5a !important;border-radius:999px !important;padding:1px 12px !important;cursor:pointer !important;width:auto !important;background:rgba(63,174,90,.16) !important;color:#8fe3a2 !important;transition:background-color .25s ease}
+html:not([data-cl-ph]) #cl-mac#cl-mac #cl-ipp:hover{background:rgba(63,174,90,.38) !important;color:#fff !important}
+html[data-cl-day]:not([data-cl-ph]) #cl-mac#cl-mac #cl-ipp{border-color:#1f7a36 !important;background:rgba(31,122,54,.12) !important;color:#14602a !important}
+html[data-cl-day]:not([data-cl-ph]) #cl-mac#cl-mac #cl-ipp:hover{background:rgba(31,122,54,.3) !important;color:#0a3a18 !important}
+html[data-cl-ph] #cl-ipp{display:none !important}
+/* 1.9.3: the row never wraps: smaller gaps, and the title gives way (shortens with ...) before anything drops to a second line */
+html:not([data-cl-ph]) #cl-mac#cl-mac .cl-mac-lab{flex-wrap:nowrap !important;gap:8px !important}
+html:not([data-cl-ph]) #cl-mac#cl-mac #cl-ipp{margin:0 4px 0 0 !important}
+html:not([data-cl-ph]) #cl-mac#cl-mac .cl-mac-ttl{padding:3px 10px !important;flex:0 1 auto !important;min-width:0 !important;overflow:hidden !important;text-overflow:ellipsis !important}
+html:not([data-cl-ph]) #cl-mac#cl-mac #cl-botrow,html:not([data-cl-ph]) #cl-mac#cl-mac a.cl-mac-edit{flex:none !important;white-space:nowrap !important}
 html:not([data-cl-ph]) #cl-mac#cl-mac #astrestart:hover{background:rgba(91,136,189,.38) !important;color:#fff !important}
 html[data-cl-day]:not([data-cl-ph]) #cl-mac#cl-mac #astrestart:hover{background:rgba(47,106,168,.2) !important;color:#0a2c52 !important}
 html:not([data-cl-ph]) #cl-mac#cl-mac a.cl-mac-edit:not(.off):hover{background:rgba(180,86,90,.38) !important;color:#fff !important}
@@ -6863,6 +6874,7 @@ emit_panel_macros() { cat <<'CL_EOF_PANEL_MACROS'
           // 1.8: Restart Asterisk sits on the title line, left of the title (its behavior and confirm step are unchanged)
           if (!br0) { br0 = doc.createElement('div'); br0.id = 'cl-botrow'; rb0.parentNode.insertBefore(br0, rb0); }
           if (rb0.parentNode !== br0) br0.appendChild(rb0);
+          var ip0 = doc.getElementById('cl-ipp'); if (ip0 && (ip0.parentNode !== br0 || ip0.nextSibling !== rb0)) br0.insertBefore(ip0, rb0);   // 1.9.3: the green address pill sits left of Restart Asterisk
           if (br0.parentNode !== lab0 || lab0.firstChild !== br0) lab0.insertBefore(br0, lab0.firstChild);
         }
       } else if (ea0 && ph0) {
@@ -7012,7 +7024,10 @@ emit_panel_macros() { cat <<'CL_EOF_PANEL_MACROS'
     box.__sig = sig;
     var lb = box.querySelector('.cl-mac-ttl'), rw = box.querySelector('.cl-mac-row'), el = doc.querySelector('a.cl-mac-edit') || box.querySelector('.cl-mac-edit');
     var lt = 'Quick actions for node ' + String(st.node || '');
-    if (lb.textContent !== lt) lb.textContent = lt;
+    if (!window.clFitTitle) { window.clFitTitle = function (t) { try { var f = t.getAttribute('data-full') || t.textContent; if (t.textContent !== f) t.textContent = f; if (t.scrollWidth > t.clientWidth + 1) t.textContent = 'Quick actions'; } catch (e) {} };
+      window.clFitAll = function () { try { var fr = document.getElementById('panelf'), d = fr && fr.contentDocument, t = d && d.querySelector('.cl-mac-ttl'); if (t) window.clFitTitle(t); } catch (e) {} };
+      window.addEventListener('resize', window.clFitAll); setInterval(window.clFitAll, 1500); }
+    lb.setAttribute('data-full', lt); window.clFitTitle(lb); [150, 600, 2000].forEach(function (ms) { setTimeout(window.clFitAll, ms); });
     el.classList.toggle('off', !full);
     el.title = full ? 'Add, change, delete or reorder these buttons' : 'Turn Full control on to edit the buttons';
     el.onclick = function (e) {
@@ -7551,11 +7566,12 @@ function wide_post(int $now): string {
 // 'yes' = found on one of them; 'no' = all three answered normally and none knows it; 'unknown' = no site found it and at least one did not answer (nothing is added then, and the page says so).
 // 1.9.2: a name as the lookup sites give it (ALL CAPS) -> "Jerry L Boggs"; Jr / Sr / II / III / IV keep their usual look; nothing odd is kept
 function cf_tidy_name(string $n): string {
+    $n = (string)preg_replace('/\s+[.,]+(?=\s|$)/u', '', $n); $n = (string)preg_replace('/,(?=\s|$)/u', '', $n);   // 1.9.3: a stray " ." or a comma after a word ("TATE, JR .") is not kept
     $n = trim((string)preg_replace('/\s+/u', ' ', $n)); if ($n === '' || strlen($n) > 80 || preg_match('/[\x00-\x1f\x7f<>&"]/', $n)) return '';
     $o = []; foreach (explode(' ', $n) as $w) { $u = strtoupper($w);
         if (in_array($u, ['II', 'III', 'IV', 'V', 'VI'], true)) $o[] = $u; elseif (in_array($u, ['JR', 'JR.'], true)) $o[] = 'Jr' . (substr($u, -1) === '.' ? '.' : ''); elseif (in_array($u, ['SR', 'SR.'], true)) $o[] = 'Sr' . (substr($u, -1) === '.' ? '.' : '');
         else { if (!function_exists('mb_strtolower') && preg_match('/[\x80-\xff]/', $w)) { $o[] = $w; continue; }   // no mbstring on the node: an accented word is kept exactly as it came
-            $mu = function_exists('mb_strtolower'); $t = preg_replace_callback('/(^|[-\'])(\p{L})/u', fn($m) => $m[1] . ($mu ? mb_strtoupper($m[2]) : strtoupper($m[2])), $mu ? mb_strtolower($w) : strtolower($w)); if (preg_match('/^Mc[a-z]{2,}$/', $t)) $t = 'Mc' . ucfirst(substr($t, 2)); $o[] = $t; } }
+            $mu = function_exists('mb_strtolower'); $t = preg_replace_callback('/(^|[-\'.])(\p{L})/u', fn($m) => $m[1] . ($mu ? mb_strtoupper($m[2]) : strtoupper($m[2])), $mu ? mb_strtolower($w) : strtolower($w)); if (preg_match('/^Mc[a-z]{2,}$/', $t)) $t = 'Mc' . ucfirst(substr($t, 2)); $dx = ['Dejesus' => 'DeJesus', 'Desantis' => 'DeSantis', 'Deleon' => 'DeLeon', 'Devito' => 'DeVito', 'Demarco' => 'DeMarco', 'Derosa' => 'DeRosa', 'Depaul' => 'DePaul', 'Dejong' => 'DeJong', 'Devries' => 'DeVries', 'Delacruz' => 'DeLaCruz']; if (isset($dx[$t])) $t = $dx[$t]; $o[] = $t; } }
     return implode(' ', $o);
 }
 // 1.9.2: "WHITE PINE" + "tn" -> "White Pine, TN" (a town and state from the same lookup that gave the name)
@@ -8785,7 +8801,9 @@ if (!$cfl) echo '<tr><td colspan="6" class="off">No callsigns yet.' . ($full ? '
 <p id="scanmsg"></p><div id="statmsg"><?php echo h($msgIn); ?></div><br>
 <?php if ($temp !== '') echo '<span id="cputemp">' . $temp . '</span>&ensp;|&ensp;' . "\n"; ?>
 <input class="small" type="button" value="Node Stats" id="cl-nstats">
-<?php if ($full) echo '<input class="small" type="button" value="Restart Asterisk" id="astrestart">' . "\n"; ?>
+<?php if ($full) { $ipa = (string)($_SERVER['SERVER_ADDR'] ?? ''); if ($ipa === '' || $ipa === '::1' || strpos($ipa, '127.') === 0) { $ipa = (string)preg_replace('/:\d+$/', '', (string)($_SERVER['HTTP_HOST'] ?? '')); }   // 1.9.3: the address this page was reached on (an IP; a name only when a proxy hides the IP)
+  if ($ipa !== '' && preg_match('/^[A-Za-z0-9.:\[\]-]{3,80}$/', $ipa)) { $ipu = (strpos($ipa, ':') !== false && $ipa[0] !== '[') ? '[' . $ipa . ']' : $ipa; echo '<input class="small" type="button" value="' . h($ipa) . '" id="cl-ipp" data-u="https://' . h($ipu) . '/" title="Open the AllStarLink web page of this node in a new tab">' . "\n"; }
+  echo '<input class="small" type="button" value="Restart Asterisk" id="astrestart">' . "\n"; } ?>
 <div id="sw-mark">SW <?php echo h(VER); ?></div>
 <script>
 (function(){
@@ -8925,6 +8943,7 @@ if (!$cfl) echo '<tr><td colspan="6" class="off">No callsigns yet.' . ($full ? '
     send(a, v);
   }
   // Restart Asterisk (under the Favorites list, Full control only): Asterisk restarts and the node's links drop; the status table comes back by itself
+  var ipp = document.getElementById('cl-ipp'); if (ipp) ipp.addEventListener('click', function(){ var u = ipp.getAttribute('data-u') || ''; if (/^https:\/\/[A-Za-z0-9.:\[\]-]+\/$/.test(u)) { try { window.open(u, '_blank', 'noopener'); } catch (e) {} } });   // 1.9.3
   var rst = document.getElementById('astrestart');
   if (rst) rst.addEventListener('click', function(){ if (switching) { say('Switching mode...'); return; } if (!window.confirm('Restart Asterisk?\n\nAll links on this node will drop for a moment and come back by themselves.')) return; send('restart', ''); });   // 1.8: asks first
   var form = document.getElementById('nodeForm');
