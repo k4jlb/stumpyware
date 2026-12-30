@@ -226,7 +226,7 @@ curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connec
 ```
 
 Check the download is intact. It should print exactly this:
-`3fdd7eef9f0a6bea4819e633c5c3022242e4311410090fae888a95b0e69817ea`
+`b843cae3c6b0b173346af29702f4c06c6571ffa9d47834685401bc419c919f77`
 
 ```
 sha256sum install-connect-lookup.sh
@@ -383,6 +383,19 @@ switch: **Full control: ON** or **Full control: OFF (read-only)**.
   part of this repository. Forgot it? Run the command above again to choose a new one.
 - Updating the installer keeps your password and the current Full control /
   Read-only setting.
+
+</details>
+
+<details>
+<summary><b>App Users: see which friends are on a phone or web app</b></summary>
+
+Below Favorites there is a box called **App Users**. It shows only callsigns **you** add.
+
+- **Add:** switch to Full control, tap **Add favorite**, type a callsign and tap **Add**. The callsign is checked first (callook.info, HamDB, RadioID); one that does not exist is refused. Remove it the same way (the **Remove** button next to it). In Read-only the box only shows the list.
+- **Orange name:** that person is on an AllStarLink phone or web app, or on EchoLink, right now. Only the exact plain callsign counts (not -L, -R or -P radio nodes). Tap the name and their server number goes into the **Node#** box. **Nothing connects by itself**: you press Connect.
+- **Gray name:** not seen right now. Tap it to see when they were last seen. **(here)** means they are on this node or on a server already linked to it.
+- **How fast:** about a minute for the 2,000 busiest servers, a few minutes for the rest, plus AllStarLink's own delay (their statistics can be up to a minute old). Keep the page open on a computer: the computer does the searching. A phone never searches; the node searches by itself, slower, only when no computer page is open.
+- **Limits and your list:** the search uses AllStarLink's public statistics, well inside its limit (3,600 requests an hour per internet address). The list is its own file and is never mixed into `favorites.ini`. Going back to an older version keeps it.
 
 </details>
 

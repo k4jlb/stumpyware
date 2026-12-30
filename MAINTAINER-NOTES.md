@@ -1,9 +1,9 @@
-# Maintainer notes (for K4JLB) - StumpyWare 1.8.9
+# Maintainer notes (for K4JLB) - StumpyWare 1.9.0
 
 Two parts: (A) how the program is built, (B) how to publish an update.
 Friends just download the new installer and run it again; it updates in place.
 
-## A. How StumpyWare 1.8.9 is put together
+## A. How StumpyWare 1.9.0 is put together
 
 **One file does everything.** `install-connect-lookup.sh` contains the web page, the
 background scripts and the service files. Running it writes them to the node. It keeps
@@ -20,6 +20,8 @@ setting is `/var/lib/connect-lookup/keyed-switch`. The installer's `--uninstall`
 helper both handle them. Since 1.7.38 the box is ticked by default (tmpfiles: `1` when the file is made, `w!` at every boot; an empty
 file becomes `1` at install), `Full control` counts only with the signed `cl_perm` cookie (`macro_full()`, the panel's `full_on()`), and
 `hamvoip()` in `whokeyed.py` reads `soft` from `topology.json` to stop asking HamVoIP stations after `MUTE` unanswered questions.
+
+**App Users (1.9.0).** Panel code in `panel/index.php` (`cf_*` functions, `?callfavs=1`, `?wideclaim=1`, `?widepost=1`, `?wideids=1`). Files in `/var/lib/connect-lookup/panel/`: `callfavs.txt` (the list), `callseen.json`, `callhubs.json`, `wide-every.txt`; short-lived state in `/run/connect-lookup-panel/` (`wide-*`, `fbatch-*`, `elogins*`). One owner of the AllStarLink search at a time (page lease or node scan, decided under `wide-claim.lock`); a finished round waits as `cp=1` in `wide-state.json` until it is written; old/future time stamps count as expired (`wide_fresh`, `wide_mt_age`). Add/Remove run behind `full_on()` + `same_site()`. The registered name of the phone app is never used in files or on the page.
 
 **Where things live on a node**
 - Web page: `/var/www/html/connect-lookup/` (Apache + PHP; the installer adds them if missing).
