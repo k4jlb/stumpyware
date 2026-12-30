@@ -3,6 +3,13 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-30 (version 1.9.3)
+- **Added (address button):** in the bottom row of the right side, a green pill with this node's own address sits left of **Restart Asterisk** (same size and shape; Full control only, not on phones). Clicking it opens the node's AllStarLink web page (`https://<address>/`) in a **new tab**. The address is the one the page was reached on.
+- **Fixed (names):** a stray " ." after Jr is gone ("James W Tate Jr"), "DeJesus" and a few similar names keep their capital, and dotted initials (A.B.) are capitalised.
+- **Changed (bottom row):** the pill, Restart Asterisk, the Quick actions title and EDIT MACROS always stay on one line; the title says just "Quick actions" when "Quick actions for node N" would not fit.
+- **Unchanged:** the left-side display, the search, limits and locks, the saved lists.
+- **Not proven:** real iPhone Safari, Firefox, Android.
+
 ## 2026-12-30 (version 1.9.2)
 - **Added (names in the App Users list):** the **Add favorite** list now shows each person's name next to the callsign, a little way (about a quarter inch) to the right. The name comes from the check that is made when a callsign is added (callook.info, HamDB or RadioID), so it costs no second lookup. Callsigns added before this version get their name one at a time (one lookup every few seconds, only while the Add favorite list is open; a callsign with no name on record is not asked again for an hour, then 6 hours, then daily). Names are kept in `/var/lib/connect-lookup/panel/callnames.json` and removed with the callsign. The "Watching:" line is unchanged.
 - **Fixed (page jumped to the top):** adding or removing a callsign no longer reloads the page, so it stays where it is (a first-ever add to an empty list still reloads, and then returns to the same spot).
