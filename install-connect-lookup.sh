@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.9.5"
+VERSION="1.9.6-rc2"
 KEYED_FEATURE=yes   # "who is keyed": set to no (and raise VERSION) to take it off every node that installs that version
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
@@ -5405,6 +5405,8 @@ body.cls:not(.day) .histbar .clr button{background:#222;border-color:#333}
 body.cls:not(.day) #sw-foot,body.cls:not(.day) #sw-foot a,body.cls:not(.day) #cl-linked,body.cls:not(.day) #top .optrow label{color:#888}
 body.cls .hscroll{max-height:none;overflow:visible}
 body.cls #nscroll{overflow:visible;margin-right:0}
+/* 1.9.6: the new look scrolls like Classic: no small inner boxes on the left (Connected now and Last 24 hours grow, the page scrolls) at any PC window size; phones (700 px and narrower) keep their layout */
+@media (min-width:701px){body.wp .hscroll{max-height:none}body.wp:not(.cls) #nscroll.hov{overflow-x:auto;overflow-y:hidden}}   /* rc2: Last 24 hours keeps the sideways scroll bar it had in 1.9.5 (no height limit, so no inner up-and-down box); Connected now gets the same only while it is wider than its column (class hov, set by the script below), so nothing is ever cut off */
 /* 1.7.23 (night look only; day and Classic keep theirs): scroll bars in a dim blue-gray that matches the dark cards instead of the bright system white */
 .daybtn.clsbtn{width:auto;font:inherit;font-size:12px;padding:2px 9px;border-radius:999px}
 .daybtn.clsbtn[aria-pressed="true"]{color:#7cc4ff;border-color:#7cc4ff}
@@ -5642,7 +5644,7 @@ function buildTables(){
     if (s.start) cell(tr, dur(nowT - s.start), 'live').setAttribute('data-start', s.start);
     else cell(tr, '-', 'live');
     tr.setAttribute("data-node", s.node);
-    if (s.num) tr.setAttribute("data-num", s.num === '?' ? 'EchoLink' : '3' + s.num);
+    if (s.num) tr.setAttribute("data-num", s.num === '?' ? 'EchoLink' : s.num);   // 1.9.6: the number as the list shows it (the banner beside "Connected now" copies it; without the leading 3)
     tr.setAttribute("data-via", s.via || "");
     nb.appendChild(tr);
   });
@@ -5810,7 +5812,7 @@ function topKeyed(rows){
   var red = [], org = [], sig = '';
   for (var i = 0; i < rows.length; i++) {
     var r = rows[i]; if (!r.classList.contains('keyed') && !r.classList.contains('maybe')) continue;
-    var c = r.cells, parts = [r.getAttribute('data-num') || r.getAttribute('data-node')];
+    var c = r.cells, dn0 = r.getAttribute('data-node'), dnm = r.getAttribute('data-num'), parts = [/^3[0-9]{6}$/.test(dn0) ? (dnm === 'EchoLink' ? 'EchoLink' : (dnm || dn0.substring(1)) + '\u2060-E') : dn0];   // 1.9.6: an EchoLink station reads here exactly as in the list (912367-E, not 3912367); display only, data-node and what the keyed marks use are untouched
     for (var k = 1; k < 3; k++) { var x = c[k] ? c[k].textContent.trim() : ''; if (x && x !== parts[0] && x !== parts[parts.length - 1]) parts.push(x); }
     var o = r.classList.contains('talker') || r.classList.contains('maybe');
     var t = parts.map(function(p, n){ return (n === 2 ? '\u00a0' : '') + p; }).join(' \u00a0');
@@ -5821,8 +5823,13 @@ function topKeyed(rows){
   red.concat(org).forEach(function(e, n){ var s = document.createElement('span'), solo = Array.isArray(e), t = solo ? e[0] : e; if (n >= red.length) s.className = 'talker'; else if (solo) s.className = 'solo'; t.split('\u2060-H').forEach(function(p, i){ if (i) { var h = document.createElement('i'); h.className = 'hvm'; h.textContent = '-H'; s.appendChild(h); } s.appendChild(document.createTextNode(p)); }); s.title = t; box.appendChild(s); });
 }
 (function(){ function th(){ var t = document.getElementById('top'); if (t) document.documentElement.style.setProperty('--toph', (t.offsetTop + t.offsetHeight + 16) + 'px'); } th(); window.addEventListener('resize', th); setInterval(th, 3000); })();
+// 1.9.6-rc2: while the Connected now table is wider than its column, its box gets a sideways scroll bar (class hov) so no column is cut off; the class is taken off before measuring, so it is set only while the table really does not fit
+(function(){ var box = document.getElementById('nscroll'), nb = document.getElementById('nowBody'); if (!box || !nb) return; var busy = false, tm = 0;
+  function chk(){ if (busy) return; busy = true; var had = box.classList.contains('hov'); box.classList.remove('hov'); var over = box.scrollWidth > box.clientWidth + 1; if (over) box.classList.add('hov'); else if (had) { /* fits again: stays off */ } busy = false; }
+  function later(){ clearTimeout(tm); tm = setTimeout(chk, 150); }
+  try { new MutationObserver(later).observe(nb, {childList: true, subtree: true}); } catch (e) {} window.addEventListener('resize', later); setInterval(chk, 5000); chk(); })();
 // 1.7.35 (PC): Connected now and Last 24 hours each grow with the page up to 50 lines; past 50 a list stops growing and scrolls inside its own box
-(function(){ var MAX = 50; [['nowBody','nscroll'],['histBody','hscroll']].forEach(function(p){ var b = document.getElementById(p[0]), box = document.getElementById(p[1]); if (!b || !box) return; function cap(){ var rows = Array.prototype.filter.call(b.rows, function(r){ return r.offsetHeight > 0; }), h = ''; if (rows.length > MAX && matchMedia('(min-width:1101px) and (min-height:640px)').matches && !document.body.classList.contains('cls')) h = Math.ceil(rows[MAX].getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop) + 'px'; if (box.style.maxHeight !== h) { box.style.maxHeight = h; box.style.overflowY = h ? 'auto' : ''; } } new MutationObserver(cap).observe(b, {childList: true, subtree: true, attributes: true}); window.addEventListener('resize', cap); cap(); }); })();
+(function(){ var MAX = 50; [['nowBody','nscroll'],['histBody','hscroll']].forEach(function(p){ var b = document.getElementById(p[0]), box = document.getElementById(p[1]); if (!b || !box) return; function cap(){ var rows = Array.prototype.filter.call(b.rows, function(r){ return r.offsetHeight > 0; }), h = ''; if (false && rows.length > MAX) h = Math.ceil(rows[MAX].getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop) + 'px'; if (box.style.maxHeight !== h) { box.style.maxHeight = h; box.style.overflowY = h ? 'auto' : ''; } } new MutationObserver(cap).observe(b, {childList: true, subtree: true, attributes: true}); window.addEventListener('resize', cap); cap(); }); })();
 // most reconnects of each station inside any 30 seconds of the last 24 hours (a reconnect = a visit that began after an earlier one of that station had ended)
 function rcBursts(all, nowT){ var by = {}, out = {}; all.forEach(function(s){ (by[String(s.node)] = by[String(s.node)] || []).push(s); }); Object.keys(by).forEach(function(k){ var ends = by[k].filter(function(s){ return s.end !== null; }).map(function(s){ return s.end; }); if (!ends.length) return; var first = Math.min.apply(null, ends); var t = by[k].filter(function(s){ return s.start && s.start >= first && s.start > nowT - 86400; }).map(function(s){ return s.start; }).sort(function(a, b){ return a - b; }); for (var i = 0, j = 0; i < t.length; i++) { while (t[i] - t[j] > 30) j++; out[k] = Math.max(out[k] || 0, i - j + 1); } }); return out; }
 var pkAt = 0;
@@ -6069,7 +6076,8 @@ function poll(){
   function wcPass(ev, d, dy){
     var se = wcRoot(d);
     if (se && wcCan(se, dy)) { ev.preventDefault(); se.scrollTop += dy; return; }
-    ev.preventDefault(); window.scrollBy(0, dy);
+    // 1.9.6-rc2: the right side scrolls on its own: at its end (or top) the wheel stops there and the left page does not move. Only a panel that has nothing to scroll at all passes the wheel on to the page.
+    ev.preventDefault(); if (!(se && se.scrollHeight > se.clientHeight + 1)) window.scrollBy(0, dy);
   }
   function wcBox(box, d){
     box.addEventListener('wheel', function(ev){
@@ -6085,7 +6093,7 @@ function poll(){
       var se = wcRoot(d); if (!se) return;
       var dy = wcDelta(ev, se);
       if (wcCan(se, dy)) return;
-      ev.preventDefault(); window.scrollBy(0, dy);
+      ev.preventDefault(); if (!(se.scrollHeight > se.clientHeight + 1)) window.scrollBy(0, dy);   // 1.9.6-rc2: at its end the right side keeps the wheel (see wcPass)
     }, { passive: false });
   }
   function dress(){
@@ -6847,7 +6855,9 @@ html[data-cl-day]:not([data-cl-ph]) body table.favs tbody td.nodeNum.cl-fmr,html
 html[data-cl-day][data-cl-ph] table.favs tbody td.nodeNum.cl-gn:not(.cl-fmr):not(.cl-fml),html[data-cl-day][data-cl-ph] table.favs tbody td.nodeNum.cl-gn:not(.cl-fmr):not(.cl-fml) a{color:#08305c !important}
 html[data-cl-day] td.nodeNum[data-cl-fm]{color:#fff !important}
 html[data-cl-day] table.grid tr.lColor td,html[data-cl-day] table.grid tr.bColor td,html[data-cl-day] table.grid tr.cColor td.nodeNum{color:#fff !important}
-html[data-cl-cls]:not([data-cl-ph]) body>#cl-favscroll{flex:none;min-height:0;max-height:none;overflow:visible}
+/* 1.9.6: Favorites grow with the panel page and the whole right side scrolls as one (like Classic) in every look. rc2: when the right side reaches its end the left page does not start to move */
+html:not([data-cl-ph]),html:not([data-cl-ph]) body{overscroll-behavior:contain}
+html:not([data-cl-ph]) body>#cl-favscroll{flex:none;min-height:0;max-height:none;overflow:visible}
 html[data-cl-cls]:not([data-cl-day]){--cl-card:#111;--cl-line:#2a2a2a;--cl-bg:#111;--cl-hov:#1c1c1c;--cl-btnbg:#222;--cl-btnbd:#333;--cl-txt:#e6e6e6;--cl-inp:#1c1c1c}
 html[data-cl-cls]:not([data-cl-day]),html[data-cl-cls]:not([data-cl-day]) body{background:#111 !important;color:#e6e6e6 !important}
 html[data-cl-cls]:not([data-cl-day]) ::-webkit-scrollbar{background:transparent !important}
