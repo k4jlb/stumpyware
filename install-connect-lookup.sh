@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.9.4"
+VERSION="1.9.5"
 KEYED_FEATURE=yes   # "who is keyed": set to no (and raise VERSION) to take it off every node that installs that version
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
@@ -164,7 +164,7 @@ LASTP=0
 # 1.7.8: the name lists (EchoLink callsigns, names, towns) are also kept on the card, because /var/log/asterisk can be a RAM disk that is
 # emptied at every boot. After a boot a missing list is put back from there; anything still missing is looked up again from the source.
 PC=/var/lib/connect-lookup/names
-for f in elnames.txt aslnames.txt people.txt peopleloc.txt; do [ -s $PC/$f ] && [ ! -e $D/$f ] && cp -p $PC/$f $D/$f 2>/dev/null; done
+for f in elnames.txt elnum.txt aslnames.txt people.txt peopleloc.txt; do [ -s $PC/$f ] && [ ! -e $D/$f ] && cp -p $PC/$f $D/$f 2>/dev/null; done
 # keyed.txt: which directly linked stations are transmitting right now (checked about five times a second; used by the page's red outline)
 # plus a line RX while this node's own receiver is keyed (someone talking into this node's own radio or microphone)
 # when no page has been open for 30 seconds (the page refreshes $RUN/viewed while it is open), this check slows to once every 3 seconds; the history logging below is not affected
@@ -548,7 +548,7 @@ while true; do
     done
     # 1.7.8: keep a copy of the name lists on the card (only when they changed and are not shorter than the copy); 1.7.39: written to a .tmp file first, then renamed, so a power cut cannot leave a half-written list
     PC=/var/lib/connect-lookup/names
-    if [ -d $PC ] && [ -w $PC ]; then for f in elnames.txt aslnames.txt people.txt peopleloc.txt; do
+    if [ -d $PC ] && [ -w $PC ]; then for f in elnames.txt elnum.txt aslnames.txt people.txt peopleloc.txt; do
       [ -s $D/$f ] && ! cmp -s $D/$f $PC/$f 2>/dev/null && [ "$(wc -l < $D/$f)" -ge "$(wc -l < $PC/$f 2>/dev/null || echo 0)" ] && cp -p $D/$f $PC/$f.tmp 2>/dev/null && mv -f $PC/$f.tmp $PC/$f 2>/dev/null
     done; fi
  ) 9>$D/names.lock </dev/null >/dev/null 2>&1 &
@@ -862,6 +862,31 @@ BASEN=$( { cat $L; cat $H/$(date +%F).log $H/$(date -d yesterday +%F).log 2>/dev
 # 1.9.4: the callsigns hubs gave for their EchoLink stations (elcalls.txt) get a name and town as well
 ELC=$(awk -v c=$(($(date +%s) - 172800)) '$1 >= c {print $3}' $H/elcalls.txt 2>/dev/null | grep -E '^[A-Z0-9/-]{3,16}$' | sort -u | head -n 60)
 [ -n "$ELC" ] && BASEN=$(printf '%s\n%s\n' "$ELC" "$BASEN")
+# 1.9.5: the EchoLink number that belongs to a callsign (elnum.txt: CALL|number|when|misses), asked from echolink.org by callsign and kept: Asterisk picks a
+# station's number by its internet address, so the number a station is connected under can be somebody else's. Only the exact callsign counts (W1ABC is not W1ABC-L). The callsigns
+# given by hubs come first (the newest first), then those of the other EchoLink stations in the two lists. At most 8 a run, 1 s apart; asked again after 7 days; one that was not found the last time (a number from before stays) after 1 hour, 6 hours,
+# then daily; when the site does not answer, nothing more is asked for 5 minutes (elnumtry.txt).
+EU=https://www.echolink.org/validation/node_lookup.jsp
+ent=$(cat $D/elnumtry.txt 2>/dev/null); [[ $ent =~ ^[0-9]{9,11}$ ]] || ent=0
+if [ $((now - ent)) -ge 300 ] || [ $ent -gt $now ]; then
+  EJ=; EC=0
+  for c in $( { tac $H/elcalls.txt 2>/dev/null | awk '$3 != "-" {print $3}' | awk '!s[$0]++' | grep -xF -f <(printf '%s\n' "${ELC:--}"); printf '%s\n' "$BASEN" | grep -E '^3[0-9]{6}$' | cut -c2- | awk -F'|' 'NR == FNR {w[$1] = 1; next} ($1 in w) {print toupper($2)}' - $D/elnames.txt 2>/dev/null; } | grep -E '^[A-Z0-9]{3,9}(/[A-Z0-9]{1,4})?(-[A-Z])?$' | awk '!s[$0]++' ); do
+    IFS='|' read -r x en et ek < <(grep -m1 "^$c|" $D/elnum.txt 2>/dev/null)
+    [[ $et =~ ^[0-9]{9,11}$ ]] || et=0; [[ $ek =~ ^[0-9]{1,4}$ ]] || ek=0
+    [[ $en =~ ^[0-9]{6}$ ]] || en=-
+    ew=604800; [ $en = - ] || [ $ek -gt 0 ] && { ew=3600; [ $ek -ge 2 ] && ew=21600; [ $ek -ge 3 ] && ew=86400; }   # not found the last time: the shorter waits, also when a number from before is kept
+    [ $et -gt 0 ] && [ $et -le $now ] && [ $((now - et)) -lt $ew ] && continue
+    [ $EC -ge 8 ] && break
+    EC=$((EC + 1))
+    if [ -z "$EJ" ]; then EJ=1; curl -s -m 10 -c $D/eln.jar $EU > /dev/null 2>&1; else sleep 1; fi
+    er=$(curl -s -m 10 -b $D/eln.jar --data-urlencode "call=$c" -w '\n%{http_code}' $EU 2>/dev/null)
+    # an answer without the page's own form is not an answer (an error page, a login page of some network)
+    if [ "${er##*$'\n'}" != 200 ] || [[ $er != *"Node Number Lookup"* ]]; then echo $now > $D/elnumtry.txt; break; fi
+    eq=$(printf '%s' "${er%$'\n'*}" | tr -d "\r\n" | grep -oE '<td>[^<]+</td><td align="right">[0-9]{1,6}</td>' | sed -E 's/<td>([^<]*)<\/td><td align="right">([0-9]+)<\/td>/\1 \2/' | awk -v c="$c" 'toupper($1) == c {printf "%06d", $2; exit}')
+    if [[ $eq =~ ^[0-9]{6}$ ]]; then en=$eq; ek=0; else ek=$((ek + 1)); fi
+    { grep -v "^$c|" $D/elnum.txt 2>/dev/null; echo "$c|$en|$now|$ek"; } > $D/elnum.tmp && mv -f $D/elnum.tmp $D/elnum.txt
+  done
+fi
 FAVONLY=$(printf '%s\n' "$FAVN" | grep -vxF -f <(printf '%s\n' "$BASEN") 2>/dev/null)
 FK=0
 for n in $( { printf '%s\n' "$BASEN"; printf '%s\n' "$FAVONLY"; } | awk 'NF && !s[$0]++' ); do
@@ -1025,7 +1050,7 @@ for n in $( { printf '%s\n' "$BASEN"; printf '%s\n' "$FAVONLY"; } | awk 'NF && !
 done
 # 1.7.8: keep a copy of the name lists on the card (only when they changed and are not shorter than the copy); 1.7.39: written to a .tmp file first, then renamed, so a power cut cannot leave a half-written list
 PC=/var/lib/connect-lookup/names
-if [ -d $PC ] && [ -w $PC ]; then for f in elnames.txt aslnames.txt people.txt peopleloc.txt; do
+if [ -d $PC ] && [ -w $PC ]; then for f in elnames.txt elnum.txt aslnames.txt people.txt peopleloc.txt; do
   [ -s $D/$f ] && ! cmp -s $D/$f $PC/$f 2>/dev/null && [ "$(wc -l < $D/$f)" -ge "$(wc -l < $PC/$f 2>/dev/null || echo 0)" ] && cp -p $D/$f $PC/$f.tmp 2>/dev/null && mv -f $PC/$f.tmp $PC/$f 2>/dev/null
 done; fi
 CL_EOF_NAMES
@@ -4266,6 +4291,8 @@ function own_groups($cur) {
 // 1.9.4: the callsign the hub gave for an EchoLink station (elcalls.txt, written by live.sh: time, number, callsign), for one visit. It wins over looking the number up:
 // Asterisk picks that number by the caller's internet address, so it can belong to somebody else.
 function el_told() { $f = hist_dir() . '/elcalls.txt'; if (!is_readable($f) && is_readable(HISTDIR . '/elcalls.txt')) $f = HISTDIR . '/elcalls.txt'; $o = []; if (is_readable($f)) foreach (file($f, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $l) if (preg_match('~^([0-9]{9,11}) (3[0-9]{6}) (-|[A-Z0-9]{3,9}(?:/[A-Z0-9]{1,4})?(?:-[A-Z])?)$~', $l, $m)) $o[$m[2]][] = [(int)$m[1], $m[3] === '-' ? '' : $m[3]]; return $o; }
+// 1.9.5: the EchoLink number that belongs to a callsign (elnum.txt, kept by names.sh: CALL|number|when|misses). CALL => 6 digits
+function el_nums() { static $o = null; if ($o !== null) return $o; $o = []; $f = LOGDIR . '/elnum.txt'; if (is_readable($f)) foreach (file($f, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $l) if (preg_match('~^([A-Z0-9]{3,9}(?:/[A-Z0-9]{1,4})?(?:-[A-Z])?)\|([0-9]{6})\|~', $l, $m)) $o[$m[1]] = $m[2]; return $o; }
 // rc3: a visit that has just begun (or was over within 10 seconds) and has no callsign yet: the number alone could name somebody else, so it is not looked up yet
 // ($k: a hub has given a callsign for this number in the last 3 days, so it will do so again, at the latest at its next turn after about 2 minutes)
 function el_new($s, $k = false) { static $o = null; if (($s['start'] ?? null) !== null) return ($s['end'] ?? time()) - $s['start'] < ($k ? 140 : ($s['end'] === null ? 30 : 10));
@@ -4274,7 +4301,7 @@ function el_new($s, $k = false) { static $o = null; if (($s['start'] ?? null) !=
 // callsign is there: then '-' is given back, and the page shows the number alone.
 function el_call_of($told, $s) { $b = ''; $g = 0; foreach ($told[(string)$s['node']] ?? [] as $t) if ($t[0] >= ($s['start'] ?? ($s['end'] ?? time()) - 86400) && $t[0] <= ($s['end'] ?? time() + 5)) { if ($t[1] === '') $g = $t[0]; elseif ($s['end'] !== null && (int)$t[0] === (int)$s['end']) { if ($b === '') $g = $t[0]; } else { $b = $t[1]; $g = 0; } }   // a callsign noted in the very second this visit ended is the next visit's
     if (!$g) return $b === '' && preg_match('/^3[0-9]{6}$/', (string)$s['node']) && el_new($s, !empty(array_filter($told[(string)$s['node']] ?? [], static fn($t) => $t[1] !== ''))) ? '-' : $b;
-    return $s['end'] !== null && $s['end'] - $g <= 30 && $b !== '' ? $b : '-'; }
+    return $s['end'] !== null && $s['end'] - $g <= 140 && $b !== '' ? $b : '-'; }   // 1.9.5: 140 instead of 30: the end can be logged late (45 s seen). A next station's callsign heard before that end wins (above); one that was not heard by then is unknown here
 function add_via($r) {
     $vm = via_map();
     $em = ei_map(); $et = el_told();
@@ -4301,6 +4328,13 @@ function add_via($r) {
         elseif ($e && $s['call'] === '') {
             $r['sessions'][$k]['call'] = $e['callsign'];
             if (($s['loc'] ?? '') === '') $r['sessions'][$k]['loc'] = clean_loc($e['location'] ?? '');
+        }
+        // 1.9.5: "num" = the callsign's own EchoLink number, when the station is connected under another one; '?' = not known yet, and the one it is connected under is known to be somebody else's.
+        // Only for showing: "node" stays the number the links know it by (who is keyed, Disconnect and Clear history need that one).
+        if (preg_match('/^3[0-9]{6}$/', $n)) {
+            $en = el_nums()[strtoupper(trim((string)$r['sessions'][$k]['call']))] ?? '';
+            if ($en !== '') { if ('3' . $en !== $n) $r['sessions'][$k]['num'] = $en; }
+            elseif ($tc !== '' && $tc !== '-' && ($nc = strtoupper(trim((string)($s['call'] !== '' ? $s['call'] : ($e['callsign'] ?? ''))))) !== '' && $nc !== $tc) $r['sessions'][$k]['num'] = '?';
         }
     }
     // 1.7.1: the Callsign column holds only a callsign, never a frequency or place label (for example "147.375/Blk Mtn"). For an
@@ -4818,7 +4852,7 @@ function view_mark() {
     foreach (array_slice($fs, -3) as $f) $m[] = $f . '=' . fmark($f);
     $m[] = fmark($hd . '/elcalls.txt');
     foreach (['live.txt', 'monitor.txt', 'direct.txt', 'links.txt'] as $n) { $m[] = fmark(RUNDIR . '/' . $n); $m[] = fmark(LOGDIR . '/' . $n); }
-    foreach ([LOGDIR . '/topology.json', ASTDB, LOGDIR . '/direct-starts.txt', LOGDIR . '/elnames.txt', LOGDIR . '/aslnames.txt', LOGDIR . '/people.txt', LOGDIR . '/peopleloc.txt',
+    foreach ([LOGDIR . '/topology.json', ASTDB, LOGDIR . '/direct-starts.txt', LOGDIR . '/elnames.txt', LOGDIR . '/elnum.txt', LOGDIR . '/aslnames.txt', LOGDIR . '/people.txt', LOGDIR . '/peopleloc.txt',
               '/var/www/html/connect-lookup/names.txt', '/var/www/html/connect-lookup/people.txt'] as $f) $m[] = fmark($f);
     return md5(implode('|', $m));
 }
@@ -5478,7 +5512,8 @@ function qrzBase(cs) {
 }
 function nodeCell(tr, s){
   var n = String(s.node);
-  var td = cell(tr, /^3[0-9]{6}$/.test(n) ? n.substring(1) : n);  // 1.7.12: an EchoLink node is shown without its leading 3 (the -E says what it is); data-node and everything else keep the full number
+  var own = /^3[0-9]{6}$/.test(n) && s.num ? String(s.num) : '';   // 1.9.5: the number that belongs to the callsign ('?' = not known yet)
+  var td = cell(tr, own ? (own === '?' ? 'EchoLink' : own) : /^3[0-9]{6}$/.test(n) ? n.substring(1) : n);  // 1.7.12: an EchoLink node is shown without its leading 3 (the -E says what it is); data-node and everything else keep the full number
   var m = n.match(/^[A-Za-z0-9]+(\/[A-Za-z0-9]+)?/);
   var cs = m ? m[0] : '';
   if (cs === n && /[0-9]/.test(cs) && /[A-Za-z]/.test(cs)) {
@@ -5500,7 +5535,8 @@ function nodeCell(tr, s){
     td.appendChild(b);
   }
   // 1.7.12: a small -E after an EchoLink node number and -W after a web transceiver's name (a text mark only: the link, data-node and everything that reads them are unchanged)
-  var sfx = /^3[0-9]{6}$/.test(n) ? ['-E', 'EchoLink'] : (/^[0-9]+$/.test(n) ? null : ['-W', 'Web transceiver']);
+  if (own) td.setAttribute('data-ln', n);
+  var sfx = own === '?' ? null : /^3[0-9]{6}$/.test(n) ? ['-E', 'EchoLink'] : (/^[0-9]+$/.test(n) ? null : ['-W', 'Web transceiver']);
   if (sfx) { var sp = document.createElement('span'); sp.className = 'nsfx'; sp.textContent = '\u2060' + sfx[0]; sp.style.whiteSpace = 'nowrap'; sp.title = sfx[1]; var lk = td.querySelector('a'); (lk ? lk : td).appendChild(sp); }  // inside the link where there is one, so it has exactly the node's own color
   return td;
 }
@@ -5606,6 +5642,7 @@ function buildTables(){
     if (s.start) cell(tr, dur(nowT - s.start), 'live').setAttribute('data-start', s.start);
     else cell(tr, '-', 'live');
     tr.setAttribute("data-node", s.node);
+    if (s.num) tr.setAttribute("data-num", s.num === '?' ? 'EchoLink' : '3' + s.num);
     tr.setAttribute("data-via", s.via || "");
     nb.appendChild(tr);
   });
@@ -5773,7 +5810,7 @@ function topKeyed(rows){
   var red = [], org = [], sig = '';
   for (var i = 0; i < rows.length; i++) {
     var r = rows[i]; if (!r.classList.contains('keyed') && !r.classList.contains('maybe')) continue;
-    var c = r.cells, parts = [r.getAttribute('data-node')];
+    var c = r.cells, parts = [r.getAttribute('data-num') || r.getAttribute('data-node')];
     for (var k = 1; k < 3; k++) { var x = c[k] ? c[k].textContent.trim() : ''; if (x && x !== parts[0] && x !== parts[parts.length - 1]) parts.push(x); }
     var o = r.classList.contains('talker') || r.classList.contains('maybe');
     var t = parts.map(function(p, n){ return (n === 2 ? '\u00a0' : '') + p; }).join(' \u00a0');
@@ -6205,23 +6242,29 @@ function poll(){
     // Only exact matches with a name or number that is really in the Node column of the list below are cleared (a callsign from the Callsign column alone is still refused).
     if (v.toLowerCase() === 'all') { nodes = ['All']; what = 'the whole 24-hour history'; }
     else {
-      var toks = {}, cells = document.querySelectorAll('#histBody tr td:nth-child(4)');
+      var toks = {}, shown = {}, cells = document.querySelectorAll('#histBody tr td:nth-child(4)');
       Array.prototype.forEach.call(cells, function(c){
         var t = (c.textContent || '').replace(/[\u2060\s]/g, ''), mm = t.match(/^(.+?)-([EW])$/);
         var tok = mm ? (mm[2] === 'E' ? '3' + mm[1] : mm[1]) : t;
-        if (tok) toks[tok.toLowerCase()] = tok;
+        var ln = c.getAttribute('data-ln');   // 1.9.5: shown with the callsign's own number, logged under another one
+        if (ln) { if (mm) (shown[tok] = shown[tok] || {})[ln] = 1; else toks[ln] = ln; } else if (tok) toks[tok.toLowerCase()] = tok;
       });
       var m1 = v.match(/^([0-9A-Za-z\/]+?)(?:-([EeWw]))?$/), base = m1 ? m1[1] : '', sf = m1 && m1[2] ? m1[2].toUpperCase() : '', tok2 = '', pad = function(x){ return ('000000' + x).slice(-6); };
       if (base && sf === 'E' && /^[0-9]{1,6}$/.test(base)) { tok2 = '3' + pad(base); what = 'the history of EchoLink station ' + base + '-E (logged as node ' + tok2 + ')'; }
       else if (base && sf === 'W' && /[A-Za-z]/.test(base) && toks[base.toLowerCase()]) { tok2 = toks[base.toLowerCase()]; what = 'the history of ' + tok2 + '-W'; }
       else if (base && !sf && /^[0-9]{1,7}$/.test(base)) {
         if (toks[base]) { tok2 = base; what = 'the history of node ' + base; }
-        else if (base.length <= 6 && toks['3' + pad(base)]) { tok2 = '3' + pad(base); what = 'the history of EchoLink station ' + base + '-E (logged as node ' + tok2 + ')'; }
+        else if (base.length <= 6 && (toks['3' + pad(base)] || shown['3' + pad(base)])) { tok2 = '3' + pad(base); what = 'the history of EchoLink station ' + base + '-E (logged as node ' + tok2 + ')'; }
         else { tok2 = base; what = 'the history of node ' + base; }
       }
       else if (base && !sf && /[A-Za-z]/.test(base) && toks[base.toLowerCase()]) { tok2 = toks[base.toLowerCase()]; what = 'the history of ' + tok2 + ' (shown as ' + tok2 + '-W)'; }
       if (!tok2) { say('Only All, or a name or number shown in the Node column of the list below (like 306894-E, KV4NI-W or 684972) works here, not a callsign or name from other columns. Nothing was cleared.'); return; }
       nodes = [tok2];
+      if (shown[tok2]) {
+        var lns = Object.keys(shown[tok2]), oth = {}; if (!toks[tok2]) nodes = []; nodes = nodes.concat(lns);
+        ((data && data.sessions) || []).forEach(function(s){ if (s.end !== null && lns.indexOf(String(s.node)) >= 0 && '3' + (s.num || '') !== tok2) oth[s.call || String(s.node).slice(1) + '-E'] = 1; });
+        what = 'the history of EchoLink station ' + tok2.slice(1) + '-E (logged as node ' + nodes.join(' and ') + ')' + (Object.keys(oth).length ? ' and of ' + Object.keys(oth).join(', ') + ', logged under the same number' : '');
+      }
     }
     pend = nodes;
     q.textContent = 'Are you sure? This clears ' + what + (nodes[0] === 'All' ? ' (stations connected right now stay listed).' : ' (if it is connected right now, it stays listed).');
@@ -6264,8 +6307,18 @@ function poll(){
   function who(n){
     var c = '', nm = '';
     items.forEach(function(i){ if (i.n === n) { c = i.call; nm = i.name; } });
-    if (!c) ((data && data.sessions) || []).forEach(function(s){ if (String(s.node) === n && !c) { c = s.call || ''; nm = s.name || ''; } });
+    if (!c) ((data && data.sessions) || []).forEach(function(s){ if (!c && s.num !== '?' && (s.num ? '3' + s.num : String(s.node)) === n) { c = s.call || ''; nm = s.name || ''; } });
     return (c ? ' (' + c + (nm && nm !== '-' ? ', ' + nm : '') + ')' : '');
+  }
+  // 1.9.5: a station that is connected under a number that is not its own
+  function other(n){
+    var t = '';
+    ((data && data.sessions) || []).forEach(function(s){
+      if (s.end !== null || !s.num) return;
+      if (String(s.node) === n) t += ' Careful: this number is not ' + s.call + '\'s own. ' + s.call + ' is only connected under it right now, so this blocks somebody else as well.';
+      else if ('3' + s.num === n) t += ' Careful: ' + s.call + ' is connected under another number right now (' + s.node + ', somebody else\'s). Blocking ' + n + ' does not stop a connection under that one.';
+    });
+    return t;
   }
   function call(a, n){
     return fetch('?blk=1', { method: 'POST', cache: 'no-store', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CL-Blk': '1' }, body: JSON.stringify({ a: a, n: n || '' }) })
@@ -6275,7 +6328,7 @@ function poll(){
   function confirmBox(kind, n){
     pop.replaceChildren(); pop.hidden = false; mode = 'confirm';
     pop.appendChild(el('div', 'bt', kind === 'add'
-      ? 'Block node ' + n + who(n) + '? It cannot connect to this node until you unblock it. A station that is connected now stays connected (use Disconnect for that).'
+      ? 'Block node ' + n + who(n) + '? It cannot connect to this node until you unblock it. A station that is connected now stays connected (use Disconnect for that).' + other(n)
       : 'Unblock node ' + n + who(n) + '? It will be able to connect to this node again.'));
     var bb = el('div', 'bb'), go = el('button', 'go', kind === 'add' ? 'Yes, block it' : 'Yes, unblock it'), no = el('button', '', 'Cancel');
     go.type = 'button'; no.type = 'button'; bb.appendChild(go); bb.appendChild(no); pop.appendChild(bb);
@@ -6515,6 +6568,9 @@ body:not(:has(#sw-mark)) #nodeForm input[type=button]:is([value="Connect"],[valu
 #nodeForm input[value="Delete Favorite"]{border-color:#8a8a8a !important}
 /* EchoLink numbers: the leading 3 is only the connect code, so it is not shown (the text itself is unchanged) */
 td.cl-echo-num::first-letter{font-size:0 !important}
+/* 1.9.5: an EchoLink station connected under somebody else's number: its own number is shown, the text of the cell stays the number the link has */
+td.nodeNum.cl-own .cl-ln{display:none !important}
+td.nodeNum.cl-own::after{content:attr(data-own)}
 #cl-echo-note{font-size:12px;color:#9a9a9a;margin:4px 0 6px;text-align:center}
 header{display:flex !important;align-items:center !important;flex-wrap:wrap !important}
 #cl-temp{margin-left:auto !important;align-self:center !important;font-size:15px !important;color:#d3d8df !important;white-space:nowrap !important;text-align:center !important}
@@ -6909,7 +6965,7 @@ if (!E) {
   try { E.map = JSON.parse(localStorage.getItem('cl-echo') || '{}') || {}; } catch (e) {}
 }
 var known = {};
-if (data && data.sessions) for (var j = 0; j < data.sessions.length; j++) { var x = data.sessions[j]; if (x.call && /^3[0-9]{6}$/.test(String(x.node))) known[String(x.node)] = String(x.call).trim(); }
+if (data && data.sessions) for (var j = 0; j < data.sessions.length; j++) { var x = data.sessions[j]; if (x.call && /^3[0-9]{6}$/.test(String(x.node))) { if (!x.num) known[String(x.node)] = String(x.call).trim(); else if (x.num !== '?') known['3' + x.num] = String(x.call).trim(); } }
 // A callsign at the start of a name cell opens its QRZ page (same address StumpyWare uses); -L / -R style endings are dropped for the address. A link the cell already had is replaced.
 // In the Favorites list the Name column then shows only the callsign (the words after it are left out); other tables keep their text.
 // 1.8.1: the callsign for a QRZ address: a slash ending such as /MOBILE, /P or /4 is dropped (W8LM/MOBILE -> W8LM); with a prefix in front (VE3/K4JLB,
@@ -9238,7 +9294,7 @@ if (!$cfl) echo '<tr><td colspan="6" class="off">No callsigns yet.' . ($full ? '
   function draw(d){
     var L = Array.isArray(d.links) ? d.links : [];
     // the table is built again only when something other than the two times changed; otherwise just the times are updated
-    var s = JSON.stringify([d.rx, d.tx, d.nl, d.na, L.map(function(x){ return [x.n, x.info, x.st, x.ip, x.dir, x.k, x.m, x.c, Number(x.lk) >= 0]; })]);
+    var s = JSON.stringify([d.rx, d.tx, d.nl, d.na, L.map(function(x){ return [x.n, x.own, x.info, x.st, x.ip, x.dir, x.k, x.m, x.c, Number(x.lk) >= 0]; })]);
     if (s !== sig) {
       sig = s;
       var h = '', cos = d.rx == 1, ptt = d.tx == 1;
@@ -9250,7 +9306,7 @@ if (!$cfl) echo '<tr><td colspan="6" class="off">No callsigns yet.' . ($full ? '
       L.forEach(function(x, i){
         var n = String(x.n);
         h += '<tr' + (x.k == 1 ? ' class="rColor"' : (x.m === 'C' ? ' class="cColor"' : '')) + '>';
-        h += '<td id="t' + esc(NODE) + 'c0r' + i + '" class="nodeNum">' + LQD(n) + esc(n) + '</td>';
+        h += '<td id="t' + esc(NODE) + 'c0r' + i + '" class="nodeNum' + (x.own ? ' cl-own" data-own="' + esc(x.own) : '') + '">' + LQD(n) + (x.own ? '<span class="cl-ln">' + esc(n) + '</span>' : esc(n)) + '</td>';
         if (x.info) h += '<td>' + (x.st == 1 ? '<a href="https://www.allstarlink.org/stats/' + encodeURIComponent(n) + '" target="stats">' + esc(x.info) + '</a>' : esc(x.info)) + '</td>';
         else h += '<td>' + esc(x.ip) + '</td>';
         h += '<td id="lkey' + i + '">' + ago(x.lk) + '</td><td>' + esc(x.dir) + '</td><td id="elap' + i + '">' + esc(x.el) + '</td><td>' + esc(modeText(x.m)) + '</td></tr>';
@@ -9274,7 +9330,7 @@ if (!$cfl) echo '<tr><td colspan="6" class="off">No callsigns yet.' . ($full ? '
       else if (d && d.wait) state('Waiting for the panel service on the node...');
       else if (d && d.node) { state('Live'); selfTx = d.tx == 1; window.clLQ = d.lq || null; window.clLinks = Array.isArray(d.links) ? d.links : []; draw(d); favLinked(Array.isArray(d.lnodes) ? d.lnodes.map(String) : [], Array.isArray(d.links) ? d.links : []); // 1.7.23: the page's finishing touches (hidden Mode column, callsign links, "nodes linked" line, tags) are applied in this same moment, so the rebuilt table never shows for a split second without them (that made the right side jump on every key / un-key)
         try { document.dispatchEvent(new Event('cl-redraw')); } catch (e) {} }
-      nowLinks = (d && d.node && !d.err && !d.wait) ? (Array.isArray(d.links) ? d.links : []) : null; showMode();
+      nowLinks = (d && d.node && !d.err && !d.wait) ? (Array.isArray(d.links) ? d.links : []) : null; selSeen(); showMode();
     }).catch(function(){ state('Could not reach the node.'); nowLinks = null; showMode(); }).then(function(){ busy = false; });
   }
   // The mode the node reports (status.json, the Mode column) for the link whose number is in the Node# box: its button keeps a faint tint
@@ -9282,6 +9338,29 @@ if (!$cfl) echo '<tr><td colspan="6" class="off">No callsigns yet.' . ($full ? '
   // No tint while the box is empty, holds this node's own number or anything that is not a link name, while that link is still
   // connecting, or while the status is not live. Checked at every status update and whenever the box changes.
   var nowLinks = null;
+  // 1.9.5: an EchoLink station can be linked under somebody else's number (status: n), while its own one (own) is shown and goes into the Node# box, so that a new call and Add Favorite use the
+  // right one. What is done to the link as it is now (Disconnect, the lit button, switching mode) needs n. linkOf(what the box holds) gives: the number of the link meant; '' = no such link;
+  // '?' = it fits more than one link, or the station linked under it has another number of its own: nothing is chosen; '-' = the row that was clicked is not linked any more. A clicked row (sel) counts until the box is changed.
+  var sel = null;
+  function pickRow(c){ var o = c.getAttribute('data-own') || '', n = c.textContent.trim(); sel = {v: o || n, n: n, own: o, t: Date.now()}; (nowLinks || []).forEach(function(x){ if (String(x.n) === n) { sel.ok = !!x.ok; sel.info = x.info; } }); rnode.value = sel.v; }
+  // is this link still the row that was clicked? An AllStar number is the node itself. An EchoLink number can pass to somebody else, so what the row said must still be the same
+  function isSel(x){ return String(x.n) === sel.n && String(x.own || '') === sel.own && (!/^3[0-9]{6}$/.test(sel.n) || !!x.ok === !!sel.ok && x.info === sel.info && !sel.gone); }
+  // seen gone once (or not watched for 3 s, as in a hidden tab), and never known whose number it was: whoever is under it now may be somebody else
+  function selSeen(){ if (!sel || !nowLinks) return; var t = Date.now(); if (!sel.own && !sel.ok && (t - sel.t > 3000 || !nowLinks.some(isSel))) sel.gone = true; sel.t = t; }
+  function linkOf(v){
+    var L = nowLinks || [], hit = {}, k, i;
+    if (sel && sel.v === v) {
+      for (i = 0; i < L.length; i++) if (isSel(L[i])) return sel.n;
+      if (sel.own) for (i = 0; i < L.length; i++) if (String(L[i].own || (L[i].ok ? L[i].n : '')) === v) return String(L[i].n);   // he may be back under another number: only a link known to be his
+      return '-';
+    }
+    for (i = 0; i < L.length; i++) { if (String(L[i].n) === v || String(L[i].own || '') === v) hit[String(L[i].n)] = 1; if (String(L[i].n) === v && L[i].own) return '?'; }
+    k = Object.keys(hit); return k.length > 1 ? '?' : k[0] || '';
+  }
+  // is somebody else (or somebody not known) linked under the number that is about to be called? Asterisk would then change THAT link instead of making a call
+  function taken(v, lk){ return (nowLinks || []).some(function(x){ return String(x.n) === v && v !== lk && !x.ok; }); }
+  var TAKEN = ' is the number another station is linked under right now, so nothing was sent: it would have changed that link.';
+  if (rnode) ['input', 'change'].forEach(function(t){ rnode.addEventListener(t, function(){ sel = null; }); });
   // 1.7.2: every tint (Connect, Disconnect, Monitor, Local Mon) fades out about 5 s after it appears (1.7.1: Disconnect only, after 30 s);
   // another number in the box, or another mode, starts the 5 s again.
   var nKey = null, nTimer = 0, nDone = false;
@@ -9289,10 +9368,10 @@ if (!$cfl) echo '<tr><td colspan="6" class="off">No callsigns yet.' . ($full ? '
     if (!nf) return;
     var v = rnode ? rnode.value.trim() : '', md = '', key = '';
     if (nowLinks && v !== '') {
-      var dg = /^[0-9]{1,7}$/.test(v), hit = null; key = dg ? String(Number(v)) : v;
+      var dg = /^[0-9]{1,7}$/.test(v), hit = null; key = dg ? String(Number(v)) : v; var lk = linkOf(key); if (lk && lk !== '-') key = lk;
       for (var i = 0; i < nowLinks.length; i++) if (String(nowLinks[i].n) === key) { hit = nowLinks[i]; break; }
       if (hit) md = (hit.c == 1 || hit.m === 'C') ? '' : hit.m === 'T' ? 'T' : hit.m === 'R' ? 'R' : hit.m === 'Local Monitor' ? 'L' : '';
-      else if (dg && Number(v) >= 1 && key !== NODE) md = 'N';
+      else if (dg && lk !== '?' && Number(v) >= 1 && key !== NODE) md = 'N';
     }
     if (md !== '') {
       if (nKey !== key + '|' + md) { nKey = key + '|' + md; nDone = false; clearTimeout(nTimer); nTimer = setTimeout(function(){ nDone = true; showMode(); }, 5000); }
@@ -9323,7 +9402,7 @@ if (!$cfl) echo '<tr><td colspan="6" class="off">No callsigns yet.' . ($full ? '
   var switching = 0, swSeq = 0, WANT = {connect: 'T', monitor: 'R', localmonitor: 'L'};
   function upMode(v){
     if (!nowLinks || !/^[0-9]{1,7}$/.test(v)) return '';
-    var key = String(Number(v));
+    var key = linkOf(String(Number(v)));
     for (var i = 0; i < nowLinks.length; i++) { var x = nowLinks[i]; if (String(x.n) === key) return (x.c == 1 || x.m === 'C') ? '' : x.m === 'T' ? 'T' : x.m === 'R' ? 'R' : x.m === 'Local Monitor' ? 'L' : ''; }
     return '';
   }
@@ -9334,19 +9413,25 @@ if (!$cfl) echo '<tr><td colspan="6" class="off">No callsigns yet.' . ($full ? '
     if (a === 'dtmf') { if (!v) { alert('Type a DTMF code in the Node# box first.'); return; } }
     else if (a === 'disconnect') { if (!v) { alert('Type the node number to disconnect in the Node# box first.'); return; } }
     else if (Number(v) < 1) { alert('Type a valid node number in the Node# box first.'); return; }   // as in the connect app: other wrong entries are refused by the node
+    var lk = a === 'dtmf' ? '' : linkOf(/^[0-9]{1,7}$/.test(v) ? String(Number(v)) : v);   // 1.9.5
+    if (lk === '?') { alert(v + ' can mean more than one station right now. If you mean one that is linked, click its row in the table above, then press the button again.'); return; }
+    if (lk === '-' && a === 'disconnect') { say('The station you clicked is not linked any more, or its row has changed. Nothing was sent. Click the row you mean.'); return; }
+    if (lk === '-') { lk = ''; if (WANT[a] && (nowLinks || []).some(function(x){ return String(x.n) === (/^[0-9]{1,7}$/.test(v) ? String(Number(v)) : v); })) { alert(v + TAKEN); return; } }
+    var vn = /^[0-9]{1,7}$/.test(v) ? String(Number(v)) : v;
+    if (WANT[a] && !(lk && upMode(v) === WANT[a]) && taken(vn, lk)) { alert(vn + TAKEN); return; }
     var up = WANT[a] ? upMode(v) : '';
     if (up && up !== WANT[a]) {
-      var id = ++swSeq, k = String(Number(v));   // the number as the status lists it (no leading zeros: the node refuses those for a link)
+      var id = ++swSeq, k = lk;   // the number as the status lists it (no leading zeros: the node refuses those for a link)
       switching = id; say('Switching mode...');
       var wd = setTimeout(function(){ if (switching === id) { switching = 0; say('Switching mode stopped: no answer from the node.'); } }, 25000);
       var end = function(){ clearTimeout(wd); if (switching === id) switching = 0; };
       send('disconnect', k, function(ok){
         if (!ok || switching !== id) { end(); return; }
-        setTimeout(function(){ if (switching !== id) return; send(a, k, end); }, 1000);
+        setTimeout(function(){ if (switching !== id) return; if (taken(vn, k)) { end(); say(vn + TAKEN); return; } send(a, vn, end); }, 1000);
       });
       return;
     }
-    send(a, v);
+    send(a, lk || v);   // a link that is there: the number it has in the node
   }
   // Restart Asterisk (under the Favorites list, Full control only): Asterisk restarts and the node's links drop; the status table comes back by itself
   var ipp = document.getElementById('cl-ipp'); if (ipp) ipp.addEventListener('click', function(){ var u = ipp.getAttribute('data-u') || ''; if (/^https:\/\/[A-Za-z0-9.:\[\]-]+\/$/.test(u)) { try { window.open(u, '_blank', 'noopener'); } catch (e) {} } });   // 1.9.3
@@ -9356,8 +9441,8 @@ if (!$cfl) echo '<tr><td colspan="6" class="off">No callsigns yet.' . ($full ? '
   if (form) form.addEventListener('click', function(e){ var t = e.target; if (t && t.getAttribute && t.getAttribute('data-a')) press(t.getAttribute('data-a')); });
   // a node number in the Connection Status table: one click puts it in the Node# box, a double click disconnects it
   if (tb) {
-    tb.addEventListener('click', function(e){ var c = e.target.closest ? e.target.closest('td.nodeNum') : null; if (c && rnode) { rnode.value = c.textContent.trim(); nKey = null; showMode(); } });
-    tb.addEventListener('dblclick', function(e){ var c = e.target.closest ? e.target.closest('td.nodeNum') : null; if (c && rnode) { rnode.value = c.textContent.trim(); showMode(); press('disconnect'); } });
+    tb.addEventListener('click', function(e){ var c = e.target.closest ? e.target.closest('td.nodeNum') : null; if (c && rnode) { pickRow(c); nKey = null; showMode(); } });
+    tb.addEventListener('dblclick', function(e){ var c = e.target.closest ? e.target.closest('td.nodeNum') : null; if (c && rnode) { pickRow(c); showMode(); press('disconnect'); } });
   }
   // ---------- Favorites ----------
   var ftbl = $('favs'), scanBox = $('scanmsg');
@@ -9380,7 +9465,7 @@ if (!$cfl) echo '<tr><td colspan="6" class="off">No callsigns yet.' . ($full ? '
   }
   // one click on a favorite's node number puts it in the Node# box (and remembers it for Edit Favorite); a double click connects it
   var picked = null;
-  function pick(c){ if (!rnode) return; rnode.value = c.textContent.trim(); picked = c; nKey = null; showMode(); }  // 1.7.21-rc4: nKey = null starts the 5 s tint again on every click of the same row
+  function pick(c){ if (!rnode) return; sel = null; rnode.value = c.textContent.trim(); picked = c; nKey = null; showMode(); }  // 1.7.21-rc4: nKey = null starts the 5 s tint again on every click of the same row
   if (ftbl) {
     ftbl.addEventListener('click', function(e){
       var a = e.target.closest ? e.target.closest('a[data-sort]') : null;
@@ -9768,12 +9853,21 @@ function el_call($fp, string $e): string {
     return $el[$e][1];
 }
 
+// 1.9.5: the EchoLink number that belongs to a callsign (elnum.txt, kept by names.sh), 6 digits, '' if not known
+function el_num(string $c): string {
+    static $o = [], $mt = -1;
+    $f = '/var/log/asterisk/node-history/elnum.txt'; clearstatcache(true, $f); $m = (int)@filemtime($f);
+    if ($m !== $mt) { $mt = $m; $o = []; if (is_readable($f)) foreach (@file($f, FILE_IGNORE_NEW_LINES) ?: [] as $l) if (preg_match('~^([A-Z0-9]{3,9}(?:/[A-Z0-9]{1,4})?(?:-[A-Z])?)\|([0-9]{6})\|~', $l, $x)) $o[$x[1]] = $x[2]; }
+    return $o[strtoupper(trim($c))] ?? '';
+}
+
 // what the Node Info column shows for a connected station: [text, 1 if it gets the stats-site link]
 function info($fp, string $n, array $db): array {
     if (isset($db[$n])) return [trim($db[$n][0] . ' ' . $db[$n][1] . ' ' . $db[$n][2]), ((int)$n >= 2000 && (int)$n < 3000000) ? 1 : 0];
     if (ctype_digit($n) && (int)$n >= 3000000) {
         $e = (string)(int)substr($n, 1);
-        return [el_call($fp, $e) . ' [EchoLink ' . $e . ']', 0];
+        $c = el_call($fp, $e); $o = el_num($c);
+        return [$c . ' [EchoLink ' . ($o !== '' ? (int)$o : $e) . ']', 0, $o !== '' && (int)$o !== (int)$e ? '3' . $o : '', $o !== '' && (int)$o === (int)$e];
     }
     if (ctype_digit($n)) return ['Unknown node', 0];
     if (filter_var($n, FILTER_VALIDATE_IP)) return ['Phone portal or web transceiver', 0];
@@ -9812,11 +9906,12 @@ function status($fp, array $x, array $s, array $db): array {
         if ($n === '' || isset($links[$n])) continue;
         if (count($a) >= 6) { $dir = $a[3]; $el = $a[4]; $st = strtoupper($a[5]); }
         else { $dir = $a[2] ?? ''; $el = $a[3] ?? ''; $st = (($modes[$n] ?? '') === 'C') ? 'CONNECTING' : 'ESTABLISHED'; }
-        [$it, $sl] = info($fp, $n, $db);
+        $if = info($fp, $n, $db); [$it, $sl] = $if;
         $k = $keys[$n] ?? [0, -1];
         $links[$n] = ['n' => $n, 'info' => $it, 'st' => $sl, 'ip' => (string)($a[1] ?? ''), 'dir' => (string)$dir, 'el' => (string)$el,
             'lk' => $k[1], 'k' => $k[0], 'm' => $modes[$n] ?? 'Local Monitor', 'c' => $st === 'CONNECTING' ? 1 : 0,
             'rc' => (count($a) >= 6 && ctype_digit((string)$a[2])) ? (int)$a[2] : null];
+        if (($if[2] ?? '') !== '') $links[$n]['own'] = $if[2]; if (!empty($if[3])) $links[$n]['ok'] = 1;   // 1.9.5: own = the callsign's number is another one; ok = it is known to be this one
         if ($k[1] < 0) $never[$n] = $n; else $heard[$n] = $k[1];
     }
     // most recently heard first, then the ones never heard (by node number)
@@ -9875,6 +9970,7 @@ function put_el_favs($fp, string $run, string $favs): void {
         foreach ((array)($sec['cmd'] ?? []) as $c) {
             if (!preg_match('/[0-9]{4,8}/', (string)$c, $m) || strlen($m[0]) !== 7 || $m[0][0] !== '3' || isset($out[$m[0]])) continue;
             $out[$m[0]] = el_call($fp, (string)(int)substr($m[0], 1));
+            $on = el_num($out[$m[0]]); if ($on !== '' && '3' . $on !== $m[0]) $out[$m[0]] = '-';   // 1.9.5: somebody else is connected under this number just now
             if (count($out) >= 50) break 2;
         }
     }
@@ -11217,7 +11313,7 @@ do_install() {
   fi
   # 1.7.8: folder on the card for the name lists (kept across reboots); the lists already in $LOGDIR are copied there once, never overwritten
   if install -d -m 755 "$CARDDIR" && install -d -o asterisk -g asterisk -m 755 "$CARDDIR/names"; then
-    for f in elnames.txt aslnames.txt people.txt peopleloc.txt; do [ -s "$LOGDIR/$f" ] && [ ! -e "$CARDDIR/names/$f" ] && cp -p "$LOGDIR/$f" "$CARDDIR/names/$f" && chown asterisk:asterisk "$CARDDIR/names/$f"; done
+    for f in elnames.txt elnum.txt aslnames.txt people.txt peopleloc.txt; do [ -s "$LOGDIR/$f" ] && [ ! -e "$CARDDIR/names/$f" ] && cp -p "$LOGDIR/$f" "$CARDDIR/names/$f" && chown asterisk:asterisk "$CARDDIR/names/$f"; done
     note "$CARDDIR/names (name lists, kept across reboots)"
   fi
 
