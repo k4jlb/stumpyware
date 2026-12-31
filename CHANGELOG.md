@@ -3,6 +3,10 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-31 (version 1.9.7)
+- **Added (App Users box):** a **Node** column in front of the callsign. When a watched user is seen online on a node, the node number shows there as a link that opens that node's page on the AllStarLink stats site in a new tab; it never fills the Node# box and never connects. A user on this node reads "this node"; an EchoLink-only user reads "EchoLink"; a user not seen online shows nothing. Clicking the callsign works as before. The "Watching:" line is unchanged.
+- **Unchanged:** everything else (left-side display, saved lists, packet filter, phone layout).
+
 ## 2026-12-31 (version 1.9.6)
 - **Changed (scrolling):** the main page scrolls like the Classic look. The left side (Connected now, Last 24 hours) and the right side (node panel, buttons, Favorites, App Users) each scroll on their own, depending on where the mouse is. No small inner scroll boxes: the lists simply grow. When the right side reaches its end, the left side no longer moves. Sideways scroll bars stay where a table is wider than its column. Colors, day/night/Classic, the Classic button and the phone layout are unchanged.
 - **Fixed (red keyed banner):** an EchoLink station reads in the banner as it does in the list (912367-E, or just EchoLink when its own number is not known), not 3912367. Display only; keyed matching, Disconnect and Block still use the link number.

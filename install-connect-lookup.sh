@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.9.6"
+VERSION="1.9.7"
 KEYED_FEATURE=yes   # "who is keyed": set to no (and raise VERSION) to take it off every node that installs that version
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
@@ -9026,7 +9026,7 @@ else {
 #cl-cf .cl-cft td{padding:5px 8px;border-bottom:1px solid var(--cl-line,#1b2633)}
 #cl-cf table.cl-cft{table-layout:fixed}#cl-cf .cl-cft th:nth-child(1){width:7.5em}#cl-cf .cl-cft td.st{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#cl-cf .cl-cft td.ts{width:13em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#cl-cf .cl-cft th:last-child:not(.cl-hts),#cl-cf .cl-cft td:last-child:not(.ts){width:5.5em}@media (max-width:440px){#cl-cf .cl-cft td.ts,#cl-cf .cl-cft th.cl-hts{display:none}}#cl-cf a.cl-ela{color:inherit;text-decoration:underline dotted;cursor:pointer}#cl-cf .on{color:var(--cl-gt,#35d07f);font-weight:700}#cl-cf .off{color:#8a97a8}#cl-cf .ls{color:#f2c94c;font-size:12px}
 #cl-cf form{display:inline;margin:0}#cl-cf .cl-add{margin:6px 0}
-#cl-cf{max-width:min(100%,calc(100vw - 16px));box-sizing:border-box;overflow:hidden}#cl-cf input[type=text]{width:9em;max-width:60%;font-size:16px;padding:4px 8px;box-sizing:border-box}#cl-cf .cl-add button{padding:5px 14px}#cl-cf table.cl-cft{table-layout:auto}#cl-cf .cl-cft th.cl-hst,#cl-cf .cl-cft td.st,#cl-cf .cl-cft th.cl-hts,#cl-cf .cl-cft td.ts{display:none}#cl-cf .cl-cft th.cl-nm,#cl-cf .cl-cft td.cl-nm{padding-left:.05in}#cl-cf .cl-cft th.cl-nm,#cl-cf .cl-cft td.cl-nm,#cl-cf .cl-cft th.cl-lc,#cl-cf .cl-cft td.cl-lc{text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:0;width:40%}#cl-cf .cl-cft th.cl-lc,#cl-cf .cl-cft td.cl-lc{padding-left:.15in}#cl-cf .cl-cft th.cl-nm{width:45%}#cl-cf .cl-cft td.cl-nm,#cl-cf .cl-cft td.cl-lc{color:var(--cl-txt,#d3d8df);font-size:13px}@media (max-width:440px){#cl-cf .cl-cft th.cl-lc,#cl-cf .cl-cft td.cl-lc{display:none}#cl-cf .cl-cft th.cl-nm,#cl-cf .cl-cft td.cl-nm{width:100%}}#cl-cf .cl-cft th:nth-child(1){width:auto}#cl-cf small{overflow-wrap:anywhere}#cl-cf .cl-cfmsg{margin:4px 0;padding:4px 10px;border-radius:8px;background:rgba(242,201,76,.15);color:#f2c94c;font-size:13px}html[data-cl-day] #cl-cf .cl-cfmsg{color:#7a5a00}
+#cl-cf{max-width:min(100%,calc(100vw - 16px));box-sizing:border-box;overflow:hidden}#cl-cf input[type=text]{width:9em;max-width:60%;font-size:16px;padding:4px 8px;box-sizing:border-box}#cl-cf .cl-add button{padding:5px 14px}#cl-cf table.cl-cft{table-layout:auto}#cl-cf .cl-cft th.cl-hst,#cl-cf .cl-cft td.st,#cl-cf .cl-cft th.cl-hts,#cl-cf .cl-cft td.ts{display:none}#cl-cf .cl-cft th.cl-nm,#cl-cf .cl-cft td.cl-nm{padding-left:.05in}#cl-cf .cl-cft th.cl-nm,#cl-cf .cl-cft td.cl-nm,#cl-cf .cl-cft th.cl-lc,#cl-cf .cl-cft td.cl-lc{text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:0;width:40%}#cl-cf .cl-cft th.cl-lc,#cl-cf .cl-cft td.cl-lc{padding-left:.15in}#cl-cf .cl-cft th.cl-nm{width:45%}#cl-cf .cl-cft td.cl-nm,#cl-cf .cl-cft td.cl-lc{color:var(--cl-txt,#d3d8df);font-size:13px}@media (max-width:440px){#cl-cf .cl-cft th.cl-lc,#cl-cf .cl-cft td.cl-lc{display:none}#cl-cf .cl-cft th.cl-nm,#cl-cf .cl-cft td.cl-nm{width:100%}}#cl-cf .cl-cft th:nth-child(1){width:auto}#cl-cf .cl-cft th.cl-nd,#cl-cf .cl-cft td.cl-nd{white-space:nowrap;width:1%;font-size:13px;padding-right:.1in}#cl-cf .cl-cft td.cl-nd a{color:var(--cl-gt,#35d07f);text-decoration:underline dotted}#cl-cf small{overflow-wrap:anywhere}#cl-cf .cl-cfmsg{margin:4px 0;padding:4px 10px;border-radius:8px;background:rgba(242,201,76,.15);color:#f2c94c;font-size:13px}html[data-cl-day] #cl-cf .cl-cfmsg{color:#7a5a00}
 #cl-cf .cl-ebs{display:flex;justify-content:center;gap:10px}#cl-cf .cl-cfh{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:8px;margin:0 0 6px}#cl-cf .cl-cfh h2{margin:0 !important;white-space:nowrap}#cl-cf .cl-ebs a.cl-eb{display:inline-block;margin:0;padding:6px 18px;min-width:2.6em;border-radius:999px;border:1px solid #4a5d75;background:rgba(120,150,190,.08);color:#c6d2e0 !important;font-size:16px;font-weight:600;line-height:1.2;text-decoration:none;transition:background .15s,color .15s}#cl-cf .cl-ebs a.cl-eb:hover{background:#4a5d75;color:#fff !important}
 #cl-cf .cl-ebs a#cl-cfrm{border-color:#9277e6;background:rgba(146,119,230,.12);color:#c5b2ff !important}#cl-cf .cl-ebs a#cl-cfrm:hover,#cl-cf .cl-ebs a#cl-cfrm[aria-pressed=true]{background:#7a5cd6;border-color:#9277e6;color:#fff !important}
 html[data-cl-day] #cl-cf .cl-ebs a.cl-eb{border-color:#8794a5;background:#fff;color:#33404f !important}html[data-cl-day] #cl-cf .cl-ebs a.cl-eb:hover{background:#5d6b7d;color:#fff !important}html[data-cl-day] #cl-cf .cl-ebs a#cl-cfrm{border-color:#6a4bc4;color:#5535ad !important}html[data-cl-day] #cl-cf .cl-ebs a#cl-cfrm:hover,html[data-cl-day] #cl-cf .cl-ebs a#cl-cfrm[aria-pressed=true]{background:#6a4bc4;color:#fff !important}
@@ -9043,12 +9043,12 @@ html[data-cl-day] #cl-cf{background:#f1eee6}html[data-cl-day] #cl-cf .ls{color:#
 <?php if ($full) { ?>
 <form method="post" action="./" class="cl-add"><input type="text" name="call" maxlength="16" placeholder="Callsign" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false" size="9"> <button class="small" name="Submit" value="Add Callsign" type="submit">Add</button></form>
 <?php } ?>
-<table class="cl-cft"><thead><tr><th>Callsign</th><th class="cl-nm">Name</th><th class="cl-lc">Location</th><th class="cl-hst">Status</th><th class="cl-hts">Last seen</th><?php if ($full) echo '<th></th>'; ?></tr></thead><tbody>
+<table class="cl-cft"><thead><tr><th class="cl-nd">Node</th><th>Callsign</th><th class="cl-nm">Name</th><th class="cl-lc">Location</th><th class="cl-hst">Status</th><th class="cl-hts">Last seen</th><?php if ($full) echo '<th></th>'; ?></tr></thead><tbody>
 <?php
 $cfl = cf_list(); $cfs = @json_decode((string)@file_get_contents(CALLSEEN), true); if (!is_array($cfs)) $cfs = []; $cfn = cf_names();
 foreach ($cfl as $c) {
     $sn = isset($cfs[$c]) ? $cfs[$c] : null;
-    echo '<tr data-c="' . h($c) . '"><td>' . h($c) . '</td><td class="cl-nm">' . h((string)($cfn[$c]['n'] ?? '')) . '</td><td class="cl-lc">' . h((string)($cfn[$c]['l'] ?? '')) . '</td><td class="off st">checking...</td><td class="ls ts" data-t="' . ($sn ? (int)$sn[0] : 0) . '" data-n="' . h($sn ? $sn[1] : '') . '"></td>';
+    echo '<tr data-c="' . h($c) . '"><td class="cl-nd"></td><td>' . h($c) . '</td><td class="cl-nm">' . h((string)($cfn[$c]['n'] ?? '')) . '</td><td class="cl-lc">' . h((string)($cfn[$c]['l'] ?? '')) . '</td><td class="off st">checking...</td><td class="ls ts" data-t="' . ($sn ? (int)$sn[0] : 0) . '" data-n="' . h($sn ? $sn[1] : '') . '"></td>';
     if ($full) echo '<td><form method="post" action="./"><input type="hidden" name="call" value="' . h($c) . '"><button class="small" name="Submit" value="Remove Callsign" type="submit">Remove</button></form></td>';
     echo "</tr>\n";
 }
@@ -9110,7 +9110,7 @@ if (!$cfl) echo '<tr><td colspan="6" class="off">No callsigns yet.' . ($full ? '
     if (isAdd) { Array.prototype.forEach.call(tb.querySelectorAll('tr:not([data-c])'), function(x){ x.parentNode.removeChild(x); });
       var tr = document.createElement('tr'); tr.setAttribute('data-c', call);
       function td(cls, t){ var c = document.createElement('td'); if (cls) c.className = cls; if (t) c.textContent = t; tr.appendChild(c); return c; }
-      td('', call); td('cl-nm', ''); td('cl-lc', ''); td('off st', 'checking...'); var ts = td('ls ts', ''); ts.setAttribute('data-t', '0'); ts.setAttribute('data-n', '');
+      td('cl-nd', ''); td('', call); td('cl-nm', ''); td('cl-lc', ''); td('off st', 'checking...'); var ts = td('ls ts', ''); ts.setAttribute('data-t', '0'); ts.setAttribute('data-n', '');
       if (box.getAttribute('data-full') === '1') { var rc = td('', ''), rf = document.createElement('form'), hi = document.createElement('input'), rb = document.createElement('button'); rf.method = 'post'; rf.setAttribute('action', './'); hi.type = 'hidden'; hi.name = 'call'; hi.value = call;
         rb.className = 'small'; rb.name = 'Submit'; rb.value = 'Remove Callsign'; rb.type = 'submit'; rb.textContent = 'Remove'; rf.appendChild(hi); rf.appendChild(rb); rc.appendChild(rf); bindForm(rf); }
       tb.appendChild(tr); var inp0 = f.querySelector('input[name=call]'); if (inp0) inp0.value = ''; say(m); fillNames();
@@ -9150,6 +9150,12 @@ if (!$cfl) echo '<tr><td colspan="6" class="off">No callsigns yet.' . ($full ? '
           var cm = /^(?:In Conference|Connect to)\s*(\*[^*]+\*)/i.exec(e0.l);
           if (cm) { txt(', ' + (/^Connect/i.test(e0.l) ? 'connected to ' : 'in conference ')); elink(cm[1], e0.cn); } else if (e0.l && /^In Conference|^Connect to/i.test(e0.l)) txt(', ' + e0.l);
           if (x.e.length > 1) txt(' (+' + (x.e.length - 1) + ' more)'); elAny = true; }
+        (function(){ var nc = r.querySelector('td.cl-nd'); if (!nc) return; nc.textContent = '';   // 1.9.7: the node this user is on, in front of the callsign (like Connected now and Favorites); a link to its AllStarLink stats page (nothing when not seen online)
+          if (x.on && x.on.length) x.on.forEach(function(n, i){ if (i) nc.appendChild(document.createTextNode(', '));
+            if (n === me) nc.appendChild(document.createTextNode('this node'));
+            else if (/^[0-9]{4,7}$/.test(n) && Number(n) >= 2000 && Number(n) < 3000000) { var a = document.createElement('a'); a.href = 'https://www.allstarlink.org/stats/' + encodeURIComponent(n); a.target = 'stats'; a.rel = 'noopener noreferrer'; a.textContent = n; a.title = 'Open node ' + n + ' on the AllStarLink stats page'; nc.appendChild(a); }
+            else nc.appendChild(document.createTextNode(n)); });
+          else if (x.e && x.e.length) nc.appendChild(document.createTextNode('EchoLink')); })();
         if (any) { st.className = 'on st'; st.textContent = ''; st.appendChild(parts); st.title = st.textContent; r.querySelector('.ts').textContent = ''; }
         else { st.className = 'off st'; st.textContent = '\u25CB not seen' + (d.elok ? '' : ' (EchoLink list not read yet)') + (d.fresh ? '' : ' (waiting for the stats site)'); setLast(r, x.seen, x.seenon); }
       });
@@ -9173,7 +9179,7 @@ if (!$cfl) echo '<tr><td colspan="6" class="off">No callsigns yet.' . ($full ? '
             else el = document.createElement('span');
             el.className = 'cl-chip' + (here ? ' cl-here' : ''); el.textContent = x.c; el.title = tip; el.setAttribute('data-hub', num); }
           chips.appendChild(el);
-          (function(){ var rr = box.querySelector('tbody tr[data-c="' + x.c + '"]'), c0 = rr && rr.cells[0]; if (!c0) return;   // 1.9.2: the callsign in the Add favorite list is orange too while they are on, and works like the chip above (a tap puts the hub in Node#, never connects)
+          (function(){ var rr = box.querySelector('tbody tr[data-c="' + x.c + '"]'), c0 = rr && rr.cells[1]; if (!c0) return;   // 1.9.2: the callsign in the Add favorite list is orange too while they are on, and works like the chip above (a tap puts the hub in Node#, never connects)
             c0.textContent = x.c; if (!on) return; var q;
             if (num && nb) { q = document.createElement('a'); q.href = '#'; q.addEventListener('click', function(ev){ ev.preventDefault(); nb.value = num; try { nb.dispatchEvent(new Event('input', {bubbles: true})); nb.dispatchEvent(new Event('change', {bubbles: true})); } catch (e) {} try { nb.scrollIntoView({block: 'center'}); } catch (e) {} }); }
             else q = document.createElement('span');

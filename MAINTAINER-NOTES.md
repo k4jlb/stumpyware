@@ -1,9 +1,9 @@
-# Maintainer notes (for K4JLB) - StumpyWare 1.9.6
+# Maintainer notes (for K4JLB) - StumpyWare 1.9.7
 
 Two parts: (A) how the program is built, (B) how to publish an update.
 Friends just download the new installer and run it again; it updates in place.
 
-## A. How StumpyWare 1.9.6 is put together
+## A. How StumpyWare 1.9.7 is put together
 
 **One file does everything.** `install-connect-lookup.sh` contains the web page, the
 background scripts and the service files. Running it writes them to the node. It keeps
@@ -218,3 +218,5 @@ these files. The installer only ever uses the node number its user types.
 **1.7.27.** Links file: the keyed loop in `live.sh` reads `RPT_LINKS` and the names from `RPT_ALINKS` into `/run/connect-lookup/links.txt` (two lines, rewritten only when they change); `index.php` `own_groups()` turns it into "via <link>" (rules: only stations in live.txt, a station under two links or a link name twice leaves the stats answer alone, keyed.txt must be fresh). Asterisk refreshes RPT_LINKS on link connect, drop, key and un-key, not when a neighbour's list alone changes, so it can lag. Left red: in the panel hook (`window.panelKeyed`) the old `clSrc` keep-lit rule is gone and the panel row alone drives a link (`window.clAll` / `inPanel`; letter names too). Own-node check: `panel-ami.php` `net_update()` (ping -c 4 -i 0.3 started in the background every 15 s while a page is open, 20-ping window, same LQ_ limits, 3-read hold, traffic from /proc/net/dev on the default-route interface; `lq.net`, `lq.own` = worst of links and pings). Dot boxes: `lqShow/lqLater` in the main page (LQ_STAY = 10000 ms). EchoLink: `live.sh` names loop asks `echolink dbget nodename N` (ELMOD flag, one try per run on a node without the module). Test scripts are in the project's TEST-HARNESS (scripts-1.7.27).
 
 **1.9.6, scrolling and banner.** The new look scrolls like Classic: no inner boxes (50-row cap script switched off with `if (false && ...)`; Favorites box rule now for every look). `.hscroll` keeps its sideways bar (no max-height); `#nscroll` gets class `hov` only while wider than its column. In the panel, `wcPass`/`wcDoc` no longer hand wheel clicks to the page while the panel itself can scroll. The keyed banner reads EchoLink numbers like the list (`data-num` now holds the number without the 3; display only). Old 1.8.5 wheel test fails by design. Released as the tested rc2 code with only the label changed.
+
+**1.9.7, App Users node column.** `td.cl-nd` is the first cell of each App Users row (callsign is now cells[1]; the Add-favorite orange mark was moved to cells[1]). It is filled in the `?callfavs=1` status loop from `x.on` (stats link for 2000-2999999, "this node" for this node) or "EchoLink" when only `x.e` is set. Plain link, no click handler.
