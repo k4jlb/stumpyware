@@ -9,7 +9,7 @@ match the checksum in README.md.
 - **Changed (own dot):** the dot beside this node's own number (and in the title) is **blue** when its internet is good. Green, orange and red are for links, so a page no longer shows its own node green and the other one orange as if the other node were bad. The link box names both nodes and says the reading is about the connection between them.
 - **Changed (marks):** the orange mark for a station talking behind a link, and the orange in the Favorites list, are a little brighter.
 - **Unchanged:** the limits (0.5 % lost = shaky, 5 % = bad, 100 ms jitter, 400 ms one way), the layout, the saved lists, the packet filter.
-- **Known limits:** what the other end receives is counted only when this node runs app_rpt 3.4.1 or newer, and needs about 3 to 4 minutes of talk toward them in 10 minutes. A node on an older StumpyWare keeps the old count until it is updated.
+- **Known limits:** Asterisk counts one long gap in the audio as only 10 lost packets, so a link with long drop-outs reads lower than it is (as before). What the other end receives is counted only when this node runs app_rpt 3.4.1 or newer, and needs about 3 to 4 minutes of talk toward them in 10 minutes. A node on an older StumpyWare keeps the old count until it is updated.
 - **Not proven:** the new count on a real node with real loss (checked with Asterisk's own buffer code and a pretend node).
 
 ## 2026-12-31 (version 1.9.7)

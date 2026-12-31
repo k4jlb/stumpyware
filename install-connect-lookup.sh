@@ -6006,7 +6006,7 @@ function poll(){
     wy2.style.color = r.g === 'g' || r.g === 'n' ? '' : C[r.g];
     p.appendChild(wy2);
     if (r.g === 'o' || r.g === 'r') { var bt = x.createElement('div'); bt.style.marginTop = '6px'; bt.textContent = 'This is about the connection between the two nodes. It does not say that either node is bad.'; p.appendChild(bt); }
-    ft.textContent = 'Shaky: 0.5 % lost (AllStarLink manual: should be zero; counted while somebody talks, at least 40 seconds in the last 10 minutes), 100 ms jitter (Cisco), over 400 ms one way (ITU), 4 reconnects within 30 seconds. Bad: 5 % lost (ITU). AllStarLink gives no limit for jitter or delay.'; p.appendChild(ft);
+    ft.textContent = 'Shaky: 0.5 % lost (AllStarLink manual: should be zero; counted while somebody talks, at least 40 seconds in the last 10 minutes; Asterisk counts a long gap as only 10 packets, so long drop-outs read low), 100 ms jitter (Cisco), over 400 ms one way (ITU), 4 reconnects within 30 seconds. Bad: 5 % lost (ITU). AllStarLink gives no limit for jitter or delay.'; p.appendChild(ft);
   }
   var lqTm = 0, LQ_STAY = 15000;   // 1.7.27-rc3: the box opens when the mouse is on the dot, stays while the mouse is on the dot or in the box, and closes by itself 15 seconds after the mouse leaves both (1.7.32: 15, was 10)
   function lqHover(){ try { return !!(window.matchMedia && window.matchMedia('(hover: hover)').matches); } catch (e) { return false; } }
@@ -10026,6 +10026,7 @@ const LQ_LOSS_O = 0.5; const LQ_LOSS_R = 5;     // percent lost, own count: this
 const LQ_CNT_N = 2000;        // what we receive: judged over at least this many packets (40 seconds of steady talk)
 const LQ_CNT_K = 10;          // what they receive, from their report: over at least this many thousand (their packet number comes in whole thousands)
 const LQ_OLD = 600;           // seconds: loss and spread older than this do not count
+const LQ_BACK = 10;           // the lost number going back by more than this = Asterisk started it again (a few back are normal: a late packet is taken off again)
 const LQ_FAST = 3;            // seconds between two counts while somebody on a link is talking
 const LQ_JIT_O = 100;         // arrival spread ms: this much or more = shaky
 const LQ_DLY_O = 400;         // estimated one-way delay ms: over = shaky
@@ -10191,20 +10192,22 @@ $LQ = ['at' => 0, 'out' => ['t' => 0, 'ok' => false, 'own' => 'n', 'links' => (o
 // An IAX voice packet is 20 ms, so a stretch of T seconds of talk is T * 50 packets (the node's own packet number comes in whole thousands, too coarse).
 function lq_count(?array &$c, array $m, array $L, float $now, bool $marks): array {
     if ($c === null || $c['ch'] !== $m['ch'] || $m['jl'] < 0) $c = ['ch' => $m['ch'], 'p' => null, 'l' => [], 'r' => []];
+    // the numbers started again under the same (cut-off) line name: nothing from before counts, and this reading is the new starting point
+    if ($c['p'] !== null && ($m['kl'] < $c['p']['kl'] || $m['xl'] < $c['p']['x'] - LQ_BACK)) { $c['p'] = null; $c['l'] = []; }
     if ($m['xr'] > 0x7fffff) $m['xr'] -= 0x1000000;   // late packets can take the lost number below zero; the other end sends it in 24 bits
     $k = !empty($L['k']); $uk = (int)($L['uk'] ?? -1); $p = $c['p'];
     if ($p !== null && $p['k'] && $k) {
         $t = $now - $p['at'];
         if ($t > 0 && $t <= 30 && ($uk < 0 || $uk > $t + 1)) $c['l'][] = [$t * 50, $m['xl'] - $p['x'], $now];   // keyed at both reads and not un-keyed in between
     }
-    $c['p'] = ['k' => $k, 'x' => $m['xl'], 'at' => $now];
+    $c['p'] = ['k' => $k, 'x' => $m['xl'], 'kl' => $m['kl'], 'at' => $now];
     $c['l'] = array_values(array_filter($c['l'], function ($e) use ($now) { return $now - $e[2] < LQ_OLD; }));
     $n = array_sum(array_column($c['l'], 0));
     while ($c['l'] && $n - $c['l'][0][0] >= LQ_CNT_N) { $n -= $c['l'][0][0]; array_shift($c['l']); }
     $l = $n >= LQ_CNT_N ? round(100 * max(0, array_sum(array_column($c['l'], 1))) / $n, 1) : null;
     // the other end's report: their count of our audio; right only when this node marks the end of a transmission (app_rpt 3.4.1 and newer)
     $e = $c['r'] ? end($c['r']) : null;
-    if (!$marks || ($e !== null && ($m['kr'] < $e[0] || abs($m['xr'] - $e[1]) > 100000))) $c['r'] = [];
+    if (!$marks || ($e !== null && ($m['kr'] < $e[0] || $m['xr'] < $e[1] - LQ_BACK || $m['xr'] - $e[1] > 100000))) $c['r'] = [];
     if ($marks && ($e === null || !$c['r'] || $m['kr'] !== $e[0] || $m['xr'] !== $e[1])) $c['r'][] = [$m['kr'], $m['xr'], $now];
     while ($c['r'] && $now - $c['r'][0][2] >= LQ_OLD) array_shift($c['r']);
     $r = null;
