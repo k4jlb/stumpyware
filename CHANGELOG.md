@@ -3,7 +3,7 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
-## 2026-12-31 (version 1.9.6-rc2)
+## 2026-12-31 (version 1.9.6)
 - **Changed (scrolling):** the main page scrolls like the Classic look. The left side (Connected now, Last 24 hours) and the right side (node panel, buttons, Favorites, App Users) each scroll on their own, depending on where the mouse is. No small inner scroll boxes: the lists simply grow. When the right side reaches its end, the left side no longer moves. Sideways scroll bars stay where a table is wider than its column. Colors, day/night/Classic, the Classic button and the phone layout are unchanged.
 - **Fixed (red keyed banner):** an EchoLink station reads in the banner as it does in the list (912367-E, or just EchoLink when its own number is not known), not 3912367. Display only; keyed matching, Disconnect and Block still use the link number.
 - **Unchanged:** the left-side rows, the saved lists, the packet filter, the phone layout (Quick actions stay at the bottom; Last 24 hours shows 10 rows with search and Show all).
