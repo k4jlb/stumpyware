@@ -1,9 +1,9 @@
-# Maintainer notes (for K4JLB) - StumpyWare 1.9.7
+# Maintainer notes (for K4JLB) - StumpyWare 1.9.8
 
 Two parts: (A) how the program is built, (B) how to publish an update.
 Friends just download the new installer and run it again; it updates in place.
 
-## A. How StumpyWare 1.9.7 is put together
+## A. How StumpyWare 1.9.8 is put together
 
 **One file does everything.** `install-connect-lookup.sh` contains the web page, the
 background scripts and the service files. Running it writes them to the node. It keeps
@@ -220,3 +220,5 @@ these files. The installer only ever uses the node number its user types.
 **1.9.6, scrolling and banner.** The new look scrolls like Classic: no inner boxes (50-row cap script switched off with `if (false && ...)`; Favorites box rule now for every look). `.hscroll` keeps its sideways bar (no max-height); `#nscroll` gets class `hov` only while wider than its column. In the panel, `wcPass`/`wcDoc` no longer hand wheel clicks to the page while the panel itself can scroll. The keyed banner reads EchoLink numbers like the list (`data-num` now holds the number without the 3; display only). Old 1.8.5 wheel test fails by design. Released as the tested rc2 code with only the label changed.
 
 **1.9.7, App Users node column.** `td.cl-nd` is the first cell of each App Users row (callsign is now cells[1]; the Add-favorite orange mark was moved to cells[1]). It is filled in the `?callfavs=1` status loop from `x.on` (stats link for 2000-2999999, "this node" for this node) or "EchoLink" when only `x.e` is set. Plain link, no click handler.
+
+**1.9.8, lost packets on a link.** `lq_count()` (panel-ami.php) is the only source for loss, both for the dot and for the box. It uses netstats "lost" only. Not used: "dropped" (jitterbuf.c throws frames away on purpose to shorten its buffer) and the loss % (a running average that goes up 2 % at each un-key of a sender without an end mark, then stands still). What we receive: `lost` between two reads with the link keyed at both and no un-key in between (SawStat column 4, `uk`), divided by seconds * 50; read every `LQ_FAST` = 3 s while a link talks; at least 2000 packets, the last 10 minutes only. What they receive: their report, over at least 10 thousand packets, only if `rpt show version` is 3.4.1 or newer (app_rpt sends the end mark, AST_FRAME_CNG, since then). A color that came only from loss clears with the count (`lq_hold`). The own-node dot has its own class `i` (blue = good). Checked with Asterisk's real jitterbuf.c driven by made-up talk: true 0 / 0.2 / 1.6 / 6.8 % read 0.0 / 0.2 / 1.5 / 6.8 % on average; 1.9.7 read a perfect line from an old sender as 1.6 %. Late packets that miss their turn are not in Asterisk's lost number; they show in the jitter.

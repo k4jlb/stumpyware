@@ -434,5 +434,5 @@ VERIFY YOUR COPY (optional)
   On the node:
     sha256sum install-connect-lookup.sh
   should print:
-    780f75005ae6f7661bad0aea86e55f03cf8398f7381e0b10d4c4c69622e52d31
+    e5c5264c8b68536cfe8a6f32a2dfed3c1132057b72b8cd4f7f43d328f2c052d7
   You can also read the whole script in any text editor before running it.

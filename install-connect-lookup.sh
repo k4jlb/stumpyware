@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.9.7"
+VERSION="1.9.8"
 KEYED_FEATURE=yes   # "who is keyed": set to no (and raise VERSION) to take it off every node that installs that version
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
@@ -5019,7 +5019,7 @@ body.day #nowKeyed span.talker{box-shadow:inset 5px 0 0 #d97800;background:linea
 #nowKeyed span.talker::before,#nowKeyed span.solo::before{content:'keyed'}
 @media (max-width:700px){#nowKeyed span{margin-top:11px}}
 .hvm,.hvm:hover,body.day .hvm{color:#7d8794;font-style:normal;font-weight:400}
-tr.maybe td:first-child{box-shadow:inset 3px 0 0 rgba(217,138,31,.45)}
+tr.maybe td:first-child{box-shadow:inset 3px 0 0 rgba(255,162,31,.8)}
 tr.behind td{box-shadow:inset 0 1px 0 #6e3a3a,inset 0 -1px 0 #6e3a3a}
 tr.behind td:first-child{box-shadow:inset 1px 0 0 #6e3a3a,inset 0 1px 0 #6e3a3a,inset 0 -1px 0 #6e3a3a}
 tr.behind td:last-child{box-shadow:inset -1px 0 0 #6e3a3a,inset 0 1px 0 #6e3a3a,inset 0 -1px 0 #6e3a3a}
@@ -5110,7 +5110,7 @@ h2{margin:18px 0 6px}
 #main tr.behind{border-color:#6e3a3a}
 #main tr.keyed.talker{background:#10161e;border-color:#1b2633;box-shadow:none}
 body.cls:not(.day) #main tr.keyed.talker{background:#161616;border-color:#2a2a2a}
-#main tr.maybe{box-shadow:inset 3px 0 0 rgba(217,138,31,.45)}
+#main tr.maybe{box-shadow:inset 3px 0 0 rgba(255,162,31,.8)}
 #main tr.keyed.talker td,#main tr.keyed.talker td:first-child,#main tr.keyed.talker td:last-child{box-shadow:none;background:transparent}
 #main tr.keyed.talker{padding-left:18px}
 #main tr.keyed.talker td:first-child{padding-left:0;background-image:none}
@@ -5917,15 +5917,15 @@ function poll(){
   }
   // 1.7.27: link quality dots (green / orange / red / gray). The dots sit in front of the node numbers of the connection table in the panel and
   // beside the node number in the title. A click on a dot opens a small box with the details; a click anywhere else closes it. Left-hand tables are not touched.
-  var LQCOL = {g: '#2fbf71', o: '#ff9f1c', r: '#ff4d4d', n: '#6b7280'}, LQCOLD = {g: '#15894a', o: '#c96d00', r: '#d12525', n: '#8a93a3'};
+  var LQCOL = {i: '#4aa8ff', g: '#2fbf71', o: '#ff9f1c', r: '#ff4d4d', n: '#6b7280'}, LQCOLD = {i: '#1f6fc4', g: '#15894a', o: '#c96d00', r: '#d12525', n: '#8a93a3'};
   var LQWORD = {g: 'good', o: 'shaky', r: 'bad', n: 'no data'};
   var lqOpen = null;   // {doc, key}
   function lqCss(x){
     if (x.getElementById('cl-lq-css')) return;
     var s = x.createElement('style'); s.id = 'cl-lq-css';
     s.textContent = 'td:has(>.lqd){white-space:nowrap}#cl-lq-title{width:12px;height:12px;margin:0 8px 2px 0}.lqd{display:inline-block;width:9px;height:9px;border-radius:50%;margin:0 6px 1px 0;vertical-align:middle;cursor:pointer;background:' + LQCOL.n + ';flex:none}' +
-      '.lqd.g{background:' + LQCOL.g + '}.lqd.o{background:' + LQCOL.o + '}.lqd.r{background:' + LQCOL.r + '}.lqd.n{background:' + LQCOL.n + '}' +
-      'html[data-cl-day] .lqd.g,body.day .lqd.g{background:' + LQCOLD.g + '}html[data-cl-day] .lqd.o,body.day .lqd.o{background:' + LQCOLD.o + '}html[data-cl-day] .lqd.r,body.day .lqd.r{background:' + LQCOLD.r + '}html[data-cl-day] .lqd.n,body.day .lqd.n{background:' + LQCOLD.n + '}' +
+      '.lqd.i{background:' + LQCOL.i + '}.lqd.g{background:' + LQCOL.g + '}.lqd.o{background:' + LQCOL.o + '}.lqd.r{background:' + LQCOL.r + '}.lqd.n{background:' + LQCOL.n + '}' +
+      'html[data-cl-day] .lqd.i,body.day .lqd.i{background:' + LQCOLD.i + '}html[data-cl-day] .lqd.g,body.day .lqd.g{background:' + LQCOLD.g + '}html[data-cl-day] .lqd.o,body.day .lqd.o{background:' + LQCOLD.o + '}html[data-cl-day] .lqd.r,body.day .lqd.r{background:' + LQCOLD.r + '}html[data-cl-day] .lqd.n,body.day .lqd.n{background:' + LQCOLD.n + '}' +
       '#cl-lq-pop{position:absolute;z-index:99999;width:300px;max-width:calc(100vw - 8px);box-sizing:border-box;padding:10px 12px;border-radius:8px;border:1px solid #3a4560;background:#1a2233;color:#e8ecf4;font:13px/1.35 "Segoe UI",Arial,sans-serif;text-align:left;text-indent:0;white-space:normal;box-shadow:0 6px 20px rgba(0,0,0,.55)}' +
       '#cl-lq-pop.day{background:#fff;color:#1b1b1b;border-color:#b8c0cc;box-shadow:0 6px 20px rgba(0,0,0,.25)}' +
       '#cl-lq-pop b.t{display:block;font-size:14px;margin-bottom:5px}#cl-lq-pop .rw{display:flex;justify-content:space-between;gap:10px;padding:1px 0}#cl-lq-pop .rw span:last-child{text-align:right}' +
@@ -5942,9 +5942,9 @@ function poll(){
   function lqPaint(x, d){
     var dots = x.querySelectorAll('.lqd');
     for (var i = 0; i < dots.length; i++) {
-      var k = dots[i].getAttribute('data-lq'), r = lqRec(d, k); var g = r ? r.g : 'n', wait = false; if (g !== 'n') delete lqSince[k]; else { if (!lqSince[k]) lqSince[k] = Date.now(); if (Date.now() - lqSince[k] < 90000) { g = 'g'; wait = true; } } var want = 'lqd ' + g;
+      var k = dots[i].getAttribute('data-lq'), r = lqRec(d, k); var g = r ? r.g : 'n', wait = false; if (g !== 'n') delete lqSince[k]; else { if (!lqSince[k]) lqSince[k] = Date.now(); if (Date.now() - lqSince[k] < 90000) { g = 'g'; wait = true; } } var want = 'lqd ' + (k === 'own' && g === 'g' ? 'i' : g);   // 1.9.8: this node's own dot is about its internet only, so good is blue there: green / orange is for links
       if (dots[i].className !== want) dots[i].className = want;
-      var al = 'Link quality: ' + (wait ? 'no reading yet' : LQWORD[g]); if (dots[i].getAttribute('aria-label') !== al) dots[i].setAttribute('aria-label', al);
+      var al = (k === 'own' ? 'This node\'s own internet: ' : 'Link quality: ') + (wait ? 'no reading yet' : LQWORD[g]); if (dots[i].getAttribute('aria-label') !== al) dots[i].setAttribute('aria-label', al);
     }
   }
   function lqRow(p, a, b, col){ var r = p.ownerDocument.createElement('div'); r.className = 'rw'; var s1 = p.ownerDocument.createElement('span'), s2 = p.ownerDocument.createElement('span'); s1.textContent = a; s2.textContent = b; if (col) s2.style.color = col; r.appendChild(s1); r.appendChild(s2); p.appendChild(r); }
@@ -5956,15 +5956,16 @@ function poll(){
     if (!r) { t.textContent = 'Link quality: no reading yet'; var w0 = x.createElement('div'); w0.textContent = 'Not checked yet. A dot starts green and goes gray if no reading comes within 90 seconds. The first one takes about 20 seconds.'; p.appendChild(w0); return; }
     var q = r.q || null, ft = x.createElement('div'); ft.className = 'ft';
     if (r.own) {
-      t.textContent = 'Your node ' + (window.CL_NODE || '') + ': ' + LQWORD[r.g]; t.style.color = C[r.g];
+      t.textContent = 'Your node ' + (window.CL_NODE || '') + ', internet: ' + LQWORD[r.g]; t.style.color = C[r.g === 'g' ? 'i' : r.g];
       var ln = q && q.links ? Object.keys(q.links) : [], bad = 0, nn = 0;
       if (!ln.length) { var w1 = x.createElement('div'); w1.textContent = 'Nothing is linked, so there is nothing to measure.'; p.appendChild(w1); }
+      else { var lh = x.createElement('b'); lh.textContent = 'Links (the connection between two nodes)'; p.appendChild(lh); }
       ln.forEach(function (n) { var o = q.links[n]; nn++; if (o.g === 'o' || o.g === 'r') bad++; lqRow(p, n, LQWORD[o.g] + (typeof o.rtt === 'number' && o.rtt >= 0 ? ' (' + o.rtt + ' ms)' : ''), C[o.g]); });
       // 1.7.27-rc3: the node's own internet result (pings from the node to a public server) and the whole node's network traffic
       var nt = q && q.net ? q.net : null, nb = 0;
       var nh = x.createElement('div'); nh.className = 'wy'; var nb0 = x.createElement('b'); nb0.textContent = 'Your own internet'; nh.appendChild(nb0); p.appendChild(nh);
       if (nt && nt.ok && nt.g !== 'n') {
-        var NC = C[nt.g]; nb = (nt.g === 'o' || nt.g === 'r') ? 1 : 0;
+        var NC = C[nt.g === 'g' ? 'i' : nt.g]; nb = (nt.g === 'o' || nt.g === 'r') ? 1 : 0;
         lqRow(p, 'Pings to ' + nt.tgt, LQWORD[nt.g], NC);
         lqRow(p, 'Round trip (average / worst)', lqNum(nt.avg, ' ms') + ' / ' + lqNum(nt.max, ' ms'));
         lqRow(p, 'Spread of the round trip', lqNum(nt.jit, ' ms'));
@@ -5976,17 +5977,19 @@ function poll(){
       if (nt && nt.tr) lqRow(p, 'Whole node traffic (' + nt.tr['if'] + ')', 'in ' + Math.round(nt.tr['in'] / 102.4) / 10 + ' KB/s, out ' + Math.round(nt.tr.out / 102.4) / 10 + ' KB/s');
       var wy = x.createElement('div'); wy.className = 'wy';
       // 1.7.28-rc1: the color above is ONLY the node's own internet result; the links keep their own dots
-      wy.textContent = !(nt && nt.ok) ? 'Your own internet could not be measured now, so this dot stays gray. Each link has its own dot.' : nt.g === 'n' ? 'Pings are blocked on this network, so your own internet cannot be measured here and this dot stays gray. Each link has its own dot.' : (nb ? 'Your own internet connection looks weak.' : 'Your own internet reads good.') + (bad ? ' ' + bad + (bad === 1 ? ' link reads' : ' links read') + ' weak (see its own dot). A weak link usually means the far end or the path to it, not your own internet.' : '');
-      p.appendChild(wy); ft.textContent = 'The color is your own internet result only; each link has its own dot. One lost ping in 20 is ignored (2 or 3 lost = shaky, 4 or more = bad). Pings go from this node to a public server (not AllStar); the traffic is the whole node, not only AllStar. A round trip over 800 ms or a spread over 30 ms = shaky. Updated about every 15 seconds.'; p.appendChild(ft); return;
+      wy.textContent = !(nt && nt.ok) ? 'Your own internet could not be measured now, so this dot stays gray. Each link has its own dot.' : nt.g === 'n' ? 'Pings are blocked on this network, so your own internet cannot be measured here and this dot stays gray. Each link has its own dot.' : (nb ? 'Your own internet connection looks weak.' : 'Your own internet reads good.') + (bad ? ' ' + bad + (bad === 1 ? ' link reads' : ' links read') + ' weak. That is the connection between the two nodes, so the other node\'s page can show it too. It does not say that either node is bad.' : '');
+      p.appendChild(wy); ft.textContent = 'Blue = your own internet is good. Green, orange and red dots are for links. One lost ping in 20 is ignored (2 or 3 lost = shaky, 4 or more = bad). Pings go from this node to a public server (not AllStar); the traffic is the whole node, not only AllStar. A round trip over 800 ms or a spread over 30 ms = shaky. Updated about every 15 seconds.'; p.appendChild(ft); return;
     }
-    t.textContent = k + ': ' + (String((r.why || [])[0] || '').indexOf('No reading yet') === 0 ? 'no reading yet' : LQWORD[r.g]); t.style.color = C[r.g];
+    t.textContent = 'Link ' + (window.CL_NODE || '') + ' - ' + k + ': ' + (String((r.why || [])[0] || '').indexOf('No reading yet') === 0 ? 'no reading yet' : r.g === 'g' && typeof r.ml !== 'number' && typeof r.mr !== 'number' ? 'good so far, lost packets not counted yet' : LQWORD[r.g]); t.style.color = C[r.g];
     if (typeof r.rtt === 'number') {
       // 1.7.34: say what each number is, "not measured" instead of a false 0, and how old the loss and spread numbers are
       var hv = function (h, v, u) { return h ? lqNum(v, u) : 'none yet'; };   // none yet = that side has measured no audio
       var ag = function (h, a) { return !h ? '-' : typeof a !== 'number' ? 'unknown' : a < 60 ? '<1 min' : a < 3600 ? Math.floor(a / 60) + ' min' : 'over 1 h'; };
       lqRow(p, 'Round trip (one ping)', r.fresh ? 'not measured yet (just connected)' : lqNum(r.rtt, ' ms'));
       lqRow(p, 'One-way delay, about', lqNum(r.wl, '') + ' / ' + lqNum(r.wr, ' ms'));
-      lqRow(p, 'Lost packets (we / they receive)', hv(r.hl, r.ll, '') + ' / ' + hv(r.hr, r.lr, ' %'));
+      // 1.9.8: the same number that sets the color (the box said 0 % beside "lost packets 1.6 %")
+      var lm = function (h, v) { return !h ? 'none yet' : typeof v === 'number' ? v + ' %' : 'counting'; };
+      lqRow(p, 'Lost (we / they receive)', lm(r.hl, r.ml) + ' / ' + lm(r.hr, r.mr));
       lqRow(p, 'Jitter (arrival spread)', hv(r.hl, r.jl, '') + ' / ' + hv(r.hr, r.jr, ' ms'));
       lqRow(p, 'Last audio measured', ag(r.hl, r.al) + ' / ' + ag(r.hr, r.ar));
       lqRow(p, 'Packets received (we / they)', lqNum(r.kl, 'k') + ' / ' + lqNum(r.kr, 'k'));
@@ -6002,7 +6005,8 @@ function poll(){
     if (r.now && r.now !== r.g && LQWORD[r.now]) { var d3 = x.createElement('div'); d3.textContent = 'The latest reading is ' + LQWORD[r.now] + ((r.nw || []).length && r.now !== 'g' && r.now !== 'n' ? ': ' + r.nw.join(' ') : '.') + ' Lost packets, spread and reconnects show at once; the color gets better after 3 better readings in a row.'; wy2.appendChild(d3); }
     wy2.style.color = r.g === 'g' || r.g === 'n' ? '' : C[r.g];
     p.appendChild(wy2);
-    ft.textContent = 'Shaky: 1 % lost (AllStarLink manual: should be zero; not judged until enough packets have gone by), 100 ms jitter (Cisco), over 400 ms one way (ITU), 4 reconnects within 30 seconds. Bad: 5 % lost (ITU). AllStarLink gives no limit for jitter or delay.'; p.appendChild(ft);
+    if (r.g === 'o' || r.g === 'r') { var bt = x.createElement('div'); bt.style.marginTop = '6px'; bt.textContent = 'This is about the connection between the two nodes. It does not say that either node is bad.'; p.appendChild(bt); }
+    ft.textContent = 'Shaky: 0.5 % lost (AllStarLink manual: should be zero; counted while somebody talks, at least 40 seconds in the last 10 minutes), 100 ms jitter (Cisco), over 400 ms one way (ITU), 4 reconnects within 30 seconds. Bad: 5 % lost (ITU). AllStarLink gives no limit for jitter or delay.'; p.appendChild(ft);
   }
   var lqTm = 0, LQ_STAY = 15000;   // 1.7.27-rc3: the box opens when the mouse is on the dot, stays while the mouse is on the dot or in the box, and closes by itself 15 seconds after the mouse leaves both (1.7.32: 15, was 10)
   function lqHover(){ try { return !!(window.matchMedia && window.matchMedia('(hover: hover)').matches); } catch (e) { return false; } }
@@ -6050,7 +6054,7 @@ function poll(){
     lqCss(d); lqCss(document); lqWire(d, d); lqWire(document, d);
     window.CL_NODE = window.CL_NODE || '@NODE@';
     var h1 = document.querySelector('.hdr h1');
-    if (h1 && !document.getElementById('cl-lq-title')) { var s = document.createElement('span'); s.id = 'cl-lq-title'; s.className = 'lqd g'; s.setAttribute('data-lq', 'own'); s.setAttribute('role', 'button'); s.setAttribute('tabindex', '0'); h1.insertBefore(s, h1.firstChild); }
+    if (h1 && !document.getElementById('cl-lq-title')) { var s = document.createElement('span'); s.id = 'cl-lq-title'; s.className = 'lqd i'; s.setAttribute('data-lq', 'own'); s.setAttribute('role', 'button'); s.setAttribute('tabindex', '0'); h1.insertBefore(s, h1.firstChild); }
     lqPaint(d, d); lqPaint(document, d);
     if (lqOpen) { var po = lqOpen.doc.getElementById('cl-lq-pop'); if (po) { var sg = po.className + '|' + JSON.stringify(lqRec(d, lqOpen.key)); if (po._sig !== sg) { po._sig = sg; lqFill(po, d, lqOpen.key); } } }   // 1.7.30-rc1: the box is redrawn only when its content changed (it was redrawn 10 times a second)
   }
@@ -9305,7 +9309,7 @@ if (!$cfl) echo '<tr><td colspan="7" class="off">No callsigns yet.' . ($full ? '
   }
   function state(t){ if (t !== lastState) { lastState = t; say(t); } }
   // 1.7.27: the link quality dot (colored by the page's own script, from window.clLQ); it holds no text, so the node number cell still reads as the number
-  function LQD(k){ return '<span class="lqd g" data-lq="' + esc(k) + '"></span>'; }
+  function LQD(k){ return '<span class="lqd ' + (k === 'own' ? 'i' : 'g') + '" data-lq="' + esc(k) + '"></span>'; }
   function modeText(m){ return m === 'R' ? 'Receive only' : m === 'T' ? 'Transceive' : m === 'C' ? 'Connecting' : String(m); }
   function draw(d){
     var L = Array.isArray(d.links) ? d.links : [];
@@ -9619,12 +9623,12 @@ if (!$cfl) echo '<tr><td colspan="7" class="off">No callsigns yet.' . ($full ? '
       var lk = liveK[n] || '';
       if (c0.getAttribute('data-cl-lk') !== lk) {
         c0.setAttribute('data-cl-lk', lk);
-        var lc = lk === 'k' ? 'rgb(107,32,32)' : 'rgb(110,70,10)';
+        var lc = lk === 'k' ? 'rgb(107,32,32)' : 'rgb(150,92,10)';
         if (lk) c0.style.setProperty('background-image', 'linear-gradient(' + lc + ',' + lc + ')', 'important'); else c0.style.removeProperty('background-image');
       }
       var age = lk ? 9999 : (recent[n] ? nowS - recent[n] : 9999), sh = '', tip = '';
       if (lk) { sh = 'inset 3px 0 0 ' + (lk === 'k' ? '#e04646' : '#ffa21f'); tip = 'Keyed now'; }
-      if (age >= 0 && age < 300) { sh = age < 180 ? 'inset 3px 0 0 rgba(224,160,60,' + (0.85 - 0.55 * age / 180).toFixed(2) + ')' : 'inset 3px 0 0 rgba(80,150,230,' + (0.5 * (1 - (age - 180) / 120)).toFixed(2) + ')'; tip = 'Transmitted ' + (age < 90 ? 'about a minute' : Math.round(age / 60) + ' minutes') + ' ago (stats site, can be a minute late)'; }
+      if (age >= 0 && age < 300) { sh = age < 180 ? 'inset 3px 0 0 rgba(255,162,31,' + (1 - 0.45 * age / 180).toFixed(2) + ')' : 'inset 3px 0 0 rgba(80,150,230,' + (0.5 * (1 - (age - 180) / 120)).toFixed(2) + ')'; tip = 'Transmitted ' + (age < 90 ? 'about a minute' : Math.round(age / 60) + ' minutes') + ' ago (stats site, can be a minute late)'; }
       if (c0.getAttribute('data-cl-sh') !== sh) { c0.setAttribute('data-cl-sh', sh); if (sh) c0.style.setProperty('box-shadow', sh, 'important'); else c0.style.removeProperty('box-shadow'); }
       if ((c0.title || '') !== tip && (tip || c0.getAttribute('data-cl-tip'))) { c0.title = tip; if (tip) c0.setAttribute('data-cl-tip', '1'); else c0.removeAttribute('data-cl-tip'); }
     }
@@ -9914,7 +9918,7 @@ function status($fp, array $x, array $s, array $db): array {
     foreach ($s as $l) {
         if (strpos($l, 'Conn: ') !== 0) continue;
         $a = preg_split('/\s+/', trim(substr($l, 6)));
-        if (count($a) >= 3) $keys[$a[0]] = [$a[1] === '1' ? 1 : 0, is_numeric($a[2]) ? (int)$a[2] : -1];
+        if (count($a) >= 3) $keys[$a[0]] = [$a[1] === '1' ? 1 : 0, is_numeric($a[2]) ? (int)$a[2] : -1, is_numeric($a[3] ?? '') ? (int)$a[3] : -1];
     }
     $heard = []; $never = []; $links = [];
     foreach ($conns as $a) {
@@ -9923,9 +9927,9 @@ function status($fp, array $x, array $s, array $db): array {
         if (count($a) >= 6) { $dir = $a[3]; $el = $a[4]; $st = strtoupper($a[5]); }
         else { $dir = $a[2] ?? ''; $el = $a[3] ?? ''; $st = (($modes[$n] ?? '') === 'C') ? 'CONNECTING' : 'ESTABLISHED'; }
         $if = info($fp, $n, $db); [$it, $sl] = $if;
-        $k = $keys[$n] ?? [0, -1];
+        $k = $keys[$n] ?? [0, -1, -1];
         $links[$n] = ['n' => $n, 'info' => $it, 'st' => $sl, 'ip' => (string)($a[1] ?? ''), 'dir' => (string)$dir, 'el' => (string)$el,
-            'lk' => $k[1], 'k' => $k[0], 'm' => $modes[$n] ?? 'Local Monitor', 'c' => $st === 'CONNECTING' ? 1 : 0,
+            'lk' => $k[1], 'uk' => $k[2], 'k' => $k[0], 'm' => $modes[$n] ?? 'Local Monitor', 'c' => $st === 'CONNECTING' ? 1 : 0,
             'rc' => (count($a) >= 6 && ctype_digit((string)$a[2])) ? (int)$a[2] : null];
         if (($if[2] ?? '') !== '') $links[$n]['own'] = $if[2]; if (!empty($if[3])) $links[$n]['ok'] = 1;   // 1.9.5: own = the callsign's number is another one; ok = it is known to be this one
         if ($k[1] < 0) $never[$n] = $n; else $heard[$n] = $k[1];
@@ -10007,8 +10011,9 @@ function put_status(string $run, array $o): void {
 // 1.7.34: Jerry's rule: a true reading, to please no one. Green = measured in both directions and clean. Any real chance of broken-up audio = orange. Clearly bad = red. Not measured = gray.
 // AllStarLink's own figures come first; a voice standard only where AllStarLink publishes none. Change the limits here only.
 //  LOSS. AllStarLink manual, troubleshooting, choppy audio: packet loss "should be zero", checked with 100 or more pings (written for VOTER boxes, the only figure they publish).
-//    So 1 % (what 100 pings can show) = orange. Asterisk's loss % is a running average over about 10 seconds of talking, after the jitter buffer (a packet too late to be played counts as lost),
-//    rounded DOWN and a little behind: 1 % really lost shows as 0 most of the time. So the node also counts lost + dropped packets itself over the last 2000 or more packets and rounds normally (0.5 = 1).
+//    1.9.8: only packets that Asterisk counts as LOST are counted, by this node itself (lq_count). Not used any more: (a) its "dropped" number (it throws packets away on purpose to shorten its buffer; on a
+//    perfect line that read as up to a few percent lost), (b) its loss % (a running average that jumps after every un-key of a sender that does not mark the end, and then stands still).
+//    What we receive: counted only between two reads with the same talker keyed all the way through, so the 10 packets Asterisk counts as lost after an un-key never get in. 0.5 % or more = orange.
 //    5 or more = red: AllStarLink publishes no figure; ITU-T G.107 with the G.113 numbers for G.711 rates 5 % lost R 42 (gaps not hidden) to 77 (hidden), where 93 is perfect.
 //  ARRIVAL SPREAD (Asterisk calls it jitter) = slowest minus fastest arrival over about 10 seconds of talking. AllStarLink publishes no limit. Cisco's voice guide: jitter buffers are usually only
 //    effective on delay variation under 100 ms. Asterisk's own buffer code run on made-up audio: at 100 ms up to 0.6 % of the audio can come too late while the loss still shows 0.
@@ -10017,10 +10022,11 @@ function put_status(string $run, array $o): void {
 //    never red: delay does not break up the sound, it makes people talk over each other.
 //  The other end's numbers come back with each ping answer; it sends zeros when it has measured nothing. Loss and spread stand still when nobody talks: the pop-up shows how old they are.
 const LQ_EVERY = 21;          // seconds between two netstats reads: the ping pace of Asterisk, so one ping is not counted twice
-const LQ_LOSS_O = 1; const LQ_LOSS_R = 5;       // percent lost, as shown: this much or more = shaky / bad
-// 1.7.35: that percent is only judged with enough behind it: this many thousand packets received, or this many packets missing (a few missing out of a few hundred is not a shaky link)
-const LQ_PCT_K = 2; const LQ_PCT_N = 25;
-const LQ_MISS_O = 0.5; const LQ_MISS_K = 2; const LQ_MISS_N = 10;   // own count: percent lost + dropped over at least this many thousand packets, and at least this many missing = shaky
+const LQ_LOSS_O = 0.5; const LQ_LOSS_R = 5;     // percent lost, own count: this much or more = shaky / bad
+const LQ_CNT_N = 2000;        // what we receive: judged over at least this many packets (40 seconds of steady talk)
+const LQ_CNT_K = 10;          // what they receive, from their report: over at least this many thousand (their packet number comes in whole thousands)
+const LQ_OLD = 600;           // seconds: loss and spread older than this do not count
+const LQ_FAST = 3;            // seconds between two counts while somebody on a link is talking
 const LQ_JIT_O = 100;         // arrival spread ms: this much or more = shaky
 const LQ_DLY_O = 400;         // estimated one-way delay ms: over = shaky
 const LQ_RC_WIN = 1800;       // reconnects counted in the last 30 minutes: only 4 or more within 30 seconds = shaky (the count is real, the cut-off is the owner's choice)
@@ -10041,7 +10047,8 @@ function lq_netstats($fp) {
         // the order Asterisk prints: round trip; this node: jitter, delay, lost, loss %, dropped, out of order, thousand packets; the other end: the same seven
         // 1.7.28-rc1: who made the call: FirstMsg Tx:NEW = this node called (an OUT link), Rx:NEW = the other end called (an IN link)
         $fm = ''; foreach (array_slice($t, 16) as $w) { if ($w === 'Tx:NEW') { $fm = 'OUT'; break; } if ($w === 'Rx:NEW') { $fm = 'IN'; break; } }
-        $rows[] = ['fm' => $fm, 'ch' => $t[0], 'rtt' => $v[0], 'jl' => $v[1], 'dl' => $v[2], 'll' => $v[4], 'kl' => $v[7], 'jr' => $v[8], 'dr' => $v[9], 'lr' => $v[11], 'kr' => $v[14], 'xl' => $v[3] + $v[5], 'xr' => $v[10] + $v[12],
+        $rows[] = ['fm' => $fm, 'ch' => $t[0], 'rtt' => $v[0], 'jl' => $v[1], 'dl' => $v[2], 'll' => $v[4], 'kl' => $v[7], 'jr' => $v[8], 'dr' => $v[9], 'lr' => $v[11], 'kr' => $v[14], 'xl' => $v[3], 'xr' => $v[10],   // 1.9.8: lost only. 'Dropped' is Asterisk shortening its own buffer on purpose, not the network
+           
             'sl' => implode(' ', array_slice($v, 1, 7)), 'sr' => implode(' ', array_slice($v, 8, 7))];   // 1.7.34: buffer delay, and each side's seven numbers as one text (a change means audio was measured)
     }
     return $rows;
@@ -10138,7 +10145,7 @@ function lq_rank($g) { return $g === 'r' ? 3 : ($g === 'o' ? 2 : ($g === 'g' ? 1
 // the raw reading of one link: [grade g/o/r/n, reasons]
 function lq_cause(?string $ownG): string {
     // what the node's own internet check says about where the problem is (only what that check shows; nothing is assumed)
-    if ($ownG === 'g') return ' This node\'s own internet reads good, so the cause is likely the far node, its connection, or the path to it.';
+    if ($ownG === 'g') return ' This node\'s own internet reads good. If the other node\'s does too, the trouble is most likely on the way between them.';
     if ($ownG === 'o' || $ownG === 'r') return ' This node\'s own internet also reads weak, so the cause may be here.';
     return ' This node\'s own internet has no reading yet, so the cause cannot be placed.';
 }
@@ -10157,40 +10164,67 @@ function lq_grade(?array $m, bool $connecting, int $rcRecent, string $nomatch = 
     $rt = function ($n) { return 'reconnected ' . $n . ($n === 1 ? ' time' : ' times') . ' within 30 seconds: the link dropped and came back, and audio was cut off each time. The node cannot say which side caused it.'; };
     if ($rcRecent >= 4) $up('o', $rt($rcRecent));
     if ($m === null) { if ($g === 'g') return ['n', [$nomatch !== '' ? 'no network numbers: ' . $nomatch : 'no network numbers for this link (not matched, or the jitter buffer is off)']]; return [$g, $why]; }
-    $un = []; $fresh = lq_fresh($m);
+    $un = []; $nc = []; $fresh = lq_fresh($m);
     if ($m['rtt'] >= 0 && !$fresh) {
         $a = lq_oneway($m, 'l'); $b = lq_oneway($m, 'r'); $v = max($a, $b);
         $t = function ($l) use ($v, $a, $b, $m, $c) { return 'one-way delay about ' . $v . ' ms is over ' . $l . ' ms (estimate for ' . ($a === $b ? 'both directions' : ($a > $b ? 'what we receive' : 'what they receive')) . ': half the ' . $m['rtt'] . ' ms round trip plus the buffer): the audio sounds the same but arrives late, so people talk over each other. This number alone cannot say which side is slow.' . $c; };
         if ($v > LQ_DLY_O) $up('o', $t(LQ_DLY_O)); }
     foreach (['l' => ['we receive', 'packets from them are lost on the way here, so their audio has gaps or drop-outs.', 'what we receive'], 'r' => ['they report', 'packets we send are lost on the way to them, so our audio has gaps or drop-outs at their end.', 'what we send, from their report']] as $d => $q) {
         if (!lq_heard($m, $d)) { $un[] = $d; continue; }
-        $v = $m['l' . $d]; $miss = $m['m' . $d] ?? null;
-        $t = function ($lim) use ($v, $q, $c) { return 'lost packets ' . $v . ' % is at or over ' . $lim . ' % (' . $q[0] . '): ' . $q[1] . $c; };
-        $enough = $m['k' . $d] >= LQ_PCT_K || ($m['x' . $d] ?? 0) >= LQ_PCT_N;
-        if ($enough && $v >= LQ_LOSS_R) $up('r', $t(LQ_LOSS_R)); elseif ($enough && $v >= LQ_LOSS_O) $up('o', $t(LQ_LOSS_O));
-        elseif ($miss !== null && $miss >= LQ_MISS_O) $up('o', 'lost packets ' . $miss . ' % is at or over ' . LQ_MISS_O . ' % (' . $q[0] . ', counted by this node over the last few thousand packets): ' . $q[1] . $c);
+        $v = $m['m' . $d] ?? null; $of = $d === 'l' ? 'the last 40 seconds or more of steady talk' : 'about the last ' . LQ_CNT_K . ',000 packets';
+        if ($v === null) $nc[] = $d;
+        elseif ($v >= LQ_LOSS_O) { $lim = $v >= LQ_LOSS_R ? LQ_LOSS_R : LQ_LOSS_O; $up($v >= LQ_LOSS_R ? 'r' : 'o', 'lost packets ' . $v . ' % is at or over ' . $lim . ' % (' . $q[0] . ', counted over ' . $of . '): ' . $q[1] . $c); }
         $j = $m['j' . $d];
-        if ($j >= LQ_JIT_O) $up('o', 'jitter (arrival spread) ' . $j . ' ms is at or over ' . LQ_JIT_O . ' ms (' . $q[2] . '): the packets arrive so unevenly that some can come too late to be played, so the audio may break up or sound pixelated now and then, even when the loss still shows 0.' . $c); }
+        if ($j >= LQ_JIT_O && ($m['a' . $d] ?? null) !== null && $m['a' . $d] <= LQ_OLD) $up('o', 'jitter (arrival spread) ' . $j . ' ms is at or over ' . LQ_JIT_O . ' ms (' . $q[2] . '): the packets arrive so unevenly that some can come too late to be played, so the audio may break up or sound pixelated now and then, even when the loss still shows 0.' . $c); }
     if ($fresh && $g === 'g') return ['g', ['No reading yet, so it starts green: the link was just made and has not been checked. It is graded after a few readings, about a minute.']];
     if ($g === 'g' && $m['rtt'] < 0) return ['g', ['No reading yet, so it starts green: the round trip has not been measured, so this link has not been checked.']];
     if ($g === 'g' && $un) return ['g', [count($un) === 2 ? 'Good connection: it answers in good time. The audio is not graded yet, because none has gone either way since the link was made.'
         : 'Good connection: it answers in good time. The audio is graded in one direction so far; the other has had no audio yet.']];
+    if ($g === 'g' && $nc) return ['g', ['Good connection: it answers in good time and the audio arrives evenly. Lost packets are ' . (count($nc) === 2 ? 'still being counted: that takes about 40 seconds of steady talk in the last 10 minutes.' : 'counted in one direction so far, and those are fine.')]];
     return [$g, $why];
 }
 
-$LQ = ['at' => 0, 'out' => ['t' => 0, 'ok' => false, 'own' => 'n', 'links' => (object)[]], 'st' => [], 'rc' => [], 'au' => []];
+$LQ = ['at' => 0, 'out' => ['t' => 0, 'ok' => false, 'own' => 'n', 'links' => (object)[]], 'st' => [], 'rc' => [], 'au' => [], 'ct' => [], 'fast' => 0, 'mk' => [0, false]];
 // 1.7.34: how old are the loss and spread numbers? They stand still when nobody talks. For what we receive the node knows it (keyed now, or seconds since the last key-up); for the other
 // end the numbers changing between two reads says so. Returns the line with al / ar = age in seconds (null = not known yet, the page was just opened)
-// and ml / mr = percent of packets lost + dropped, counted here over the last 2000 or more packets (null = not enough packets seen yet). A new call starts again.
+// 1.9.8: percent of packets lost, counted here. $c = what is kept for one link; returns [we receive, they receive], null = not enough talk counted in the last 10 minutes.
+// An IAX voice packet is 20 ms, so a stretch of T seconds of talk is T * 50 packets (the node's own packet number comes in whole thousands, too coarse).
+function lq_count(?array &$c, array $m, array $L, float $now, bool $marks): array {
+    if ($c === null || $c['ch'] !== $m['ch'] || $m['jl'] < 0) $c = ['ch' => $m['ch'], 'p' => null, 'l' => [], 'r' => []];
+    if ($m['xr'] > 0x7fffff) $m['xr'] -= 0x1000000;   // late packets can take the lost number below zero; the other end sends it in 24 bits
+    $k = !empty($L['k']); $uk = (int)($L['uk'] ?? -1); $p = $c['p'];
+    if ($p !== null && $p['k'] && $k) {
+        $t = $now - $p['at'];
+        if ($t > 0 && $t <= 30 && ($uk < 0 || $uk > $t + 1)) $c['l'][] = [$t * 50, $m['xl'] - $p['x'], $now];   // keyed at both reads and not un-keyed in between
+    }
+    $c['p'] = ['k' => $k, 'x' => $m['xl'], 'at' => $now];
+    $c['l'] = array_values(array_filter($c['l'], function ($e) use ($now) { return $now - $e[2] < LQ_OLD; }));
+    $n = array_sum(array_column($c['l'], 0));
+    while ($c['l'] && $n - $c['l'][0][0] >= LQ_CNT_N) { $n -= $c['l'][0][0]; array_shift($c['l']); }
+    $l = $n >= LQ_CNT_N ? round(100 * max(0, array_sum(array_column($c['l'], 1))) / $n, 1) : null;
+    // the other end's report: their count of our audio; right only when this node marks the end of a transmission (app_rpt 3.4.1 and newer)
+    $e = $c['r'] ? end($c['r']) : null;
+    if (!$marks || ($e !== null && ($m['kr'] < $e[0] || abs($m['xr'] - $e[1]) > 100000))) $c['r'] = [];
+    if ($marks && ($e === null || !$c['r'] || $m['kr'] !== $e[0] || $m['xr'] !== $e[1])) $c['r'][] = [$m['kr'], $m['xr'], $now];
+    while ($c['r'] && $now - $c['r'][0][2] >= LQ_OLD) array_shift($c['r']);
+    $r = null;
+    if ($c['r']) {
+        $e = end($c['r']);
+        while (count($c['r']) > 2 && $e[0] - $c['r'][1][0] >= LQ_CNT_K) array_shift($c['r']);
+        $d = $e[0] - $c['r'][0][0]; if ($d >= LQ_CNT_K) $r = round(max(0, $e[1] - $c['r'][0][1]) / $d / 10, 1);
+    }
+    return [$l, $r];
+}
+// does this node mark the end of a transmission? app_rpt does since 3.4.1; without the mark the other end counts 10 lost packets at every un-key
+function lq_marks(?array $r): bool {
+    if (is_array($r)) foreach ($r as $l) if (preg_match('/app_rpt version: ([0-9]+\.[0-9]+\.[0-9]+)/', $l, $v)) return version_compare($v[1], '3.4.1', '>=');
+    return false;
+}
 function lq_age(array &$au, array $m, array $L, int $now): array {
     foreach (['l', 'r'] as $d) {
         $cur = (string)($m['s' . $d] ?? ''); $a = $au[$d] ?? null;
-        if ($a === null || ($a['ch'] ?? '') !== $m['ch']) $a = ['ch' => $m['ch'], 's' => $cur, 't' => $now, 'sure' => false, 'q' => []];
+        if ($a === null || ($a['ch'] ?? '') !== $m['ch']) $a = ['ch' => $m['ch'], 's' => $cur, 't' => $now, 'sure' => false];
         elseif ($a['s'] !== $cur) $a = ['s' => $cur, 't' => $now, 'sure' => true] + $a;
-        $a['q'][] = [$m['k' . $d], $m['x' . $d] ?? 0];
-        while (count($a['q']) > 2 && $m['k' . $d] - $a['q'][1][0] >= LQ_MISS_K) array_shift($a['q']);   // the shortest stretch that still has enough packets
-        $dk = $m['k' . $d] - $a['q'][0][0]; $dx = ($m['x' . $d] ?? 0) - $a['q'][0][1];
-        $m['m' . $d] = $dk >= LQ_MISS_K || $dx >= LQ_MISS_N ? ($dx >= LQ_MISS_N ? round($dx / max($dk, LQ_MISS_K) / 10, 1) : 0.0) : null;
         $au[$d] = $a; $age = $now - $a['t']; $sure = $a['sure'];
         $lk = (int)($L['lk'] ?? -1);
         if ($d === 'l' && (!empty($L['k']) || $lk >= 0)) { $k = !empty($L['k']) ? 0 : $lk; if (!$sure || $k < $age) $age = $k; $sure = true; $m['kn'] = true; }
@@ -10211,6 +10245,8 @@ function lq_hold(?array $s, string $raw, array $why, bool $fact = false): array 
         $only = true; foreach ($s['sw'] as $t) if (strpos($t, 'the link is still connecting') !== 0 && strpos($t, 'no ping came back') !== 0) $only = false;
         if ($only) { $s['shown'] = $raw; $s['sw'] = $why; $s['hist'] = []; $s['ncnt'] = 0; return $s; }
     }
+    // 1.9.8: a color that came only from lost packets follows the count at once (it is already counted over 40 seconds or more of talk), so the dot and the number in the box always agree
+    if (lq_rank($sh) >= 2 && $raw !== 'n' && lq_rank($raw) < lq_rank($sh) && is_array($s['sw']) && $s['sw'] && !preg_grep('/^lost packets/', $s['sw'], PREG_GREP_INVERT)) return ['shown' => $raw, 'cand' => $raw, 'cnt' => 0, 'sw' => $why, 'hist' => [], 'ncnt' => 0];
     if ($raw === $sh) { $s['cand'] = $raw; $s['cnt'] = 0; $s['sw'] = $why; $s['ncnt'] = 0; $s['hist'][] = [$raw, $why]; $s['hist'] = array_slice($s['hist'], -5); if ($raw === 'n') $s['hist'] = []; return $s; }
     if ($fact && $raw !== 'n' && lq_rank($raw) > lq_rank($sh)) return ['shown' => $raw, 'cand' => $raw, 'cnt' => 0, 'sw' => $why, 'hist' => [], 'ncnt' => 0];
     // gray (no data): leaving it takes three real readings in a row (the worst of them is shown); going to gray takes three gray readings in a row
@@ -10249,11 +10285,20 @@ function lq_update($fp, array $links, ?string $ownG = null): array {
     $now = time();
     $ls = [];
     foreach ($links as $L) $ls[(string)$L['n']] = $L;
-    if (!$ls) { $LQ['st'] = []; $LQ['rc'] = []; $LQ['au'] = []; $LQ['out'] = ['t' => $now, 'ok' => true, 'own' => 'n', 'links' => (object)[]]; return $LQ['out']; }
-    if ($now - $LQ['at'] < LQ_EVERY) return $LQ['out'];
+    if (!$ls) { $LQ['st'] = []; $LQ['rc'] = []; $LQ['au'] = []; $LQ['ct'] = []; $LQ['out'] = ['t' => $now, 'ok' => true, 'own' => 'n', 'links' => (object)[]]; return $LQ['out']; }
+    if ($now - $LQ['at'] < LQ_EVERY) {
+        // 1.9.8: while a link is talking (or was at the last look) the lost packets are counted every 3 seconds, so short transmissions count too
+        $talk = false; foreach ($ls as $n => $L) if (isset($LQ['ct'][$n]) && (!empty($L['k']) || !empty($LQ['ct'][$n]['p']['k']))) $talk = true;
+        if ($talk && $now - $LQ['fast'] >= LQ_FAST && ($rows = lq_netstats($fp)) !== null) {
+            $LQ['fast'] = $now; $by = []; foreach ($rows as $row) $by[$row['ch']][] = $row;
+            foreach ($ls as $n => $L) { $ch = $LQ['ct'][$n]['ch'] ?? null; if ($ch !== null && count($by[$ch] ?? []) === 1) lq_count($LQ['ct'][$n], $by[$ch][0], $L, microtime(true), $LQ['mk'][1]); }
+        }
+        return $LQ['out'];
+    }
     $reset = $LQ['at'] > 0 && $now - $LQ['at'] > 3 * LQ_EVERY + 5;   // 1.7.30-rc1: the page was closed for a while (3 missed rounds): start from fresh readings (no old color); the reconnect history is kept, only the counter jump during the gap is not counted as new
     if ($reset) $LQ['st'] = [];
-    $LQ['at'] = $now;
+    $LQ['at'] = $now; $LQ['fast'] = $now;
+    if ($now - $LQ['mk'][0] >= 600) { $mv = ami_req($fp, ['Action: Command', 'Command: rpt show version']); $LQ['mk'] = [$now, lq_marks($mv === false ? null : $mv)]; }
     $rows = lq_netstats($fp);
     $ok = $rows !== null;
     if (!$ok) $LQ['at'] = $now - LQ_EVERY + 5;   // 1.7.28-rc1: no answer (for example right after a start): ask again in 5 seconds, not a full round
@@ -10271,7 +10316,8 @@ function lq_update($fp, array $links, ?string $ownG = null): array {
         $h['ts'] = array_values(array_filter($h['ts'], function ($t) use ($now) { return $now - $t < LQ_RC_WIN; }));
         $LQ['rc'][$n] = $h;
         $m = $match[$n] ?? null;
-        if ($m !== null) { if (!isset($LQ['au'][$n])) $LQ['au'][$n] = []; $m = lq_age($LQ['au'][$n], $m, $L, $now); }   // 1.7.34
+        if ($m !== null) { if (!isset($LQ['au'][$n])) $LQ['au'][$n] = []; $m = lq_age($LQ['au'][$n], $m, $L, $now);
+            if (!isset($LQ['ct'][$n])) $LQ['ct'][$n] = null; [$m['ml'], $m['mr']] = lq_count($LQ['ct'][$n], $m, $L, microtime(true), $LQ['mk'][1]); }   // 1.9.8
         [$raw, $why] = $ok ? lq_grade($m, !empty($L['c']), lq_burst($h['ts']), (string)($mwhy[$n] ?? ''), $ownG) : ['n', ['the node did not answer the network-numbers command (it may still be starting); trying again in a few seconds']];
         $s = lq_hold($LQ['st'][$n] ?? null, $raw, $why, lq_fact($raw, $why));
         $LQ['st'][$n] = $s;
@@ -10280,7 +10326,7 @@ function lq_update($fp, array $links, ?string $ownG = null): array {
             'wl' => lq_fresh($m) || $m['rtt'] < 0 ? -1 : lq_oneway($m, 'l'), 'wr' => lq_fresh($m) || $m['rtt'] < 0 ? -1 : lq_oneway($m, 'r'), 'hl' => lq_heard($m, 'l'), 'hr' => lq_heard($m, 'r'), 'al' => $m['al'], 'ar' => $m['ar'], 'ml' => $m['ml'], 'mr' => $m['mr']];   // 1.7.34
         $out[$n] = $o;
     }
-    foreach (array_keys($LQ['st']) as $n) if (!isset($ls[$n])) { unset($LQ['st'][$n]); unset($LQ['rc'][$n]); unset($LQ['au'][$n]); }
+    foreach (array_keys($LQ['st']) as $n) if (!isset($ls[$n])) { unset($LQ['st'][$n]); unset($LQ['rc'][$n]); unset($LQ['au'][$n]); unset($LQ['ct'][$n]); }
     $own = 'n';
     foreach ($out as $o) if (lq_rank($o['g']) > lq_rank($own)) $own = $o['g'];
     $LQ['out'] = ['t' => $now, 'ok' => $ok, 'own' => $own, 'links' => $out];
