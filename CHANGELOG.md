@@ -3,6 +3,15 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2026-12-31 (version 1.9.8)
+- **Fixed (link dots, lost packets):** a link could read "shaky" with nothing lost. The count included packets that Asterisk drops on purpose to adjust its buffer, and 10 packets at every un-key of a node with older software. It also never got old: with nobody talking, the same number (for example 1.6 %) could stay for hours. Now only really lost packets count, only while somebody is steadily talking, and only from the last 10 minutes.
+- **Fixed (link box):** the box could say "0 / 0 %" beside "lost packets 1.6 %". The dot and the box now use the same number. Not enough talk yet reads "counting", never 0.
+- **Changed (own dot):** the dot beside this node's own number (and in the title) is **blue** when its internet is good. Green, orange and red are for links, so a page no longer shows its own node green and the other one orange as if the other node were bad. The link box names both nodes and says the reading is about the connection between them.
+- **Changed (marks):** the orange mark for a station talking behind a link, and the orange in the Favorites list, are a little brighter.
+- **Unchanged:** the limits (0.5 % lost = shaky, 5 % = bad, 100 ms jitter, 400 ms one way), the layout, the saved lists, the packet filter.
+- **Known limits:** Asterisk counts one long gap in the audio as only 10 lost packets, so a link with long drop-outs reads lower than it is (as before). What the other end receives is counted only when this node runs app_rpt 3.4.1 or newer, and needs about 3 to 4 minutes of talk toward them in 10 minutes. A node on an older StumpyWare keeps the old count until it is updated.
+- **Not proven:** the new count on a real node with real loss (checked with Asterisk's own buffer code and a pretend node).
+
 ## 2026-12-31 (version 1.9.7)
 - **Added (App Users box):** a **Node** column in front of the callsign. When a watched user is seen online on a node, the node number shows there as a link that opens that node's page on the AllStarLink stats site in a new tab; it never fills the Node# box and never connects. A user on this node reads "this node"; an EchoLink-only user reads "EchoLink"; a user not seen online shows nothing. Clicking the callsign works as before. The "Watching:" line is unchanged.
 - **Unchanged:** everything else (left-side display, saved lists, packet filter, phone layout).

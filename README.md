@@ -6,6 +6,16 @@ favorites. Works on a Raspberry Pi or a VPS. Built by K4JLB.
 
 StumpyWare is a standalone program. It is free (GPL-3.0), and you use it at your own risk (see License below).
 
+## What it looks like
+
+Who is connected now, the last 24 hours, your favorites, and App Users:
+
+![StumpyWare page: Connected now, Last 24 hours, Favorites and App Users](docs/screenshots/live-page.png)
+
+Scrolled down, with the full history and the Quick actions buttons:
+
+![StumpyWare page scrolled down: history, App Users and Quick actions](docs/screenshots/history-and-app-users.png)
+
 ## Install
 
 Log in to your node with SSH and paste this one line:
@@ -226,7 +236,7 @@ curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connec
 ```
 
 Check the download is intact. It should print exactly this:
-`a06abea55a63df864d694fcd1f387f3784b472c2266b0ae15b5166678351f8ed`
+`f6ac6b3673262b26671b019f75c776e352a90021704e88a04a539debb69dd16a`
 
 ```
 sha256sum install-connect-lookup.sh
