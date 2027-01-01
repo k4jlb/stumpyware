@@ -27,7 +27,7 @@ if [ -f "$OLDI" ]; then
   wipe; rm -rf /var/www/html/allscan /etc/allscan; OLD=x
   A=/var/www/html/allscan; mkdir -p $A/api $A/js $A/include /etc/allscan
   echo '<?php // getCpuTemp' > $A/api/index.php; echo '//js' > $A/js/main.js; echo '<?php' > $A/include/viewUtils.php
-  echo "<?php define('publicPermission', 7);" > $A/include/CfgModel.php
+  printf "<?php\ndefine('publicPermission', 7);\n" > $A/include/CfgModel.php
   printf "<?php\ndefine('PERMISSION_FULL', 10);\ndefine('PERMISSION_READ_ONLY', 1);\n" > $A/include/UserModel.php
   php -r '$p=new PDO("sqlite:/etc/allscan/allscan.db"); $p->exec("create table cfg (cfg_id integer, val text, updated int)"); $p->exec("create table user (user_id integer, name text)"); $p->exec("insert into cfg values (7,\"1\",0)");'
   chmod 664 /etc/allscan/allscan.db; printf '[general]\nlabel[] = "Jerry test fav 1234"\ncmd[] = "rpt cmd %%node%% ilink 3 1234"\n' > $A/favorites.ini
@@ -36,9 +36,14 @@ if [ -f "$OLDI" ]; then
   bash "$OLDI" $N --yes > /tmp/w/st-old.out 2>&1
   DIRS="$DIRS /etc/allscan"
   run upas $N --yes
+  # a node that comes from the app's own panel layout (the switch file points at the app's settings database): the branch that reads the app's level
+  sed -i "s#^\([[:space:]]*'db' => '\)[^']*'#\1/etc/allscan/allscan.db'#" /var/www/html/connect-lookup/panel-access.php
+  grep -q "/etc/allscan/allscan.db" /var/www/html/connect-lookup/panel-access.php || echo "  (could not plant the app-layout switch file)"
+  mkdir -p /var/log/asterisk/node-history; echo "1.9.9" > /var/log/asterisk/node-history/latest-version.txt; chown asterisk:asterisk /var/log/asterisk/node-history/latest-version.txt
+  run upas2 $N --yes
 fi
 run password $N --password
-for r in fresh update uninst fresh2 upas; do
+for r in fresh update uninst fresh2 upas upas2; do
   python3 -I $H/root-touch-parse.py /tmp/w/st-$r.log $DIRS > /tmp/w/st-$r.bad 2>&1; rc=$?
   ck "$r: root touches nothing inside the web/asterisk-writable folders" "[ $rc = 0 ]"; [ $rc != 0 ] && sed 's/^/      /' /tmp/w/st-$r.bad | head -40
 done

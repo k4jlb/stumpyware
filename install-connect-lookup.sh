@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.9.9"
+VERSION="1.9.10"
 KEYED_FEATURE=yes   # "who is keyed": set to no (and raise VERSION) to take it off every node that installs that version
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
@@ -6574,7 +6574,7 @@ $(declare -f $AS_FNS 2>/dev/null)
 _rc=\$?
 for _v in \$ASU_RET; do printf '@@${tok}V %s %s\n' \"\$_v\" \"\$(printf '%s' \"\${!_v}\" | base64 -w0)\"; done
 exit \$_rc"
-  out=$(runuser -u "$u" -- bash -c "$script" _ "$@" </dev/null 2>&1); rc=$?
+  out=$(runuser -u "$u" -- bash -c "$script" _ "$@" </dev/null); rc=$?   # (the child's error text goes to the screen, never into a value that is captured)
   while IFS= read -r line; do
     case "$line" in
       "@@${tok}N "*) note "${line#@@${tok}N }" ;;
@@ -10593,7 +10593,7 @@ while (true) {
         $fm = (int)@filemtime($FAVS);
         if ($fp && (time() - $elAt >= 60 || $fm !== $elM)) { $elAt = time(); $elM = $fm; put_el_favs($fp, $RUN, $FAVS); }
         // 1.9.0-test: does this node have EchoLink? (asked of Asterisk now and then: a node without the module answers "No such command"); the page uses it to decide whether EchoLink stations can be put in the Node# box
-        if ($fp && time() - $elmAt >= 600) { $elmAt = time(); try { $er = ami_req($fp, ['Action: Command', 'Command: echolink dbget nodename 0']); if ($er !== false) { $eo = '1'; foreach ($er as $l) if (stripos($l, 'No such command') !== false || stripos($l, 'Unknown command') !== false) $eo = '0'; @(is_link($RUN . '/elmod.txt') && @unlink($RUN . '/elmod.txt')); file_put_contents($RUN . '/elmod.txt', $eo); @chmod($RUN . '/elmod.txt', 0644); } } catch (Throwable $e) {} }
+        if ($fp && time() - $elmAt >= 600) { $elmAt = time(); try { $er = ami_req($fp, ['Action: Command', 'Command: echolink dbget nodename 0']); if ($er !== false) { $eo = '1'; foreach ($er as $l) if (stripos($l, 'No such command') !== false || stripos($l, 'Unknown command') !== false) $eo = '0'; @(is_link($RUN . '/elmod.txt') && @unlink($RUN . '/elmod.txt')); @file_put_contents($RUN . '/elmod.txt', $eo); @chmod($RUN . '/elmod.txt', 0644); } } catch (Throwable $e) {} }
     }
     // 1.7.1: the half-second wait is cut into tenths, and ends as soon as a button press is waiting (it is then run at once, not up to half a second later)
     $w = 500000 - (int)((microtime(true) - $t0) * 1000000);
@@ -10625,7 +10625,12 @@ CL_EOF_UNIT7
 #  Optional right-hand panel (the node's own connect / favorites page, shown beside StumpyWare)
 # ----------------------------------------------------------------------
 # Finds the web app on this node that provides it, by what it contains (not by name). Prints its web path, e.g. /something/
-find_panel_app() { as_user www-data "" find_panel_app_w; }
+find_panel_app() {
+  local r
+  r=$(as_user www-data "" find_panel_app_w) || return 1
+  r=$(printf '%s\n' "$r" | grep -m1 -x '/[A-Za-z0-9._-]*/') || return 1   # only a plain folder name counts
+  printf '%s\n' "$r"
+}
 find_panel_app_w() {
   local d
   for d in /var/www/html/*/; do
@@ -10663,7 +10668,8 @@ seed_favorites() {
   # (earlier versions kept it in the log folder, mk3, which is still honoured; that folder can be a RAM disk that a reboot empties)
   if [ -e "$mk" ] || [ -e "$mk2" ] || [ -e "$mk3" ]; then mark_file "$mk"; mark_file "$mk2"; note "default favorites: handled by an earlier install - left alone"; return 0; fi
   # 1.9.9: the folder $d is one the web user can write (the panel's own folder, or the app's): every read and write there is done as that user
-  as_user www-data "" seed_favorites_w "$d"
+  # the markers are written only when the step really ran (else it is tried again on the next install)
+  as_user www-data "" seed_favorites_w "$d" || { note "default favorites: could not be added now - tried again on the next install"; return 0; }
   mark_file "$mk"; mark_file "$mk2"
 }
 seed_favorites_w() {
@@ -10681,7 +10687,7 @@ seed_favorites_w() {
     if [ -L "$empty" ]; then
       note "default favorites: $empty is a link - left alone"
     elif [ "$(grep -c '^\[' "$empty")" = 1 ] && grep -q '^\[general\]' "$empty"; then
-      emit_fav_entries >> "$empty" && note "default favorites added to $empty" || note "default favorites: $empty cannot be written by the web user - left alone"
+      if emit_fav_entries >> "$empty"; then note "default favorites added to $empty"; else note "default favorites: $empty cannot be written by the web user - left alone"; return 1; fi
     else
       note "default favorites: $empty has an unusual layout - left alone"
     fi
@@ -10689,7 +10695,7 @@ seed_favorites_w() {
     new="$d/favorites.ini"
     { printf '; Default favorites from the StumpyWare installer. Change or delete them freely - they are not put back.\n'
       printf '; The %%node%% template is replaced with your node number at run time.\n;\n[general]\n;\n'
-      emit_fav_entries; } > "$new" && chmod 664 "$new" && note "default favorites written to $new"
+      emit_fav_entries; } > "$new" && chmod 664 "$new" && note "default favorites written to $new" || return 1
   fi
   for f in "$d"/favorites.ini; do [ -f "$f" ] && [ ! -L "$f" ] && chmod 664 "$f" 2>/dev/null; done
   return 0
@@ -10946,7 +10952,7 @@ setup_fallback_panel() {
     local was lvl
     was=$(sed -n "s/^[[:space:]]*'db'[[:space:]]*=>[[:space:]]*'\([^']*\)'.*/\1/p" "$WEB/$ACCESS" | head -n1)
     if [ "$was" = "$MI_DB" ]; then
-      lvl=$(php -r 'try { $p = new PDO("sqlite:" . $argv[1]); $s = $p->prepare("select val from cfg where cfg_id = ?"); $s->execute([(int)$argv[2]]); echo (int)$s->fetchColumn(); } catch (Throwable $e) {}' "$MI_DB" "$MI_ID" 2>/dev/null)
+      lvl=$(as_user www-data "" php -r 'try { $p = new PDO("sqlite:" . $argv[1]); $s = $p->prepare("select val from cfg where cfg_id = ?"); $s->execute([(int)$argv[2]]); echo (int)$s->fetchColumn(); } catch (Throwable $e) {}' "$MI_DB" "$MI_ID" 2>/dev/null)
       if [ "$lvl" = "$MI_FULL" ]; then app_level_write "$FBDB" 1 2 >/dev/null; note "switch: Full control was on with the app's panel, so it stays on"
       else app_level_write "$FBDB" 1 1 >/dev/null; note "switch: Read-only was set with the app's panel, so it stays Read-only"; fi
     fi
@@ -11533,7 +11539,7 @@ fi
     runuser -u asterisk -- "$CUSTOM/checkver.sh" >/dev/null 2>&1
     note "the daily check for a newer version is switched OFF (file $CARDDIR/no-version-check); to switch it on again run this installer once with --version-check"
   elif runuser -u asterisk -- "$CUSTOM/checkver.sh" 2>&1 | grep -q '^Newest published version' && [ -s "$LOGDIR/latest-version.txt" ]; then
-    note "newest published version: $(head -n1 "$LOGDIR/latest-version.txt")"
+    note "newest published version: $(as_user asterisk "" head -n1 "$LOGDIR/latest-version.txt" 2>/dev/null | tr -cd 'A-Za-z0-9._ -')"
   else
     warn "could not read the newest version from GitHub just now (the daily check will try again); the page works without it"
   fi
