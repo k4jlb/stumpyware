@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.9.9-rc1"
+VERSION="1.9.9-rc2"
 KEYED_FEATURE=yes   # "who is keyed": set to no (and raise VERSION) to take it off every node that installs that version
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
@@ -3852,7 +3852,7 @@ emit_macro() { cat <<'CL_EOF_MACRO'
 Q=/run/connect-lookup/macro-q
 M=/var/lib/connect-lookup/macros/macros-@NODE@.txt
 AST=${CL_ASTERISK:-/usr/sbin/asterisk}
-reply() { printf '%s\n' "$2" > "$Q/res-$1.tmp" && chmod 644 "$Q/res-$1.tmp" && mv -f "$Q/res-$1.tmp" "$Q/res-$1"; }
+reply() { rm -f -- "$Q/res-$1.tmp"; printf '%s\n' "$2" > "$Q/res-$1.tmp" && chmod 644 "$Q/res-$1.tmp" && mv -f "$Q/res-$1.tmp" "$Q/res-$1"; }
 run_one() {
   local f=$1 id k h m now line name kind val out rc
   id=${f##*/req-}
@@ -6501,17 +6501,25 @@ CL_EOF_INDEX
 # put MODE TARGET EMITTER : write one file (old copy is saved first)
 # what the hand-installed trials of 1.7.35 left behind
 remove_trials() {
-  if [ -e "$UNITDIR/stumpy-announce.service" ]; then systemctl disable --now stumpy-announce.service >/dev/null 2>&1; rm -f "$UNITDIR/stumpy-announce.service"; fi
+  # 1.9.9: the trial service is touched only when its own file says it is ours (the installer marker, or its program in the trial folder)
+  if [ -e "$UNITDIR/stumpy-announce.service" ]; then
+    if grep -qs -e "$MARK" -e '/usr/local/lib/stumpy-announce' "$UNITDIR/stumpy-announce.service"; then systemctl disable --now stumpy-announce.service >/dev/null 2>&1; rm -f "$UNITDIR/stumpy-announce.service"
+    else warn "$UNITDIR/stumpy-announce.service was not made by this installer, so it was left in place"; fi
+  fi
   # 1.9.9: only what is plainly ours is removed: a folder of the same name that holds no file mentioning StumpyWare (made by somebody else) is left alone
-  local d
+  local d tf
   for d in /usr/local/lib/stumpy-announce /usr/local/src/announce-trial; do
-    [ -d "$d" ] && grep -rqsi -e 'stumpy' -e 'connect-lookup' "$d" 2>/dev/null && rm -rf "$d"
+    [ -d "$d" ] || continue
+    # 1.9.9: file by file: only a regular file that itself mentions StumpyWare goes; anything else stays, and the folder goes only when nothing is left in it
+    while IFS= read -r -d '' tf; do grep -qsi -e 'stumpy' -e 'connect-lookup' "$tf" && rm -f "$tf"; done < <(find "$d" -type f -print0 2>/dev/null)
+    find "$d" -depth -type d -empty -delete 2>/dev/null
+    [ -d "$d" ] && warn "$d still holds files that are not StumpyWare's, so it was left in place"
   done
   [ -f "$CARDDIR/live.sh.before-speed" ] && grep -qs "$MARK" "$CARDDIR/live.sh.before-speed" && rm -f "$CARDDIR/live.sh.before-speed"
 }
 remove_keyed() {
   local s   # one at a time: when one of them is not on the node, a single command for both would stop neither
-  for s in connect-lookup-keyed.service connect-lookup-announce.service; do systemctl disable --now "$s" >/dev/null 2>&1; done
+  for s in connect-lookup-keyed.service connect-lookup-announce.service; do stop_ours "$s"; done
   rm_ours "$UNITDIR/connect-lookup-keyed.service" "$UNITDIR/connect-lookup-announce.service" "$CUSTOM/whokeyed.py" "$CUSTOM/announce.py"; rm -f "$CARDDIR/keyed-switch" "$RUNDIR/talker.txt" "$RUNDIR/recent.txt" "$RUNDIR/others.txt" "$RUNDIR/spoken.txt"
   note "\"who is keyed\" removed (this version no longer has it)"
 }
@@ -6523,12 +6531,20 @@ put() {
     local bn; bn=$(basename "$target"); [ "$(dirname "$target")" = "$FBWEB" ] && bn="panel-$bn"
     cp -p "$target" "$BK/$bn.$STAMP"
   fi
-  "$fn" | sed "s/@NODE@/$NODE/g; s/@VERSION@/$VERSION/g" > "$target.tmp" || die "Could not write $target"
-  chmod "$mode" "$target.tmp"
-  mv -f "$target.tmp" "$target" || die "Could not move $target into place"
+  # 1.9.9: written to a fresh, uniquely named file next to the target (never through a link that may already sit at a fixed .tmp name), then renamed over it
+  local tmp; tmp=$(mktemp "$target.XXXXXX") || die "Could not write $target"
+  "$fn" | sed "s/@NODE@/$NODE/g; s/@VERSION@/$VERSION/g" > "$tmp" || { rm -f "$tmp"; die "Could not write $target"; }
+  chmod "$mode" "$tmp"
+  mv -f "$tmp" "$target" || { rm -f "$tmp"; die "Could not move $target into place"; }
 }
 
 # 1.9.9: remove a file only when it carries this installer's marker (a file of the same name that somebody else made is left alone and reported)
+# 1.9.9: stop and switch off a service only when its unit file carries this installer's marker; a unit of the same name made by somebody else is not touched
+stop_ours() {
+  local u=$1
+  [ -e "$UNITDIR/$u" ] || [ -L "$UNITDIR/$u" ] || return 0
+  if grep -q "$MARK" "$UNITDIR/$u" 2>/dev/null; then systemctl disable --now "$u" >/dev/null 2>&1; else warn "$UNITDIR/$u was not made by this installer, so it was not stopped"; fi
+}
 rm_ours() {
   local f
   for f in "$@"; do
@@ -10006,12 +10022,12 @@ function put_el_favs($fp, string $run, string $favs): void {
             if (count($out) >= 50) break 2;
         }
     }
-    $f = $run . '/echolink.json'; $t = $run . '/.echolink.tmp';
+    $f = $run . '/echolink.json'; $t = $run . '/.echolink.tmp'; @unlink($t);   // 1.9.9: never write through a link left at this name
     if (@file_put_contents($t, json_encode($out)) !== false) { @chmod($t, 0640); @rename($t, $f); }
 }
 
 function put_status(string $run, array $o): void {
-    $f = $run . '/status.json'; $t = $run . '/.status.tmp';
+    $f = $run . '/status.json'; $t = $run . '/.status.tmp'; @unlink($t);   // 1.9.9: never write through a link left at this name
     if (@file_put_contents($t, json_encode($o, JSON_INVALID_UTF8_SUBSTITUTE)) !== false) { @chmod($t, 0640); @rename($t, $f); }
 }
 
@@ -10535,7 +10551,7 @@ while (true) {
         $fm = (int)@filemtime($FAVS);
         if ($fp && (time() - $elAt >= 60 || $fm !== $elM)) { $elAt = time(); $elM = $fm; put_el_favs($fp, $RUN, $FAVS); }
         // 1.9.0-test: does this node have EchoLink? (asked of Asterisk now and then: a node without the module answers "No such command"); the page uses it to decide whether EchoLink stations can be put in the Node# box
-        if ($fp && time() - $elmAt >= 600) { $elmAt = time(); try { $er = ami_req($fp, ['Action: Command', 'Command: echolink dbget nodename 0']); if ($er !== false) { $eo = '1'; foreach ($er as $l) if (stripos($l, 'No such command') !== false || stripos($l, 'Unknown command') !== false) $eo = '0'; @file_put_contents($RUN . '/elmod.txt', $eo); @chmod($RUN . '/elmod.txt', 0644); } } catch (Throwable $e) {} }
+        if ($fp && time() - $elmAt >= 600) { $elmAt = time(); try { $er = ami_req($fp, ['Action: Command', 'Command: echolink dbget nodename 0']); if ($er !== false) { $eo = '1'; foreach ($er as $l) if (stripos($l, 'No such command') !== false || stripos($l, 'Unknown command') !== false) $eo = '0'; @(is_link($RUN . '/elmod.txt') && @unlink($RUN . '/elmod.txt')); file_put_contents($RUN . '/elmod.txt', $eo); @chmod($RUN . '/elmod.txt', 0644); } } catch (Throwable $e) {} }
     }
     // 1.7.1: the half-second wait is cut into tenths, and ends as soon as a button press is waiting (it is then run at once, not up to half a second later)
     $w = 500000 - (int)((microtime(true) - $t0) * 1000000);
@@ -10710,6 +10726,7 @@ ask_switch_password() {
 # $1 = a new hash, or empty to keep the hash already there. Only the hash is ever stored, never the password.
 write_access_file() {
   local new=$1 f="$WEB/$ACCESS" tmp="$WEB/.ht-$ACCESS.tmp" hash="" asked=0 re='^\$2y\$[0-9]{2}\$[./A-Za-z0-9]{53}$'
+  rm -f -- "$tmp"   # 1.9.9: never write through a link left at this name
   [ -n "$PA_DB" ] && [ -n "$PA_ID" ] && [ -n "$PA_FULL" ] && [ -n "$PA_RO" ] || return 1
   [[ "$PA_DB" =~ ^[A-Za-z0-9._/-]+$ ]] || return 1
   if [ -r "$f" ]; then
@@ -10784,6 +10801,7 @@ setup_switch() {
 # After that it belongs to the owner: an update never changes or replaces it. One button per line:  name|kind|value
 seed_macros() {
   local f="$MACROS$NODE.txt" tmp="$MACROS$NODE.txt.tmp" old="$CARDDIR/macros-$NODE.txt" own=root:root
+  rm -f -- "$tmp"   # 1.9.9: never write through a link left at this name
   [ -d "$CARDDIR" ] || { warn "quick actions: $CARDDIR is missing, so no button list was written"; return 0; }
   # the lists live in their own folder, owned by the web server, so the Edit macros screen can save them (the service still checks every line)
   id www-data >/dev/null 2>&1 && own=www-data:www-data
@@ -10828,9 +10846,10 @@ setup_fallback_panel() {
   if ! php -m 2>/dev/null | grep -qix 'pdo_sqlite'; then
     note "PHP's SQLite part is missing - installing php-sqlite3 (a small, standard package)"
     apt_refresh
-    if apt-get install -y php-sqlite3 >/dev/null 2>&1; then
+    # 1.9.9: the same safety check as for Apache/PHP: only when apt would add nothing but this package (no upgrade, no removal of anything else)
+    if ! apt-get -s install php-sqlite3 2>&1 | grep -Eq '^(Remv|Inst [^ ]+ \[[^]]+\] \()' && apt-get install -y php-sqlite3 >/dev/null 2>&1; then
       systemctl reload apache2 >/dev/null 2>&1 || warn "could not reload Apache; run:  sudo systemctl reload apache2"
-      for s in $(systemctl list-units --type=service --state=active --no-legend 'php*-fpm.service' 2>/dev/null | awk '{print $1}'); do systemctl restart "$s" >/dev/null 2>&1; done
+      for s in $(systemctl list-units --type=service --state=active --no-legend 'php*-fpm.service' 2>/dev/null | awk '{print $1}'); do systemctl reload "$s" >/dev/null 2>&1 || systemctl restart "$s" >/dev/null 2>&1; done
     else
       warn "could not install php-sqlite3, so the built-in panel's Full control / Read-only switch will not work (run:  sudo apt install php-sqlite3  and run this installer again)"
       ok=0
@@ -10965,7 +10984,7 @@ fb_favs_from_app() {
     done
   fi
   [ -n "$src" ] || return 0
-  tmp="$FBDATA/.favorites-merge.tmp"
+  tmp="$FBDATA/.favorites-merge.tmp"; rm -f -- "$tmp"   # 1.9.9: never write through a link left at this name
   if [ -e "$dst" ]; then
     # a list with no [section] line at all is not one this panel wrote: left alone
     if ! grep -q '^[[:space:]]*\[' "$dst"; then
@@ -11209,12 +11228,19 @@ preflight() {
            "$UNITDIR/connect-lookup-checkver.timer" "$WEB/index.php" "$TMPF" \
            "$CUSTOM/macro.sh" "$CUSTOM/keyed-watch.py" "$CUSTOM/whokeyed.py" "$CUSTOM/announce.py" \
            "$UNITDIR/connect-lookup-macro.service" "$UNITDIR/connect-lookup-keyed.service" "$UNITDIR/connect-lookup-announce.service"; do   # 1.9.9: every file the installer writes
-    if [ -e "$f" ] && ! grep -q "$MARK" "$f" 2>/dev/null; then
+    if { [ -e "$f" ] || [ -L "$f" ]; } && ! grep -q "$MARK" "$f" 2>/dev/null; then
       die "$f already exists and was not created by this installer (it looks like a hand-made StumpyWare). I will not overwrite it."
     fi
   done
+  # 1.9.9: the built-in panel's own files in the web folder. Older versions wrote them without the marker, so they count as ours only
+  # when this folder's index.php carries it (a StumpyWare install); in any other folder they are somebody else's and stop the install.
+  for f in panel.css panel.js panel-words.txt panel-remove.txt panel-macros.js panel-access.php panel.txt; do
+    if { [ -e "$WEB/$f" ] || [ -L "$WEB/$f" ]; } && ! grep -q "$MARK" "$WEB/$f" 2>/dev/null && ! grep -q "$MARK" "$WEB/index.php" 2>/dev/null; then
+      die "$WEB/$f already exists and was not created by this installer. I will not overwrite it."
+    fi
+  done
   for f in "$CUSTOM/panel-ami.php" "$UNITDIR/connect-lookup-panel.service" "$FBWEB/index.php"; do
-    if [ -e "$f" ] && ! grep -q "$MARK" "$f" 2>/dev/null; then
+    if { [ -e "$f" ] || [ -L "$f" ]; } && ! grep -q "$MARK" "$f" 2>/dev/null; then
       die "$f already exists and was not created by this installer. I will not overwrite it."
     fi
   done
@@ -11312,7 +11338,7 @@ do_install() {
   fi
   # 1.7.8: folder on the card for the name lists (kept across reboots); the lists already in $LOGDIR are copied there once, never overwritten
   if install -d -m 755 "$CARDDIR" && install -d -o asterisk -g asterisk -m 755 "$CARDDIR/names"; then
-    for f in elnames.txt elnum.txt aslnames.txt people.txt peopleloc.txt; do [ -s "$LOGDIR/$f" ] && [ ! -e "$CARDDIR/names/$f" ] && cp -p "$LOGDIR/$f" "$CARDDIR/names/$f" && chown asterisk:asterisk "$CARDDIR/names/$f"; done
+    for f in elnames.txt elnum.txt aslnames.txt people.txt peopleloc.txt; do [ -s "$LOGDIR/$f" ] && [ ! -L "$LOGDIR/$f" ] && [ ! -e "$CARDDIR/names/$f" ] && [ ! -L "$CARDDIR/names/$f" ] && cp -P "$LOGDIR/$f" "$CARDDIR/names/$f" && chown asterisk:asterisk "$CARDDIR/names/$f"; done
     note "$CARDDIR/names (name lists, kept across reboots)"
   fi
 
@@ -11375,7 +11401,7 @@ remove_trials
       [ -f "$lf" ] || continue
       hf="$HIST/$(basename "$lf")"
       if [ -e "$hf" ]; then
-        cat "$lf" "$hf" | sort -s -n -k1,1 > "$hf.tmp" && chown asterisk:asterisk "$hf.tmp" && chmod 644 "$hf.tmp" && mv -f "$hf.tmp" "$hf" && mc=$((mc + 1))
+        rm -f -- "$hf.tmp"; cat "$lf" "$hf" | sort -s -n -k1,1 > "$hf.tmp" && chown asterisk:asterisk "$hf.tmp" && chmod 644 "$hf.tmp" && mv -f "$hf.tmp" "$hf" && mc=$((mc + 1))
       else
         if cp -n -p "$lf" "$hf" 2>/dev/null && [ -e "$hf" ]; then mc=$((mc + 1)); else warn "could not copy $lf to $HIST (it is left where it is)"; fi
       fi
@@ -11425,6 +11451,7 @@ fi
   else
     local new="$RPT.connect-lookup.new" back="$RPT.bak-connect-lookup-$STAMP"
     cp -p "$RPT" "$back" || die "Could not back up $RPT"
+    rm -f -- "$new"   # 1.9.9: never write through a link left at this name
     local add=$(( RPT_NEED_C + RPT_NEED_D ))
     awk -v hdr="[$NODE]" -v l1="connpgm = $CUSTOM/conlog.sh C" -v l2="discpgm = $CUSTOM/conlog.sh D" -v nc="$RPT_NEED_C" -v nd="$RPT_NEED_D" '
       { print }
@@ -11577,7 +11604,7 @@ do_uninstall() {
   # 1. stop Asterisk calling the logging script, then reload
   if grep -q 'conlog\.sh' "$RPT" 2>/dev/null; then
     cp -p "$RPT" "$RPT.bak-connect-lookup-remove-$STAMP" || die "Could not back up $RPT"
-    sed -i -e '\|^[[:space:]]*connpgm[[:space:]]*=[[:space:]]*/etc/asterisk/custom/conlog\.sh C[[:space:]]*$|d' \
+    sed -i --follow-symlinks -e '\|^[[:space:]]*connpgm[[:space:]]*=[[:space:]]*/etc/asterisk/custom/conlog\.sh C[[:space:]]*$|d' \
            -e '\|^[[:space:]]*discpgm[[:space:]]*=[[:space:]]*/etc/asterisk/custom/conlog\.sh D[[:space:]]*$|d' "$RPT"
     grep -q 'conlog\.sh' "$RPT" && warn "Some other line in $RPT still mentions conlog.sh; check it by hand"
     /usr/sbin/asterisk -rx "module reload app_rpt.so" >/dev/null 2>&1 || warn "Could not reload app_rpt"
@@ -11586,13 +11613,12 @@ do_uninstall() {
 
   # 2. services
   local s   # one at a time: when one of them is not on the node (an older install), a single command for all would stop none
-  for s in connect-lookup-live.service connect-lookup-clean.timer connect-lookup-checkver.timer connect-lookup-macro.service; do systemctl disable --now "$s" >/dev/null 2>&1; done
-  if [ -e "$UNITDIR/connect-lookup-keyed.service" ]; then systemctl disable --now connect-lookup-keyed.service >/dev/null 2>&1; rm_ours "$UNITDIR/connect-lookup-keyed.service"; fi
-  if [ -e "$UNITDIR/connect-lookup-announce.service" ]; then systemctl disable --now connect-lookup-announce.service >/dev/null 2>&1; rm_ours "$UNITDIR/connect-lookup-announce.service"; fi
+  for s in connect-lookup-live.service connect-lookup-clean.timer connect-lookup-checkver.timer connect-lookup-macro.service connect-lookup-keyed.service connect-lookup-announce.service connect-lookup-panel.service; do stop_ours "$s"; done   # 1.9.9: only units that carry our marker
+  rm_ours "$UNITDIR/connect-lookup-keyed.service" "$UNITDIR/connect-lookup-announce.service"
   remove_trials
   rm_ours "$UNITDIR/connect-lookup-live.service" "$UNITDIR/connect-lookup-clean.service" "$UNITDIR/connect-lookup-clean.timer" \
         "$UNITDIR/connect-lookup-checkver.service" "$UNITDIR/connect-lookup-checkver.timer" "$UNITDIR/connect-lookup-macro.service"
-  if [ -e "$UNITDIR/connect-lookup-panel.service" ]; then systemctl disable --now connect-lookup-panel.service >/dev/null 2>&1; rm_ours "$UNITDIR/connect-lookup-panel.service"; fi
+  rm_ours "$UNITDIR/connect-lookup-panel.service"
   systemctl daemon-reload
   note "services removed"
 
@@ -11629,7 +11655,13 @@ do_uninstall() {
       esac
     fi
   fi
-  if grep -q "$MARK" "$WEB/index.php" 2>/dev/null; then rm -rf "$WEB"; note "web page removed"; fi
+  if grep -q "$MARK" "$WEB/index.php" 2>/dev/null; then
+    # 1.9.9: the files this installer (any version) writes there, by name; anything else in the folder stays, and so does the folder
+    local wf
+    for wf in index.php panel.css panel.js panel-words.txt panel-remove.txt panel-macros.js "$ACCESS" ".ht-$ACCESS.tmp" panel.txt .favorites-seeded panel/index.php; do rm -f -- "$WEB/$wf"; done
+    rmdir "$WEB/panel" "$WEB" 2>/dev/null
+    if [ -e "$WEB" ]; then warn "$WEB still holds files that are not StumpyWare's, so the folder was left in place:"; ls -A "$WEB" >&2; else note "web page removed"; fi
+  fi
 
   grep -q "$MARK" "$TMPF" 2>/dev/null && rm -f "$TMPF"
   rm -rf "$RUNDIR"

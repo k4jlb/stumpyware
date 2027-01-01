@@ -12,7 +12,7 @@ ck "foreign /usr/local/lib/stumpy-announce left alone" "[ -f /usr/local/lib/stum
 ck "foreign /usr/local/src/announce-trial left alone" "[ -f /usr/local/src/announce-trial/y.txt ]"
 echo "StumpyWare trial leftover" > /usr/local/src/announce-trial/z.txt; echo "stumpy" > /usr/local/lib/stumpy-announce/z.txt
 bash $I $N --yes > /tmp/w/own-2.txt 2>&1
-ck "folders that mention StumpyWare are removed" "[ ! -d /usr/local/src/announce-trial ] && [ ! -d /usr/local/lib/stumpy-announce ]"
+ck "only the files that mention StumpyWare are removed; the others stay with their folders" "[ ! -e /usr/local/src/announce-trial/z.txt ] && [ ! -e /usr/local/lib/stumpy-announce/z.txt ] && [ -f /usr/local/lib/stumpy-announce/x.txt ] && [ -f /usr/local/src/announce-trial/y.txt ]"
 # B: a hand-made file at a path the installer writes stops it, untouched
 for f in /etc/asterisk/custom/macro.sh /etc/asterisk/custom/keyed-watch.py /etc/asterisk/custom/whokeyed.py /etc/asterisk/custom/announce.py /etc/systemd/system/connect-lookup-macro.service /etc/systemd/system/connect-lookup-keyed.service /etc/systemd/system/connect-lookup-announce.service; do
   wipe; mkdir -p /etc/asterisk/custom; echo "hand made" > $f; H=$(sha256sum $f | cut -c1-16)
