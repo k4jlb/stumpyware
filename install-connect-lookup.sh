@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.9.10-rc1"
+VERSION="1.9.10-rc2"
 KEYED_FEATURE=yes   # "who is keyed": set to no (and raise VERSION) to take it off every node that installs that version
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
@@ -10952,7 +10952,7 @@ setup_fallback_panel() {
     local was lvl
     was=$(sed -n "s/^[[:space:]]*'db'[[:space:]]*=>[[:space:]]*'\([^']*\)'.*/\1/p" "$WEB/$ACCESS" | head -n1)
     if [ "$was" = "$MI_DB" ]; then
-      lvl=$(php -r 'try { $p = new PDO("sqlite:" . $argv[1]); $s = $p->prepare("select val from cfg where cfg_id = ?"); $s->execute([(int)$argv[2]]); echo (int)$s->fetchColumn(); } catch (Throwable $e) {}' "$MI_DB" "$MI_ID" 2>/dev/null)
+      lvl=$(as_user www-data "" php -r 'try { $p = new PDO("sqlite:" . $argv[1]); $s = $p->prepare("select val from cfg where cfg_id = ?"); $s->execute([(int)$argv[2]]); echo (int)$s->fetchColumn(); } catch (Throwable $e) {}' "$MI_DB" "$MI_ID" 2>/dev/null)
       if [ "$lvl" = "$MI_FULL" ]; then app_level_write "$FBDB" 1 2 >/dev/null; note "switch: Full control was on with the app's panel, so it stays on"
       else app_level_write "$FBDB" 1 1 >/dev/null; note "switch: Read-only was set with the app's panel, so it stays Read-only"; fi
     fi
@@ -11539,7 +11539,7 @@ fi
     runuser -u asterisk -- "$CUSTOM/checkver.sh" >/dev/null 2>&1
     note "the daily check for a newer version is switched OFF (file $CARDDIR/no-version-check); to switch it on again run this installer once with --version-check"
   elif runuser -u asterisk -- "$CUSTOM/checkver.sh" 2>&1 | grep -q '^Newest published version' && [ -s "$LOGDIR/latest-version.txt" ]; then
-    note "newest published version: $(head -n1 "$LOGDIR/latest-version.txt")"
+    note "newest published version: $(as_user asterisk "" head -n1 "$LOGDIR/latest-version.txt" 2>/dev/null | tr -cd 'A-Za-z0-9._ -')"
   else
     warn "could not read the newest version from GitHub just now (the daily check will try again); the page works without it"
   fi
