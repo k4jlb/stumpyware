@@ -49,4 +49,36 @@ bash $I $N --yes > /tmp/w/d-t1.txt 2>&1
 ck "foreign stumpy-announce.service is not disabled or removed" "[ -f /etc/systemd/system/stumpy-announce.service ] && ! grep -q 'stumpy-announce' $LOG"
 ck "a file in the trial folder that does not mention StumpyWare stays (so does the folder)" "[ -f /usr/local/lib/stumpy-announce/b.txt ]"
 wipe; rm -rf /usr/local/lib/stumpy-announce /etc/systemd/system/stumpy-announce.service
+# ---- 6. folders the web user or asterisk can write: links planted at every file name found there (and at the usual temp / copy names) must never be followed by the installer (root)
+wipe; rm -f $LOG; rm -rf /tmp/w/canary; mkdir -p /tmp/w/canary; bash $I $N --yes > /tmp/w/d-l1.txt 2>&1
+DIRS=$(find /var/lib/connect-lookup /run/connect-lookup /run/connect-lookup-panel /var/log/asterisk /var/www/html/connect-lookup -type d \( -user www-data -o -user asterisk -o -perm -g+w \) 2>/dev/null | sort -u)
+echo "  (derived writable folders: $(echo $DIRS | wc -w))"
+K=0; : > /tmp/w/canary/list
+for D in $DIRS; do
+  NAMES=$( (ls -A "$D" 2>/dev/null | grep -v '^\.\.\?$'; echo favorites.ini; echo favorites-file.txt; echo .favorites-seeded; echo .favorites-merge.tmp; echo app-favorites-copy.ini.tmp; echo app-favorites-before-merge.ini; echo favorites.ini.before-copy; echo macros-$N.txt; echo macros-$N.txt.tmp; echo 2026-01-01.log; echo 2026-01-01.log.tmp; echo elnames.txt; echo status.json; echo .status.tmp; echo keyed-switch) | sort -u)
+  for nm in $NAMES; do
+    P="$D/$nm"; [ -d "$P" ] && continue
+    K=$((K+1)); rm -rf "$P"
+    if [ $((K % 2)) = 0 ]; then echo "canary $K" > /tmp/w/canary/c$K; chmod 600 /tmp/w/canary/c$K; echo "c$K" >> /tmp/w/canary/list; ln -s /tmp/w/canary/c$K "$P"
+    else ln -s /tmp/w/canary/never$K "$P"; echo "never$K" >> /tmp/w/canary/list-dangling; fi
+  done
+done
+# an old log that is a link to a secret must not be copied into the history
+echo "secret of root" > /tmp/w/canary/secret; chmod 600 /tmp/w/canary/secret; mkdir -p /var/log/asterisk/node-history; ln -sf /tmp/w/canary/secret /var/log/asterisk/node-history/2026-02-02.log
+stat -c '%n %U %a' /tmp/w/canary/c* /tmp/w/canary/secret > /tmp/w/canary/before.txt
+echo "  (planted $K links)"
+bash $I $N --yes > /tmp/w/d-l2.txt 2>&1; bash $I --uninstall --yes --everything > /tmp/w/d-l3.txt 2>&1
+stat -c '%n %U %a' /tmp/w/canary/c* /tmp/w/canary/secret > /tmp/w/canary/after.txt
+ck "links in writable folders: no file behind a link changed owner or mode" "cmp -s /tmp/w/canary/before.txt /tmp/w/canary/after.txt"
+ck "links in writable folders: nothing written through a link" "bad=0; for c in /tmp/w/canary/c*; do [ \"\$(cat \$c)\" = \"canary \${c##*/c}\" ] || bad=1; done; [ \$bad = 0 ]"
+ck "links in writable folders: no dangling link target was created" "! ls /tmp/w/canary/never* >/dev/null 2>&1"
+ck "the secret behind an old-log link was never copied into the history" "! grep -rq 'secret of root' /var/lib/connect-lookup /var/log/asterisk 2>/dev/null"
+wipe; rm -rf /tmp/w/canary
+# ---- 7. the move of old history logs into the new folder (first install of a version that keeps history on the card): a link among the old logs is not read
+wipe; rm -rf /tmp/w/canary; mkdir -p /tmp/w/canary /var/log/asterisk/node-history; echo "secret of root" > /tmp/w/canary/secret; chmod 600 /tmp/w/canary/secret
+chown asterisk:asterisk /var/log/asterisk/node-history 2>/dev/null; echo "1798000000 2026-02-01_10:00:00 C $N 2001" > /var/log/asterisk/node-history/2026-02-01.log; ln -s /tmp/w/canary/secret /var/log/asterisk/node-history/2026-02-02.log
+bash $I $N --yes > /tmp/w/d-m1.txt 2>&1
+ck "history move ran for the real old log" "[ -s /var/lib/connect-lookup/history/2026-02-01.log ]"
+ck "history move did not copy the log that is a link to a secret" "! grep -rq 'secret of root' /var/lib/connect-lookup"
+wipe; rm -rf /tmp/w/canary
 echo "RESULT: $pass passed, $fail failed"; [ $fail = 0 ]

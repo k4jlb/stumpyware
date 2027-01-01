@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.9.9-rc2"
+VERSION="1.9.9-rc3"
 KEYED_FEATURE=yes   # "who is keyed": set to no (and raise VERSION) to take it off every node that installs that version
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
@@ -6506,12 +6506,12 @@ remove_trials() {
     if grep -qs -e "$MARK" -e '/usr/local/lib/stumpy-announce' "$UNITDIR/stumpy-announce.service"; then systemctl disable --now stumpy-announce.service >/dev/null 2>&1; rm -f "$UNITDIR/stumpy-announce.service"
     else warn "$UNITDIR/stumpy-announce.service was not made by this installer, so it was left in place"; fi
   fi
-  # 1.9.9: only what is plainly ours is removed: a folder of the same name that holds no file mentioning StumpyWare (made by somebody else) is left alone
+  # 1.9.9: only what is plainly ours is removed: files that carry the installer marker; a folder of the same name with other files in it is left alone
   local d tf
   for d in /usr/local/lib/stumpy-announce /usr/local/src/announce-trial; do
     [ -d "$d" ] || continue
-    # 1.9.9: file by file: only a regular file that itself mentions StumpyWare goes; anything else stays, and the folder goes only when nothing is left in it
-    while IFS= read -r -d '' tf; do grep -qsi -e 'stumpy' -e 'connect-lookup' "$tf" && rm -f "$tf"; done < <(find "$d" -type f -print0 2>/dev/null)
+    # 1.9.9: file by file: only a regular file that itself carries the installer marker goes; anything else stays, and the folder goes only when nothing is left in it
+    while IFS= read -r -d '' tf; do grep -qs "$MARK" "$tf" && rm -f "$tf"; done < <(find "$d" -type f -print0 2>/dev/null)
     find "$d" -depth -type d -empty -delete 2>/dev/null
     [ -d "$d" ] && warn "$d still holds files that are not StumpyWare's, so it was left in place"
   done
@@ -6545,6 +6545,8 @@ stop_ours() {
   [ -e "$UNITDIR/$u" ] || [ -L "$UNITDIR/$u" ] || return 0
   if grep -q "$MARK" "$UNITDIR/$u" 2>/dev/null; then systemctl disable --now "$u" >/dev/null 2>&1; else warn "$UNITDIR/$u was not made by this installer, so it was not stopped"; fi
 }
+# 1.9.9: make an empty marker file without ever writing through a link that somebody put there (root writes these inside folders the web user can write)
+mark_file() { rm -f -- "$1"; : > "$1"; }
 rm_ours() {
   local f
   for f in "$@"; do
@@ -10617,7 +10619,7 @@ seed_favorites() {
   local d=$1 mk="$WEB/.favorites-seeded" mk2="$CARDDIR/.favorites-seeded" mk3="$LOGDIR/.favorites-seeded" f c n=0 empty="" new
   # the second marker is in the folder on the SD card, which an uninstall keeps, so a later reinstall never puts the defaults back either
   # (earlier versions kept it in the log folder, mk3, which is still honoured; that folder can be a RAM disk that a reboot empties)
-  if [ -e "$mk" ] || [ -e "$mk2" ] || [ -e "$mk3" ]; then : > "$mk"; : 2>/dev/null > "$mk2"; : 2>/dev/null > "$mk3"; note "default favorites: handled by an earlier install - left alone"; return 0; fi
+  if [ -e "$mk" ] || [ -e "$mk2" ] || [ -e "$mk3" ]; then mark_file "$mk"; mark_file "$mk2"; note "default favorites: handled by an earlier install - left alone"; return 0; fi
   for f in "$d"/favorites*.ini; do
     [ -f "$f" ] || continue
     if is_untouched_sample "$f"; then continue; fi
@@ -10628,21 +10630,23 @@ seed_favorites() {
   if [ "$n" -gt 0 ]; then
     note "default favorites: this node already has favorites - left alone"
   elif [ -n "$empty" ]; then
-    if [ "$(grep -c '^\[' "$empty")" = 1 ] && grep -q '^\[general\]' "$empty"; then
+    if [ -L "$empty" ]; then
+      note "default favorites: $empty is a link - left alone"
+    elif [ "$(grep -c '^\[' "$empty")" = 1 ] && grep -q '^\[general\]' "$empty"; then
       emit_fav_entries >> "$empty" && note "default favorites added to $empty"
     else
       note "default favorites: $empty has an unusual layout - left alone"
     fi
-  elif [ ! -e "$d/favorites.ini" ]; then
+  elif [ ! -e "$d/favorites.ini" ] && [ ! -L "$d/favorites.ini" ]; then
     new="$d/favorites.ini"
     { printf '; Default favorites from the StumpyWare installer. Change or delete them freely - they are not put back.\n'
       printf '; The %%node%% template is replaced with your node number at run time.\n;\n[general]\n;\n'
       emit_fav_entries; } > "$new" && note "default favorites written to $new"
   fi
   if id www-data >/dev/null 2>&1; then
-    for f in "$d"/favorites.ini; do [ -f "$f" ] && chown www-data:www-data "$f" 2>/dev/null && chmod 664 "$f"; done
+    for f in "$d"/favorites.ini; do [ -f "$f" ] && [ ! -L "$f" ] && chown www-data:www-data "$f" 2>/dev/null && chmod 664 "$f"; done
   fi
-  : > "$mk"; : 2>/dev/null > "$mk2"; : 2>/dev/null > "$mk3"
+  mark_file "$mk"; mark_file "$mk2"
 }
 
 # The panel's connect / disconnect / monitor / favorites controls only work when the app lets visitors use them.
@@ -10807,7 +10811,9 @@ seed_macros() {
   id www-data >/dev/null 2>&1 && own=www-data:www-data
   install -d -m 755 "$MACRODIR" && chown "$own" "$MACRODIR" || { warn "quick actions: could not make $MACRODIR"; return 0; }
   # 1.6.0-test kept the list in $CARDDIR itself: it is moved here once, unchanged
-  if [ ! -e "$f" ] && [ -f "$old" ]; then mv -f "$old" "$f" && note "quick actions: list moved to $f"; fi
+  if [ ! -e "$f" ] && [ ! -L "$f" ] && [ -f "$old" ] && [ ! -L "$old" ]; then mv -f "$old" "$f" && note "quick actions: list moved to $f"; fi
+  # 1.9.9: a link in this folder (which the web server can write) is never followed: nothing is changed on it or through it
+  if [ -L "$f" ]; then warn "quick actions: $f is a link, so it was left alone (remove it and run this installer again to make a normal list)"; return 0; fi
   if [ -e "$f" ]; then chown "$own" "$f" 2>/dev/null; chmod 644 "$f"; note "quick actions: $f already there - left as it is"; return 0; fi
   # a new list starts empty (no buttons): the owner adds their own with the Edit macros link in the panel
   {
@@ -10880,8 +10886,8 @@ setup_fallback_panel() {
       else app_level_write "$FBDB" 1 1 >/dev/null; note "switch: Read-only was set with the app's panel, so it stays Read-only"; fi
     fi
   fi
-  rm -f "$FBDATA/favorites-file.txt"
-  if [ "$ok" = 1 ] && [ -n "$FB_SHARED" ]; then
+  rm -f -- "$FBDATA/favorites-file.txt"
+  if [ "$ok" = 1 ] && [ -n "$FB_SHARED" ] && [ ! -L "$FB_SHARED" ]; then
     # 1.7.2: the connect app's own list is shared (both panels show and change the same favorites); favorites only the built-in
     # panel's own list had are added to it once
     fb_merge_into_app "$FB_SHARED"
@@ -10944,11 +10950,12 @@ app_favs_file() {
 fb_save_app_favs() {
   local src cp="$FBDATA/app-favorites-copy.ini"
   src=$(app_favs_file "$1") || return 0
+  [ -L "$src" ] && return 0   # 1.9.9: a link is not read as root
   is_untouched_sample "$src" && return 0   # the app's own unedited sample list is not the owner's list
   [ "$(fb_fav_count "$src")" -gt 0 ] || return 0
   cmp -s "$src" "$cp" && return 0
   install -d -m 755 -o www-data -g www-data "$FBDATA" 2>/dev/null || return 0
-  install -m 644 "$src" "$cp.tmp" && mv -f "$cp.tmp" "$cp" && note "favorites: a safety copy of the panel's favorites was saved in $cp"
+  rm -f -- "$cp.tmp"; install -m 644 "$src" "$cp.tmp" && mv -f "$cp.tmp" "$cp" && note "favorites: a safety copy of the panel's favorites was saved in $cp"
 }
 # 1.7.1: app folders that may hold the app's favorites: the app itself first, then copies of it kept under another name (such as allscan.old)
 fb_app_dirs() {
@@ -10984,6 +10991,7 @@ fb_favs_from_app() {
     done
   fi
   [ -n "$src" ] || return 0
+  if [ -L "$src" ] || [ -L "$dst" ]; then note "favorites: $src or $dst is a link - left as it was"; return 0; fi   # 1.9.9: root never reads or writes through a link here
   tmp="$FBDATA/.favorites-merge.tmp"; rm -f -- "$tmp"   # 1.9.9: never write through a link left at this name
   if [ -e "$dst" ]; then
     # a list with no [section] line at all is not one this panel wrote: left alone
@@ -11023,12 +11031,12 @@ fb_favs_from_app() {
     lab=""
   done < "$src"
   [ "$skip" -gt 0 ] && note "favorites: $skip favorite(s) of the earlier panel were not brought across (only plain Connect favorites with a 4 to 8 digit node number are; see $src)"
-  if [ "$add" = 0 ]; then rm -f "$tmp"; : > "$mk"; note "favorites: every favorite of the earlier panel ($src) is already in the built-in panel's list"; return 0; fi
+  if [ "$add" = 0 ]; then rm -f "$tmp"; mark_file "$mk"; note "favorites: every favorite of the earlier panel ($src) is already in the built-in panel's list"; return 0; fi
   # the merged list must still read as a favorites list, or nothing is changed
   if ! php -r 'exit(@parse_ini_file($argv[1], true) === false ? 1 : 0);' "$tmp" 2>/dev/null; then rm -f "$tmp"; note "favorites: the earlier panel's favorites ($src) could not be added safely - the built-in list was left as it was"; return 0; fi
-  [ -e "$dst" ] && cp -p "$dst" "$dst.before-copy" 2>/dev/null
+  [ -e "$dst" ] && { rm -f -- "$dst.before-copy"; cp -p "$dst" "$dst.before-copy" 2>/dev/null; }
   chmod 664 "$tmp"; chown www-data:www-data "$tmp" 2>/dev/null
-  mv -f "$tmp" "$dst" && : > "$mk" \
+  mv -f "$tmp" "$dst" && mark_file "$mk" \
     && note "favorites: $add favorite(s) of the earlier panel ($src) added to the end of the built-in panel's list ($had were there already, left as they were)"
 }
 # 1.7.2: the built-in panel now shares the connect app's list: favorites only the built-in panel's own list had (from a time without the app)
@@ -11039,7 +11047,8 @@ fb_merge_into_app() {
   local dst=$1 src="$FBDATA/favorites.ini" mk="$FBDATA/.favorites-merged-into-app" tmp l n lab add=0
   local -A have=()
   [ -e "$mk" ] && return 0
-  [ -f "$src" ] && [ "$(fb_fav_count "$src")" -gt 0 ] || { : > "$mk"; return 0; }
+  if [ -L "$src" ] || [ -L "$dst" ]; then note "favorites: $src or $dst is a link - left as it was"; return 0; fi   # 1.9.9: root never reads or writes through a link here
+  [ -f "$src" ] && [ "$(fb_fav_count "$src")" -gt 0 ] || { mark_file "$mk"; return 0; }
   while IFS= read -r l || [ -n "$l" ]; do [[ $l =~ ^[[:space:]]*cmd\[\] ]] && [[ $l =~ [0-9]{4,8} ]] && have[${BASH_REMATCH[0]}]=1; done < "$dst"
   tmp=$(mktemp) || return 0
   cat "$dst" > "$tmp" && { [ -z "$(tail -c1 "$tmp")" ] || echo >> "$tmp"; } || { rm -f "$tmp"; return 0; }
@@ -11060,11 +11069,11 @@ fb_merge_into_app() {
     fi
     lab=""
   done < "$src"
-  if [ "$add" = 0 ]; then rm -f "$tmp"; : > "$mk"; return 0; fi
+  if [ "$add" = 0 ]; then rm -f "$tmp"; mark_file "$mk"; return 0; fi
   if ! php -r 'exit(@parse_ini_file($argv[1], true) === false ? 1 : 0);' "$tmp" 2>/dev/null; then rm -f "$tmp"; note "favorites: the built-in panel's own favorites could not be added safely to $dst - left as it was"; return 0; fi
-  install -m 644 "$dst" "$FBDATA/app-favorites-before-merge.ini" 2>/dev/null
+  rm -f -- "$FBDATA/app-favorites-before-merge.ini"; install -m 644 "$dst" "$FBDATA/app-favorites-before-merge.ini" 2>/dev/null
   # written into the same file (its owner and permissions stay as the app made them)
-  cat "$tmp" > "$dst" && : > "$mk" && note "favorites: $add favorite(s) of the built-in panel's own list added to the end of $dst (the list as it was: $FBDATA/app-favorites-before-merge.ini)"
+  cat "$tmp" > "$dst" && mark_file "$mk" && note "favorites: $add favorite(s) of the built-in panel's own list added to the end of $dst (the list as it was: $FBDATA/app-favorites-before-merge.ini)"
   rm -f "$tmp"
 }
 setup_panel() {
@@ -11383,7 +11392,7 @@ remove_trials
   install -d -m 755 "$(dirname "$TMPF")" && put 644 "$TMPF" emit_tmpfiles
   systemd-tmpfiles --create "$TMPF" >/dev/null 2>&1
   # 1.7.38: "who is keyed" is ticked by default. An empty file = nobody ever touched the box (1.7.36 and 1.7.37 made it empty); "0" = unticked by somebody, kept until the next boot
-  if [ "$KEYED_FEATURE" = yes ] && [ -f "$CARDDIR/keyed-switch" ] && [ ! -s "$CARDDIR/keyed-switch" ]; then echo 1 > "$CARDDIR/keyed-switch"; fi
+  if [ "$KEYED_FEATURE" = yes ] && [ -f "$CARDDIR/keyed-switch" ] && [ ! -L "$CARDDIR/keyed-switch" ] && [ ! -s "$CARDDIR/keyed-switch" ]; then echo 1 > "$CARDDIR/keyed-switch"; fi
   if [ -d "$RUNDIR" ] && runuser -u asterisk -- test -w "$RUNDIR"; then
     note "RAM folder $RUNDIR ready (made again at every boot)"
     if [ ! -f "$RUNDIR/viewed" ]; then warn "the page-open marker could not be made; the node keeps its fast keyed check all the time (as before)"
@@ -11398,9 +11407,10 @@ remove_trials
     systemctl stop connect-lookup-live.service >/dev/null 2>&1
     local lf hf mc=0
     for lf in "$LOGDIR"/20??-??-??.log; do
-      [ -f "$lf" ] || continue
+      [ -f "$lf" ] && [ ! -L "$lf" ] || continue   # 1.9.9: a link in the old log folder is not read as root
       hf="$HIST/$(basename "$lf")"
-      if [ -e "$hf" ]; then
+      if [ -L "$hf" ]; then warn "$hf is a link, so $lf was not copied (it is left where it is)"
+      elif [ -e "$hf" ]; then
         rm -f -- "$hf.tmp"; cat "$lf" "$hf" | sort -s -n -k1,1 > "$hf.tmp" && chown asterisk:asterisk "$hf.tmp" && chmod 644 "$hf.tmp" && mv -f "$hf.tmp" "$hf" && mc=$((mc + 1))
       else
         if cp -n -p "$lf" "$hf" 2>/dev/null && [ -e "$hf" ]; then mc=$((mc + 1)); else warn "could not copy $lf to $HIST (it is left where it is)"; fi
@@ -11658,7 +11668,9 @@ do_uninstall() {
   if grep -q "$MARK" "$WEB/index.php" 2>/dev/null; then
     # 1.9.9: the files this installer (any version) writes there, by name; anything else in the folder stays, and so does the folder
     local wf
-    for wf in index.php panel.css panel.js panel-words.txt panel-remove.txt panel-macros.js "$ACCESS" ".ht-$ACCESS.tmp" panel.txt .favorites-seeded panel/index.php; do rm -f -- "$WEB/$wf"; done
+    for wf in index.php panel.css panel.js panel-words.txt panel-remove.txt panel-macros.js "$ACCESS" ".ht-$ACCESS.tmp" .favorites-seeded panel/index.php; do rm -f -- "$WEB/$wf"; done
+    # the panel choice is removed only when it is the one this installer set (the built-in panel); a page the owner chose stays
+    [ "$(head -n1 "$WEB/panel.txt" 2>/dev/null | tr -d '\r')" = "$FBPATH" ] && rm -f -- "$WEB/panel.txt"
     rmdir "$WEB/panel" "$WEB" 2>/dev/null
     if [ -e "$WEB" ]; then warn "$WEB still holds files that are not StumpyWare's, so the folder was left in place:"; ls -A "$WEB" >&2; else note "web page removed"; fi
   fi

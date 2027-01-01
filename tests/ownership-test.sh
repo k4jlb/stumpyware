@@ -10,9 +10,9 @@ mkdir -p /usr/local/lib/stumpy-announce /usr/local/src/announce-trial; echo "som
 bash $I $N --yes > /tmp/w/own-1.txt 2>&1; ck "install ran" "[ $? = 0 ]"
 ck "foreign /usr/local/lib/stumpy-announce left alone" "[ -f /usr/local/lib/stumpy-announce/x.txt ]"
 ck "foreign /usr/local/src/announce-trial left alone" "[ -f /usr/local/src/announce-trial/y.txt ]"
-echo "StumpyWare trial leftover" > /usr/local/src/announce-trial/z.txt; echo "stumpy" > /usr/local/lib/stumpy-announce/z.txt
+echo "connect-lookup-installer-v1 trial leftover" > /usr/local/src/announce-trial/z.txt; echo "connect-lookup-installer-v1" > /usr/local/lib/stumpy-announce/z.txt; echo "stumpy notes of somebody else" > /usr/local/lib/stumpy-announce/w.txt
 bash $I $N --yes > /tmp/w/own-2.txt 2>&1
-ck "only the files that mention StumpyWare are removed; the others stay with their folders" "[ ! -e /usr/local/src/announce-trial/z.txt ] && [ ! -e /usr/local/lib/stumpy-announce/z.txt ] && [ -f /usr/local/lib/stumpy-announce/x.txt ] && [ -f /usr/local/src/announce-trial/y.txt ]"
+ck "only the files that carry the installer marker are removed (a file that merely says stumpy stays); the others stay with their folders" "[ ! -e /usr/local/src/announce-trial/z.txt ] && [ ! -e /usr/local/lib/stumpy-announce/z.txt ] && [ -f /usr/local/lib/stumpy-announce/x.txt ] && [ -f /usr/local/lib/stumpy-announce/w.txt ] && [ -f /usr/local/src/announce-trial/y.txt ]"
 # B: a hand-made file at a path the installer writes stops it, untouched
 for f in /etc/asterisk/custom/macro.sh /etc/asterisk/custom/keyed-watch.py /etc/asterisk/custom/whokeyed.py /etc/asterisk/custom/announce.py /etc/systemd/system/connect-lookup-macro.service /etc/systemd/system/connect-lookup-keyed.service /etc/systemd/system/connect-lookup-announce.service; do
   wipe; mkdir -p /etc/asterisk/custom; echo "hand made" > $f; H=$(sha256sum $f | cut -c1-16)
@@ -31,6 +31,12 @@ ck "an install that stopped before live.sh: uninstall still works (exit 0), page
 wipe; mkdir -p /etc/asterisk/custom; echo "hand made" > /etc/asterisk/custom/live.sh
 bash $I --uninstall --yes > /tmp/w/own-c4.txt 2>&1; rc=$?
 ck "nothing of ours present: uninstall refuses (exit $rc) and touches nothing" "[ $rc != 0 ] && grep -qx 'hand made' /etc/asterisk/custom/live.sh"
+# E: a panel choice of the owner (panel.txt pointing somewhere else) survives an uninstall; the one the installer set is removed
+wipe; bash $I $N --yes > /tmp/w/own-e1.txt 2>&1; echo "/my/own/panel/" > /var/www/html/connect-lookup/panel.txt
+bash $I --uninstall --yes > /tmp/w/own-e2.txt 2>&1
+ck "owner's own panel.txt survives uninstall (and so does its folder)" "grep -qx '/my/own/panel/' /var/www/html/connect-lookup/panel.txt"
+wipe; bash $I $N --yes > /tmp/w/own-e3.txt 2>&1; bash $I --uninstall --yes > /tmp/w/own-e4.txt 2>&1
+ck "the panel.txt the installer set is removed with the page" "[ ! -e /var/www/html/connect-lookup/panel.txt ] && [ ! -d /var/www/html/connect-lookup ]"
 # D: every file the installer writes carries the marker (so the checks above can tell ours from theirs)
 wipe; bash $I $N --yes > /tmp/w/own-d.txt 2>&1
 NOM=""; for f in /etc/asterisk/custom/* /etc/systemd/system/connect-lookup-* /var/www/html/connect-lookup/index.php /etc/tmpfiles.d/connect-lookup.conf; do [ -f "$f" ] && ! grep -q connect-lookup-installer-v1 $f && NOM="$NOM $f"; done
