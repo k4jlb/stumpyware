@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.9.8"
+VERSION="1.9.9"
 KEYED_FEATURE=yes   # "who is keyed": set to no (and raise VERSION) to take it off every node that installs that version
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
@@ -3852,7 +3852,7 @@ emit_macro() { cat <<'CL_EOF_MACRO'
 Q=/run/connect-lookup/macro-q
 M=/var/lib/connect-lookup/macros/macros-@NODE@.txt
 AST=${CL_ASTERISK:-/usr/sbin/asterisk}
-reply() { printf '%s\n' "$2" > "$Q/res-$1.tmp" && chmod 644 "$Q/res-$1.tmp" && mv -f "$Q/res-$1.tmp" "$Q/res-$1"; }
+reply() { rm -f -- "$Q/res-$1.tmp"; printf '%s\n' "$2" > "$Q/res-$1.tmp" && chmod 644 "$Q/res-$1.tmp" && mv -f "$Q/res-$1.tmp" "$Q/res-$1"; }
 run_one() {
   local f=$1 id k h m now line name kind val out rc
   id=${f##*/req-}
@@ -6006,7 +6006,7 @@ function poll(){
     wy2.style.color = r.g === 'g' || r.g === 'n' ? '' : C[r.g];
     p.appendChild(wy2);
     if (r.g === 'o' || r.g === 'r') { var bt = x.createElement('div'); bt.style.marginTop = '6px'; bt.textContent = 'This is about the connection between the two nodes. It does not say that either node is bad.'; p.appendChild(bt); }
-    ft.textContent = 'Shaky: 0.5 % lost (AllStarLink manual: should be zero; counted while somebody talks, at least 40 seconds in the last 10 minutes; Asterisk counts a long gap as only 10 packets, so long drop-outs read low), 100 ms jitter (Cisco), over 400 ms one way (ITU), 4 reconnects within 30 seconds. Bad: 5 % lost (ITU). AllStarLink gives no limit for jitter or delay.'; p.appendChild(ft);
+    ft.textContent = 'Shaky: 0.5 % lost (AllStarLink manual: should be zero; counted while somebody talks, at least 40 seconds in the last 10 minutes; Asterisk counts a long gap as only 10 packets, so long drop-outs read low), 100 ms jitter (Cisco; once orange from jitter, a link stays orange until it falls under 85 ms, so it does not flip at the line), over 400 ms one way (ITU), 4 reconnects within 30 seconds. Bad: 5 % lost (ITU). AllStarLink gives no limit for jitter or delay.'; p.appendChild(ft);
   }
   var lqTm = 0, LQ_STAY = 15000;   // 1.7.27-rc3: the box opens when the mouse is on the dot, stays while the mouse is on the dot or in the box, and closes by itself 15 seconds after the mouse leaves both (1.7.32: 15, was 10)
   function lqHover(){ try { return !!(window.matchMedia && window.matchMedia('(hover: hover)').matches); } catch (e) { return false; } }
@@ -6501,14 +6501,26 @@ CL_EOF_INDEX
 # put MODE TARGET EMITTER : write one file (old copy is saved first)
 # what the hand-installed trials of 1.7.35 left behind
 remove_trials() {
-  if [ -e "$UNITDIR/stumpy-announce.service" ]; then systemctl disable --now stumpy-announce.service >/dev/null 2>&1; rm -f "$UNITDIR/stumpy-announce.service"; fi
-  rm -rf /usr/local/lib/stumpy-announce /usr/local/src/announce-trial
-  rm -f "$CARDDIR/live.sh.before-speed"
+  # 1.9.9: the trial service is touched only when its own file says it is ours (the installer marker, or its program in the trial folder)
+  if [ -e "$UNITDIR/stumpy-announce.service" ]; then
+    if grep -qs -e "$MARK" -e '/usr/local/lib/stumpy-announce' "$UNITDIR/stumpy-announce.service"; then systemctl disable --now stumpy-announce.service >/dev/null 2>&1; rm -f "$UNITDIR/stumpy-announce.service"
+    else warn "$UNITDIR/stumpy-announce.service was not made by this installer, so it was left in place"; fi
+  fi
+  # 1.9.9: only what is plainly ours is removed: files that carry the installer marker; a folder of the same name with other files in it is left alone
+  local d tf
+  for d in /usr/local/lib/stumpy-announce /usr/local/src/announce-trial; do
+    [ -d "$d" ] || continue
+    # 1.9.9: file by file: only a regular file that itself carries the installer marker goes; anything else stays, and the folder goes only when nothing is left in it
+    while IFS= read -r -d '' tf; do grep -qs "$MARK" "$tf" && rm -f "$tf"; done < <(find "$d" -type f -print0 2>/dev/null)
+    find "$d" -depth -type d -empty -delete 2>/dev/null
+    [ -d "$d" ] && warn "$d still holds files that are not StumpyWare's, so it was left in place"
+  done
+  [ -f "$CARDDIR/live.sh.before-speed" ] && grep -qs "$MARK" "$CARDDIR/live.sh.before-speed" && rm -f "$CARDDIR/live.sh.before-speed"
 }
 remove_keyed() {
   local s   # one at a time: when one of them is not on the node, a single command for both would stop neither
-  for s in connect-lookup-keyed.service connect-lookup-announce.service; do systemctl disable --now "$s" >/dev/null 2>&1; done
-  rm -f "$UNITDIR/connect-lookup-keyed.service" "$UNITDIR/connect-lookup-announce.service" "$CUSTOM/whokeyed.py" "$CUSTOM/announce.py" "$CARDDIR/keyed-switch" "$RUNDIR/talker.txt" "$RUNDIR/recent.txt" "$RUNDIR/others.txt" "$RUNDIR/spoken.txt"
+  for s in connect-lookup-keyed.service connect-lookup-announce.service; do stop_ours "$s"; done
+  rm_ours "$UNITDIR/connect-lookup-keyed.service" "$UNITDIR/connect-lookup-announce.service" "$CUSTOM/whokeyed.py" "$CUSTOM/announce.py"; rm -f "$CARDDIR/keyed-switch" "$RUNDIR/talker.txt" "$RUNDIR/recent.txt" "$RUNDIR/others.txt" "$RUNDIR/spoken.txt"
   note "\"who is keyed\" removed (this version no longer has it)"
 }
 put() {
@@ -6519,11 +6531,69 @@ put() {
     local bn; bn=$(basename "$target"); [ "$(dirname "$target")" = "$FBWEB" ] && bn="panel-$bn"
     cp -p "$target" "$BK/$bn.$STAMP"
   fi
-  "$fn" | sed "s/@NODE@/$NODE/g; s/@VERSION@/$VERSION/g" > "$target.tmp" || die "Could not write $target"
-  chmod "$mode" "$target.tmp"
-  mv -f "$target.tmp" "$target" || die "Could not move $target into place"
+  # 1.9.9: written to a fresh, uniquely named file next to the target (never through a link that may already sit at a fixed .tmp name), then renamed over it
+  case "$NODE" in *[!0-9]*) die "The node number must be digits only" ;; esac   # 1.9.9: it goes into the sed expression below
+  local tmp; tmp=$(mktemp "$target.XXXXXX") || die "Could not write $target"
+  "$fn" | sed "s/@NODE@/$NODE/g; s/@VERSION@/$VERSION/g" > "$tmp" || { rm -f "$tmp"; die "Could not write $target"; }
+  chmod "$mode" "$tmp"
+  mv -f "$tmp" "$target" || { rm -f "$tmp"; die "Could not move $target into place"; }
 }
 
+# 1.9.9: remove a file only when it carries this installer's marker (a file of the same name that somebody else made is left alone and reported)
+# 1.9.9: stop and switch off a service only when its unit file carries this installer's marker; a unit of the same name made by somebody else is not touched
+stop_ours() {
+  local u=$1
+  [ -e "$UNITDIR/$u" ] || [ -L "$UNITDIR/$u" ] || return 0
+  if grep -q "$MARK" "$UNITDIR/$u" 2>/dev/null; then systemctl disable --now "$u" >/dev/null 2>&1; else warn "$UNITDIR/$u was not made by this installer, so it was not stopped"; fi
+}
+# 1.9.9: make an empty marker file without ever writing through a link that somebody put there (root writes these inside folders the web user can write)
+mark_file() { rm -f -- "$1"; : > "$1"; }
+# 1.9.9 (the design rule): the installer, running as root, never opens, reads, creates or changes anything INSIDE a folder the web server
+# or Asterisk can write (the web folders of the app, $FBDATA, $MACRODIR, $HIST, $LOGDIR, ...). A link or a swapped file put there by
+# that user would otherwise be followed with root's rights. All such work is done AS THE FOLDER'S OWN USER (runuser): there a link or a
+# race can only reach what that user can already reach. Files made that way are owned by that user from the start (no chown needed).
+# as_user USER "VAR VAR.." cmd args... : runs cmd (a command, or one of the functions named in AS_FNS) as USER and hands back the
+# notes, warnings and the listed variables. Root itself works only in root-owned folders (markers next to the installer's own files).
+AS_FNS="as_user mark_file is_untouched_sample is_untouched_sample_w fb_fav_count app_favs_file fb_app_dirs emit_fav_entries find_panel_app_w panel_access_info_w fb_access_info_w seed_favorites_w fb_save_app_favs_w fb_favs_from_app_w fb_merge_into_app_w seed_macros_w mig_names_w mig_hist_w"
+AS_VARS="NODE WEB CARDDIR LOGDIR HIST FBDATA FBDB MACRODIR MACROS MARK APP_PATH FB_SHARED CUSTOM ACCESS"
+as_user() {
+  local u=$1 ret=$2 out rc line n v tok script
+  shift 2
+  if [ "$(id -u)" != 0 ] || [ "$u" = root ]; then "$@"; return $?; fi
+  # fail closed: never fall back to running this work as root
+  if ! id "$u" >/dev/null 2>&1 || ! command -v runuser >/dev/null 2>&1; then warn "cannot run a step as the user $u (the user or the runuser program is missing), so it was skipped"; return 1; fi
+  # a one-time word in front of every report line: the user's own files cannot forge a report line (they cannot know the word)
+  tok=$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')
+  script="cd / || exit 1
+note() { printf '@@${tok}N %s\n' \"\$*\"; }
+warn() { printf '@@${tok}W %s\n' \"\$*\"; }
+ASU_RET='$ret'
+$(declare -p $AS_VARS 2>/dev/null)
+$(declare -f $AS_FNS 2>/dev/null)
+\"\$@\"
+_rc=\$?
+for _v in \$ASU_RET; do printf '@@${tok}V %s %s\n' \"\$_v\" \"\$(printf '%s' \"\${!_v}\" | base64 -w0)\"; done
+exit \$_rc"
+  out=$(runuser -u "$u" -- bash -c "$script" _ "$@" </dev/null 2>&1); rc=$?
+  while IFS= read -r line; do
+    case "$line" in
+      "@@${tok}N "*) note "${line#@@${tok}N }" ;;
+      "@@${tok}W "*) warn "${line#@@${tok}W }" ;;
+      "@@${tok}V "*)
+        n=${line#@@${tok}V }; v=${n#* }; n=${n%% *}
+        case " $ret " in *" $n "*) [[ $n =~ ^[A-Z_]+$ ]] && printf -v "$n" '%s' "$(printf '%s' "$v" | base64 -d 2>/dev/null)" ;; esac ;;
+      *) [ -n "$line" ] && printf '%s\n' "$line" ;;
+    esac
+  done <<< "$out"
+  return $rc
+}
+rm_ours() {
+  local f
+  for f in "$@"; do
+    [ -e "$f" ] || continue
+    if grep -q "$MARK" "$f" 2>/dev/null; then rm -f "$f"; else warn "$f was not made by this installer, so it was left in place"; fi
+  done
+}
 emit_panel_css() { cat <<'CL_EOF_PANEL_CSS'
 /* Restyles the right-hand panel to match the StumpyWare page: black, same fonts and colors. */
 html,body{background:#10161e !important;color:#d3d8df !important;font:15px system-ui,sans-serif !important}
@@ -9994,12 +10064,12 @@ function put_el_favs($fp, string $run, string $favs): void {
             if (count($out) >= 50) break 2;
         }
     }
-    $f = $run . '/echolink.json'; $t = $run . '/.echolink.tmp';
+    $f = $run . '/echolink.json'; $t = $run . '/.echolink.tmp'; @unlink($t);   // 1.9.9: never write through a link left at this name
     if (@file_put_contents($t, json_encode($out)) !== false) { @chmod($t, 0640); @rename($t, $f); }
 }
 
 function put_status(string $run, array $o): void {
-    $f = $run . '/status.json'; $t = $run . '/.status.tmp';
+    $f = $run . '/status.json'; $t = $run . '/.status.tmp'; @unlink($t);   // 1.9.9: never write through a link left at this name
     if (@file_put_contents($t, json_encode($o, JSON_INVALID_UTF8_SUBSTITUTE)) !== false) { @chmod($t, 0640); @rename($t, $f); }
 }
 
@@ -10029,6 +10099,8 @@ const LQ_OLD = 600;           // seconds: loss and spread older than this do not
 const LQ_BACK = 10;           // the lost number going back by more than this = Asterisk started it again (a few back are normal: a late packet is taken off again)
 const LQ_FAST = 3;            // seconds between two counts while somebody on a link is talking
 const LQ_JIT_O = 100;         // arrival spread ms: this much or more = shaky
+const LQ_JIT_X = 85;          // 1.9.9: a dot that is orange because of the arrival spread stays orange until it falls under this (a spread hovering at 100-116 ms made the dot flip green/orange)
+const LQ_JIT_F = 130;         // 1.9.9: a spread this high turns the dot orange at once; between 100 and 130 it takes 3 of the last 5 readings, like other changes
 const LQ_DLY_O = 400;         // estimated one-way delay ms: over = shaky
 const LQ_RC_WIN = 1800;       // reconnects counted in the last 30 minutes: only 4 or more within 30 seconds = shaky (the count is real, the cut-off is the owner's choice)
 const LQ_HOLD = 3;            // a dot changes color only after the same new reading three reads in a row (about a minute)
@@ -10157,7 +10229,7 @@ function lq_fresh(?array $m): bool { return $m !== null && (int)$m['rtt'] === 10
 function lq_heard(array $m, string $d): bool { return $m['j' . $d] >= 0 && $m['l' . $d] >= 0 && ($m['k' . $d] > 0 || $m['j' . $d] > 0 || $m['l' . $d] > 0 || ($m['d' . $d] ?? 0) > 40 || ($d === 'l' && !empty($m['kn']))); }
 // estimated one-way delay: half the round trip, plus the listening side's buffer delay when it measured audio
 function lq_oneway(array $m, string $d): int { return (int)round($m['rtt'] / 2) + (lq_heard($m, $d)  ? max(0, (int)($m['d' . $d] ?? 0)) : 0); }
-function lq_grade(?array $m, bool $connecting, int $rcRecent, string $nomatch = '', ?string $ownG = null): array {
+function lq_grade(?array $m, bool $connecting, int $rcRecent, string $nomatch = '', ?string $ownG = null, bool $jitOn = false): array {
     $g = 'g'; $why = [];
     $up = function (string $to, string $t) use (&$g, &$why) { $why[] = $t; if (lq_rank($to) > lq_rank($g)) $g = $to; };
     $c = lq_cause($ownG);
@@ -10176,7 +10248,7 @@ function lq_grade(?array $m, bool $connecting, int $rcRecent, string $nomatch = 
         if ($v === null) $nc[] = $d;
         elseif ($v >= LQ_LOSS_O) { $lim = $v >= LQ_LOSS_R ? LQ_LOSS_R : LQ_LOSS_O; $up($v >= LQ_LOSS_R ? 'r' : 'o', 'lost packets ' . $v . ' % is at or over ' . $lim . ' % (' . $q[0] . ', counted over ' . $of . '): ' . $q[1] . $c); }
         $j = $m['j' . $d];
-        if ($j >= LQ_JIT_O && ($m['a' . $d] ?? null) !== null && $m['a' . $d] <= LQ_OLD) $up('o', 'jitter (arrival spread) ' . $j . ' ms is at or over ' . LQ_JIT_O . ' ms (' . $q[2] . '): the packets arrive so unevenly that some can come too late to be played, so the audio may break up or sound pixelated now and then, even when the loss still shows 0.' . $c); }
+        if (($j >= LQ_JIT_O || ($jitOn && $j >= LQ_JIT_X)) && ($m['a' . $d] ?? null) !== null && $m['a' . $d] <= LQ_OLD) $up('o', 'jitter (arrival spread) ' . $j . ' ms is ' . ($j >= LQ_JIT_O ? 'at or over ' . LQ_JIT_O . ' ms' : 'still shaky: it was over ' . LQ_JIT_O . ' ms and stays orange until it falls under ' . LQ_JIT_X . ' ms') . ' (' . $q[2] . '): the packets arrive so unevenly that some can come too late to be played, so the audio may break up or sound pixelated now and then, even when the loss still shows 0.' . $c); }
     if ($fresh && $g === 'g') return ['g', ['No reading yet, so it starts green: the link was just made and has not been checked. It is graded after a few readings, about a minute.']];
     if ($g === 'g' && $m['rtt'] < 0) return ['g', ['No reading yet, so it starts green: the round trip has not been measured, so this link has not been checked.']];
     if ($g === 'g' && $un) return ['g', [count($un) === 2 ? 'Good connection: it answers in good time. The audio is not graded yet, because none has gone either way since the link was made.'
@@ -10238,7 +10310,8 @@ function lq_age(array &$au, array $m, array $L, int $now): array {
 // 1.7.28-rc1: the hold rule in one place (links and the own internet check): a new color must be read three times in a row before it is shown (the first reading is shown at once).
 // 'sw' keeps the reasons of the reading that set the shown color, so a held color never shows an empty reason list.
 // 1.7.34: loss, arrival spread and reconnects are already counted over many packets, so a worse color from them is shown at the first reading ($fact); one slow ping still needs 3 of 5
-function lq_fact(string $raw, array $why): bool { foreach ($why as $t) if (preg_match('/^(lost packets|reconnected)/', $t) || ($raw === 'o' && strpos($t, 'jitter (arrival') === 0)) return true; return false; }
+function lq_fact(string $raw, array $why): bool { foreach ($why as $t) if (preg_match('/^(lost packets|reconnected)/', $t) || ($raw === 'o' && preg_match('/^jitter \(arrival spread\) (\d+) ms/', $t, $jm) && (int)$jm[1] >= LQ_JIT_F)) return true; return false; }
+function lq_jit_on(?array $s): bool { return $s !== null && ($s['shown'] ?? '') === 'o' && is_array($s['sw'] ?? null) && (bool)preg_grep('/^jitter \(arrival spread\)/', $s['sw']); }
 function lq_hold(?array $s, string $raw, array $why, bool $fact = false): array {
     if ($s === null) return ['shown' => $raw, 'cand' => $raw, 'cnt' => 0, 'sw' => $why, 'hist' => [], 'ncnt' => 0];
     $s += ['hist' => [], 'ncnt' => 0];
@@ -10321,7 +10394,7 @@ function lq_update($fp, array $links, ?string $ownG = null): array {
         $m = $match[$n] ?? null;
         if ($m !== null) { if (!isset($LQ['au'][$n])) $LQ['au'][$n] = []; $m = lq_age($LQ['au'][$n], $m, $L, $now);
             if (!isset($LQ['ct'][$n])) $LQ['ct'][$n] = null; [$m['ml'], $m['mr']] = lq_count($LQ['ct'][$n], $m, $L, microtime(true), $LQ['mk'][1]); }   // 1.9.8
-        [$raw, $why] = $ok ? lq_grade($m, !empty($L['c']), lq_burst($h['ts']), (string)($mwhy[$n] ?? ''), $ownG) : ['n', ['the node did not answer the network-numbers command (it may still be starting); trying again in a few seconds']];
+        [$raw, $why] = $ok ? lq_grade($m, !empty($L['c']), lq_burst($h['ts']), (string)($mwhy[$n] ?? ''), $ownG, lq_jit_on($LQ['st'][$n] ?? null)) : ['n', ['the node did not answer the network-numbers command (it may still be starting); trying again in a few seconds']];
         $s = lq_hold($LQ['st'][$n] ?? null, $raw, $why, lq_fact($raw, $why));
         $LQ['st'][$n] = $s;
         $o = ['g' => $s['shown'], 'why' => lq_shown_why($s, $raw, $why), 'now' => $raw, 'nw' => ($raw === $s['shown'] ? [] : $why), 'rc' => $rc, 'rcr' => count($h['ts']), 'dir' => (string)($L['dir'] ?? ''), 'el' => (string)($L['el'] ?? '')];
@@ -10520,7 +10593,7 @@ while (true) {
         $fm = (int)@filemtime($FAVS);
         if ($fp && (time() - $elAt >= 60 || $fm !== $elM)) { $elAt = time(); $elM = $fm; put_el_favs($fp, $RUN, $FAVS); }
         // 1.9.0-test: does this node have EchoLink? (asked of Asterisk now and then: a node without the module answers "No such command"); the page uses it to decide whether EchoLink stations can be put in the Node# box
-        if ($fp && time() - $elmAt >= 600) { $elmAt = time(); try { $er = ami_req($fp, ['Action: Command', 'Command: echolink dbget nodename 0']); if ($er !== false) { $eo = '1'; foreach ($er as $l) if (stripos($l, 'No such command') !== false || stripos($l, 'Unknown command') !== false) $eo = '0'; @file_put_contents($RUN . '/elmod.txt', $eo); @chmod($RUN . '/elmod.txt', 0644); } } catch (Throwable $e) {} }
+        if ($fp && time() - $elmAt >= 600) { $elmAt = time(); try { $er = ami_req($fp, ['Action: Command', 'Command: echolink dbget nodename 0']); if ($er !== false) { $eo = '1'; foreach ($er as $l) if (stripos($l, 'No such command') !== false || stripos($l, 'Unknown command') !== false) $eo = '0'; @(is_link($RUN . '/elmod.txt') && @unlink($RUN . '/elmod.txt')); file_put_contents($RUN . '/elmod.txt', $eo); @chmod($RUN . '/elmod.txt', 0644); } } catch (Throwable $e) {} }
     }
     // 1.7.1: the half-second wait is cut into tenths, and ends as soon as a button press is waiting (it is then run at once, not up to half a second later)
     $w = 500000 - (int)((microtime(true) - $t0) * 1000000);
@@ -10552,7 +10625,8 @@ CL_EOF_UNIT7
 #  Optional right-hand panel (the node's own connect / favorites page, shown beside StumpyWare)
 # ----------------------------------------------------------------------
 # Finds the web app on this node that provides it, by what it contains (not by name). Prints its web path, e.g. /something/
-find_panel_app() {
+find_panel_app() { as_user www-data "" find_panel_app_w; }
+find_panel_app_w() {
   local d
   for d in /var/www/html/*/; do
     d=${d%/}
@@ -10569,7 +10643,8 @@ find_panel_app() {
 
 # The app's own sample list: the file it ships (favorites-Sample.ini) with its long [general] list, never edited
 # (the app leaves a before-edit copy beside the file the first time anyone edits the list through it).
-is_untouched_sample() {
+is_untouched_sample() { as_user www-data "" is_untouched_sample_w "$@"; }
+is_untouched_sample_w() {
   local f=$1 d
   d=$(dirname "$f")
   [ "$(basename "$f")" = "favorites-Sample.ini" ] || return 1
@@ -10583,12 +10658,18 @@ is_untouched_sample() {
 # Default favorites: added once, only when the node has none yet (the app's own untouched sample list does not count as favorites,
 # and that sample file is never touched: the defaults go into favorites.ini, which the app shows first). After that they belong to the person: anything they change or delete is never put back (a marker file remembers that this was done).
 seed_favorites() {
-  local d=$1 mk="$WEB/.favorites-seeded" mk2="$CARDDIR/.favorites-seeded" mk3="$LOGDIR/.favorites-seeded" f c n=0 empty="" new
+  local d=$1 mk="$WEB/.favorites-seeded" mk2="$CARDDIR/.favorites-seeded" mk3="$LOGDIR/.favorites-seeded"
   # the second marker is in the folder on the SD card, which an uninstall keeps, so a later reinstall never puts the defaults back either
   # (earlier versions kept it in the log folder, mk3, which is still honoured; that folder can be a RAM disk that a reboot empties)
-  if [ -e "$mk" ] || [ -e "$mk2" ] || [ -e "$mk3" ]; then : > "$mk"; : 2>/dev/null > "$mk2"; : 2>/dev/null > "$mk3"; note "default favorites: handled by an earlier install - left alone"; return 0; fi
+  if [ -e "$mk" ] || [ -e "$mk2" ] || [ -e "$mk3" ]; then mark_file "$mk"; mark_file "$mk2"; note "default favorites: handled by an earlier install - left alone"; return 0; fi
+  # 1.9.9: the folder $d is one the web user can write (the panel's own folder, or the app's): every read and write there is done as that user
+  as_user www-data "" seed_favorites_w "$d"
+  mark_file "$mk"; mark_file "$mk2"
+}
+seed_favorites_w() {
+  local d=$1 f c n=0 empty="" new
   for f in "$d"/favorites*.ini; do
-    [ -f "$f" ] || continue
+    [ -f "$f" ] && [ ! -L "$f" ] || continue   # a link is neither read nor counted
     if is_untouched_sample "$f"; then continue; fi
     c=$(grep -c '^[[:space:]]*label\[\]' "$f" 2>/dev/null || true)
     n=$(( n + ${c:-0} ))
@@ -10597,21 +10678,21 @@ seed_favorites() {
   if [ "$n" -gt 0 ]; then
     note "default favorites: this node already has favorites - left alone"
   elif [ -n "$empty" ]; then
-    if [ "$(grep -c '^\[' "$empty")" = 1 ] && grep -q '^\[general\]' "$empty"; then
-      emit_fav_entries >> "$empty" && note "default favorites added to $empty"
+    if [ -L "$empty" ]; then
+      note "default favorites: $empty is a link - left alone"
+    elif [ "$(grep -c '^\[' "$empty")" = 1 ] && grep -q '^\[general\]' "$empty"; then
+      emit_fav_entries >> "$empty" && note "default favorites added to $empty" || note "default favorites: $empty cannot be written by the web user - left alone"
     else
       note "default favorites: $empty has an unusual layout - left alone"
     fi
-  elif [ ! -e "$d/favorites.ini" ]; then
+  elif [ ! -e "$d/favorites.ini" ] && [ ! -L "$d/favorites.ini" ]; then
     new="$d/favorites.ini"
     { printf '; Default favorites from the StumpyWare installer. Change or delete them freely - they are not put back.\n'
       printf '; The %%node%% template is replaced with your node number at run time.\n;\n[general]\n;\n'
-      emit_fav_entries; } > "$new" && note "default favorites written to $new"
+      emit_fav_entries; } > "$new" && chmod 664 "$new" && note "default favorites written to $new"
   fi
-  if id www-data >/dev/null 2>&1; then
-    for f in "$d"/favorites.ini; do [ -f "$f" ] && chown www-data:www-data "$f" 2>/dev/null && chmod 664 "$f"; done
-  fi
-  : > "$mk"; : 2>/dev/null > "$mk2"; : 2>/dev/null > "$mk3"
+  for f in "$d"/favorites.ini; do [ -f "$f" ] && [ ! -L "$f" ] && chmod 664 "$f" 2>/dev/null; done
+  return 0
 }
 
 # The panel's connect / disconnect / monitor / favorites controls only work when the app lets visitors use them.
@@ -10623,7 +10704,8 @@ PA_DB=""; PA_ID=""; PA_FULL=""; PA_RO=""
 # Reads what the visitor level needs from the app's own code and settings file: PA_ID (the settings row), PA_FULL and PA_RO (the
 # "full" and "read only" levels) and PA_DB (the settings file). Returns 1 if the row, the full level or the file is missing
 # (PA_RO may still be empty: the Full control / Read-only switch needs it, plain full access does not).
-panel_access_info() {
+panel_access_info() { as_user www-data "PA_DB PA_ID PA_FULL PA_RO" panel_access_info_w "$@"; }
+panel_access_info_w() {
   local d=$1 f
   PA_DB=""
   PA_ID=$(sed -n "s/^define('publicPermission', *\([0-9][0-9]*\)).*/\1/p" "$d/include/CfgModel.php" 2>/dev/null | head -n1)
@@ -10648,7 +10730,13 @@ panel_access_info() {
 # app_level_write DB ROW LEVEL : writes the app's visitor level as the user who owns its settings file; prints set, same or error
 app_level_write() {
   local db=$1 id=$2 full=$3 owner
+  [ -L "$db" ] && { echo error; return 0; }   # 1.9.9: a link is never followed
   owner=$(stat -c %U "$db" 2>/dev/null)
+  # 1.9.9: a root-owned settings file inside a folder others can write is not opened as root (a link could be swapped in); a root-only folder is fine
+  if [ "$owner" = root ]; then
+    local dd dm; dd=$(dirname "$db"); dm=$(stat -c %a "$dd" 2>/dev/null)
+    if [ "$(stat -c %U "$dd" 2>/dev/null)" != root ] || [ $(( 8#${dm:-777} & 8#022 )) != 0 ]; then echo error; return 0; fi
+  fi
   local code='try { $p = new PDO("sqlite:" . $argv[1]); $p->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION); $p->exec("PRAGMA busy_timeout=5000");
     $s = $p->prepare("select val from cfg where cfg_id = ?"); $s->execute([(int)$argv[2]]); $cur = $s->fetchColumn();
     if ($cur !== false && (string)$cur === (string)(int)$argv[3]) { echo "same"; exit(0); }
@@ -10662,19 +10750,6 @@ app_level_write() {
   return 0
 }
 
-set_panel_access() {
-  local d=$1 id full db out
-  panel_access_info "$d" || { warn "could not read the panel's access setting from the app, or could not find its settings file - the panel may ask for a login"; return 0; }
-  [ -n "$PA_RO" ] || { note "panel access: this version of the app has no read-only level, so its visitor level was left as it is"; return 0; }
-  id=$PA_ID; full=$PA_RO; db=$PA_DB   # $full holds the level that gets written: the app's READ-ONLY level
-  command -v php >/dev/null 2>&1 || { warn "php command line missing - the panel may ask for a login"; return 0; }
-  out=$(app_level_write "$db" "$id" "$full")
-  case "$out" in
-    set|same) : ;;
-    *) warn "could not change the panel's access setting - the panel may ask for a login" ;;
-  esac
-  return 0
-}
 
 # ----------------------------------------------------------------------
 #  Full control / Read-only switch (top of the panel)
@@ -10708,6 +10783,7 @@ ask_switch_password() {
 # $1 = a new hash, or empty to keep the hash already there. Only the hash is ever stored, never the password.
 write_access_file() {
   local new=$1 f="$WEB/$ACCESS" tmp="$WEB/.ht-$ACCESS.tmp" hash="" asked=0 re='^\$2y\$[0-9]{2}\$[./A-Za-z0-9]{53}$'
+  rm -f -- "$tmp"   # 1.9.9: never write through a link left at this name
   [ -n "$PA_DB" ] && [ -n "$PA_ID" ] && [ -n "$PA_FULL" ] && [ -n "$PA_RO" ] || return 1
   [[ "$PA_DB" =~ ^[A-Za-z0-9._/-]+$ ]] || return 1
   if [ -r "$f" ]; then
@@ -10781,21 +10857,35 @@ setup_switch() {
 # Quick actions: the node's saved button list, made once (empty) when the node has none yet.
 # After that it belongs to the owner: an update never changes or replaces it. One button per line:  name|kind|value
 seed_macros() {
-  local f="$MACROS$NODE.txt" tmp="$MACROS$NODE.txt.tmp" old="$CARDDIR/macros-$NODE.txt" own=root:root
+  local f="$MACROS$NODE.txt" tmp="$MACROS$NODE.txt.tmp" old="$CARDDIR/macros-$NODE.txt" rc
   [ -d "$CARDDIR" ] || { warn "quick actions: $CARDDIR is missing, so no button list was written"; return 0; }
   # the lists live in their own folder, owned by the web server, so the Edit macros screen can save them (the service still checks every line)
-  id www-data >/dev/null 2>&1 && own=www-data:www-data
-  install -d -m 755 "$MACRODIR" && chown "$own" "$MACRODIR" || { warn "quick actions: could not make $MACRODIR"; return 0; }
-  # 1.6.0-test kept the list in $CARDDIR itself: it is moved here once, unchanged
-  if [ ! -e "$f" ] && [ -f "$old" ]; then mv -f "$old" "$f" && note "quick actions: list moved to $f"; fi
-  if [ -e "$f" ]; then chown "$own" "$f" 2>/dev/null; chmod 644 "$f"; note "quick actions: $f already there - left as it is"; return 0; fi
+  if id www-data >/dev/null 2>&1; then install -d -m 755 "$MACRODIR" && chown www-data:www-data "$MACRODIR" || { warn "quick actions: could not make $MACRODIR"; return 0; }
+  else install -d -m 755 "$MACRODIR" || { warn "quick actions: could not make $MACRODIR"; return 0; }; fi
+  # 1.9.9: everything inside $MACRODIR is done as the web user (it can write that folder): a link there gains nothing
+  local mu=root; id www-data >/dev/null 2>&1 && mu=www-data
+  as_user "$mu" "" seed_macros_w "$f" "$tmp" "$old"; rc=$?
+  # 1.6.0-test kept the list in $CARDDIR itself (a root-owned folder): it was copied here once, and the old copy is removed now
+  [ "$rc" = 10 ] && rm -f -- "$old"
+  return 0
+}
+seed_macros_w() {
+  local f=$1 tmp=$2 old=$3
+  rm -f -- "$tmp"   # never write through a link left at this name
+  if [ ! -e "$f" ] && [ ! -L "$f" ] && [ -f "$old" ] && [ ! -L "$old" ]; then
+    if cat "$old" > "$f" && chmod 644 "$f"; then note "quick actions: list moved to $f"; return 10; fi
+    rm -f -- "$f"; warn "quick actions: the old list $old could not be copied to $f, so it was left where it is"; return 0
+  fi
+  # a link in this folder (which the web server can write) is never followed: nothing is changed on it or through it
+  if [ -L "$f" ]; then warn "quick actions: $f is a link, so it was left alone (remove it and run this installer again to make a normal list)"; return 0; fi
+  if [ -e "$f" ]; then chmod 644 "$f" 2>/dev/null; note "quick actions: $f already there - left as it is"; return 0; fi
   # a new list starts empty (no buttons): the owner adds their own with the Edit macros link in the panel
   {
     printf '# StumpyWare Quick actions for node %s: the buttons in the box below the Favorites list in the panel.\n' "$NODE"
     printf '# Add, change, delete or reorder them with the Edit macros link in that box.\n'
     printf '# One button per line:  name|kind|value   kind: dtmf (0-9 A-D * #) or connect (a node number); at most 10.\n'
     printf '# Updates of StumpyWare never change this file.\n'
-  } > "$tmp" && chmod 644 "$tmp" && chown "$own" "$tmp" && mv -f "$tmp" "$f" || { rm -f "$tmp"; warn "quick actions: could not write $f"; return 0; }
+  } > "$tmp" && chmod 644 "$tmp" && mv -f "$tmp" "$f" || { rm -f "$tmp"; warn "quick actions: could not write $f"; return 0; }
   note "quick actions: empty button list made in $f (add buttons with Edit macros in the panel)"
 }
 
@@ -10805,9 +10895,10 @@ seed_macros() {
 # ----------------------------------------------------------------------
 # fb_access_info: points the Full control / Read-only switch at the built-in panel's own settings file (same layout the
 # switch already uses: a cfg table with one row). Returns 1 if that file is missing or not right.
+fb_access_info_w() { [ -f "$FBDB" ] && [ ! -L "$FBDB" ] && [ -s "$FBDB" ] && grep -aq 'CREATE TABLE cfg' "$FBDB" 2>/dev/null; }
 fb_access_info() {
   PA_DB=""; PA_ID=""; PA_FULL=""; PA_RO=""
-  [ -s "$FBDB" ] && grep -aq 'CREATE TABLE cfg' "$FBDB" 2>/dev/null || return 1
+  as_user www-data "" fb_access_info_w || return 1
   PA_DB=$FBDB; PA_ID=1; PA_FULL=2; PA_RO=1
   return 0
 }
@@ -10826,9 +10917,10 @@ setup_fallback_panel() {
   if ! php -m 2>/dev/null | grep -qix 'pdo_sqlite'; then
     note "PHP's SQLite part is missing - installing php-sqlite3 (a small, standard package)"
     apt_refresh
-    if apt-get install -y php-sqlite3 >/dev/null 2>&1; then
+    # 1.9.9: the same safety check as for Apache/PHP: only when apt would add nothing but this package (no upgrade, no removal of anything else)
+    if ! apt-get -s install php-sqlite3 2>&1 | grep -Eq '^(Remv|Inst [^ ]+ \[[^]]+\] \()' && apt-get install -y php-sqlite3 >/dev/null 2>&1; then
       systemctl reload apache2 >/dev/null 2>&1 || warn "could not reload Apache; run:  sudo systemctl reload apache2"
-      for s in $(systemctl list-units --type=service --state=active --no-legend 'php*-fpm.service' 2>/dev/null | awk '{print $1}'); do systemctl restart "$s" >/dev/null 2>&1; done
+      for s in $(systemctl list-units --type=service --state=active --no-legend 'php*-fpm.service' 2>/dev/null | awk '{print $1}'); do systemctl reload "$s" >/dev/null 2>&1 || systemctl restart "$s" >/dev/null 2>&1; done
     else
       warn "could not install php-sqlite3, so the built-in panel's Full control / Read-only switch will not work (run:  sudo apt install php-sqlite3  and run this installer again)"
       ok=0
@@ -10846,7 +10938,7 @@ setup_fallback_panel() {
       $p->exec("CREATE TABLE IF NOT EXISTS cfg (cfg_id INTEGER PRIMARY KEY, val TEXT NOT NULL, updated INTEGER NOT NULL)");
       $s = $p->prepare("INSERT OR IGNORE INTO cfg (cfg_id, val, updated) VALUES (1, ?, ?)"); $s->execute(["1", time()]); echo "ok";
     } catch (Throwable $e) { echo "error"; exit(1); }'
-    [ "$(runuser -u www-data -- php -r "$code" "$FBDB" 2>/dev/null)" = ok ] && chmod 644 "$FBDB" || warn "built-in panel: could not make the switch settings file $FBDB"
+    [ "$(runuser -u www-data -- php -r "$code" "$FBDB" 2>/dev/null)" = ok ] && as_user www-data "" chmod 644 "$FBDB" || warn "built-in panel: could not make the switch settings file $FBDB"
   fi
   fb_access_info || { PA_DB=""; PA_RO=""; }
   # 1.7.2: coming from the connect app's panel (the switch was set on the app's level): the built-in panel starts on the same choice
@@ -10859,12 +10951,12 @@ setup_fallback_panel() {
       else app_level_write "$FBDB" 1 1 >/dev/null; note "switch: Read-only was set with the app's panel, so it stays Read-only"; fi
     fi
   fi
-  rm -f "$FBDATA/favorites-file.txt"
-  if [ "$ok" = 1 ] && [ -n "$FB_SHARED" ]; then
+  rm -f -- "$FBDATA/favorites-file.txt"
+  if [ "$ok" = 1 ] && [ -n "$FB_SHARED" ] && [ ! -L "$FB_SHARED" ]; then
     # 1.7.2: the connect app's own list is shared (both panels show and change the same favorites); favorites only the built-in
     # panel's own list had are added to it once
     fb_merge_into_app "$FB_SHARED"
-    printf '%s\n' "$FB_SHARED" > "$FBDATA/favorites-file.txt" && chmod 644 "$FBDATA/favorites-file.txt" \
+    as_user www-data "" sh -c 'rm -f -- "$2"; printf "%s\n" "$1" > "$2" && chmod 644 "$2"' _ "$FB_SHARED" "$FBDATA/favorites-file.txt" \
       && note "favorites: shared with the connect app ($FB_SHARED)"
   else
     # the built-in panel's Favorites list (in its own settings folder): the same default favorites as with the app, added once only
@@ -10894,27 +10986,6 @@ setup_fallback_panel() {
   fi
 }
 
-# The connect app is installed now: if the built-in panel was used before, it is switched off and removed (its settings
-# folder is kept), and the page goes back to the app's panel. On a node that never used the built-in panel this does nothing.
-FB_RETIRED=0
-fb_retire() {
-  local cur db
-  [ "$FBWEB" = /var/www/html/connect-lookup/panel ] && [ "$FBRUN" = /run/connect-lookup-panel ] || return 0
-  cur=$(head -n1 "$WEB/panel.txt" 2>/dev/null | tr -d '\r')
-  db=$(sed -n "s/^[[:space:]]*'db'[[:space:]]*=>[[:space:]]*'\([^']*\)'.*/\1/p" "$WEB/$ACCESS" 2>/dev/null | head -n1)
-  [ "$cur" = "$FBPATH" ] || [ "$db" = "$FBDB" ] || [ -e "$FBWEB" ] || [ -e "$UNITDIR/connect-lookup-panel.service" ] || return 0
-  FB_RETIRED=1
-  if [ -e "$UNITDIR/connect-lookup-panel.service" ]; then
-    systemctl disable --now connect-lookup-panel.service >/dev/null 2>&1
-    rm -f "$UNITDIR/connect-lookup-panel.service"
-    systemctl daemon-reload >/dev/null 2>&1
-  fi
-  rm -f "$CUSTOM/panel-ami.php"
-  rm -rf "$FBWEB" "$FBRUN"
-  [ "$cur" = "$FBPATH" ] && rm -f "$WEB/panel.txt"
-  note "the connect app is installed now: the built-in panel was switched off and the app's panel is used again"
-}
-
 # --password on a node that uses the built-in panel
 do_password_fb() {
   fb_access_info || die "The built-in panel's settings file ($FBDB) was not found. Run the installer for your node again first."
@@ -10942,34 +11013,17 @@ app_favs_file() {
 }
 # with the app: keep a safety copy of the app's favorites in the built-in panel's settings folder (nothing in the page changes)
 fb_save_app_favs() {
+  install -d -m 755 -o www-data -g www-data "$FBDATA" 2>/dev/null || return 0
+  as_user www-data "" fb_save_app_favs_w "$@"
+}
+fb_save_app_favs_w() {
   local src cp="$FBDATA/app-favorites-copy.ini"
   src=$(app_favs_file "$1") || return 0
+  [ -L "$src" ] && return 0   # 1.9.9: a link is not read as root
   is_untouched_sample "$src" && return 0   # the app's own unedited sample list is not the owner's list
   [ "$(fb_fav_count "$src")" -gt 0 ] || return 0
-  cmp -s "$src" "$cp" && return 0
-  install -d -m 755 -o www-data -g www-data "$FBDATA" 2>/dev/null || return 0
-  install -m 644 "$src" "$cp.tmp" && mv -f "$cp.tmp" "$cp" && note "favorites: a safety copy of the panel's favorites was saved in $cp"
-}
-# app installed after the built-in panel was used: the built-in panel's favorites go into the app's list, if that list is empty
-fb_favs_to_app() {
-  local ad=$1 src="$FBDATA/favorites.ini" dst mk="$FBDATA/.favorites-copied-to-app"
-  [ -e "$mk" ] && return 0
-  [ "$(fb_fav_count "$src")" -gt 0 ] || return 0
-  dst=$(app_favs_file "$ad") || dst=""
-  # the app's own unedited sample list counts as no list: a favorites.ini is made, which the app then uses instead
-  if [ -n "$dst" ] && is_untouched_sample "$dst"; then dst=""; fi
-  if [ -n "$dst" ]; then
-    if [ "$(fb_fav_count "$dst")" -gt 0 ]; then note "favorites: the panel already has its own favorites ($dst) - the built-in panel's list was not copied in"; : > "$mk"; return 0; fi
-    if [ "$(grep -c '^\[' "$dst")" = 1 ] && grep -q '^\[general\]' "$dst"; then
-      cp -p "$dst" "$dst.before-copy" 2>/dev/null
-      grep -v '^\[' "$src" | grep -v '^[[:space:]]*;' >> "$dst" && : > "$mk" && note "favorites: the built-in panel's favorites were copied into $dst (the old file is kept as $dst.before-copy)"
-    else
-      note "favorites: $dst has an unusual layout - the built-in panel's favorites were not copied in (they are still in $src)"
-    fi
-  elif [ ! -e "$ad/favorites.ini" ]; then
-    dst="$ad/favorites.ini"
-    install -m 664 -o "$(stat -c %U "$ad")" -g "$(stat -c %G "$ad")" "$src" "$dst" && : > "$mk" && note "favorites: the built-in panel's favorites were copied into $dst"
-  fi
+  [ -L "$cp" ] || ! cmp -s "$src" "$cp" || return 0   # (as the web user: a link at $cp is replaced below, never followed by root)
+  rm -f -- "$cp.tmp"; install -m 644 "$src" "$cp.tmp" && mv -f "$cp.tmp" "$cp" && note "favorites: a safety copy of the panel's favorites was saved in $cp"
 }
 # 1.7.1: app folders that may hold the app's favorites: the app itself first, then copies of it kept under another name (such as allscan.old)
 fb_app_dirs() {
@@ -10989,7 +11043,8 @@ fb_app_dirs() {
 # Only connect favorites (cmd[] = "rpt cmd %node% ilink 3 N") whose node number is not in the built-in list yet are added, at the end,
 # each with its own label line. Nothing already in the built-in list is changed or removed; favorites-desc.txt is not touched.
 # Done once (marker .favorites-merged-from-app), so favorites the owner deletes later are never put back. The old list is kept as .before-copy.
-fb_favs_from_app() {
+fb_favs_from_app() { as_user www-data "" fb_favs_from_app_w; }
+fb_favs_from_app_w() {
   local src="" dst="$FBDATA/favorites.ini" f d l n lab tmp mk="$FBDATA/.favorites-merged-from-app" add=0 had=0 skip=0
   local -A have=()
   [ -e "$mk" ] && return 0
@@ -11005,7 +11060,8 @@ fb_favs_from_app() {
     done
   fi
   [ -n "$src" ] || return 0
-  tmp="$FBDATA/.favorites-merge.tmp"
+  if [ -L "$src" ] || [ -L "$dst" ]; then note "favorites: $src or $dst is a link - left as it was"; return 0; fi   # 1.9.9: root never reads or writes through a link here
+  tmp="$FBDATA/.favorites-merge.tmp"; rm -f -- "$tmp"   # 1.9.9: never write through a link left at this name
   if [ -e "$dst" ]; then
     # a list with no [section] line at all is not one this panel wrote: left alone
     if ! grep -q '^[[:space:]]*\[' "$dst"; then
@@ -11044,23 +11100,25 @@ fb_favs_from_app() {
     lab=""
   done < "$src"
   [ "$skip" -gt 0 ] && note "favorites: $skip favorite(s) of the earlier panel were not brought across (only plain Connect favorites with a 4 to 8 digit node number are; see $src)"
-  if [ "$add" = 0 ]; then rm -f "$tmp"; : > "$mk"; note "favorites: every favorite of the earlier panel ($src) is already in the built-in panel's list"; return 0; fi
+  if [ "$add" = 0 ]; then rm -f "$tmp"; mark_file "$mk"; note "favorites: every favorite of the earlier panel ($src) is already in the built-in panel's list"; return 0; fi
   # the merged list must still read as a favorites list, or nothing is changed
   if ! php -r 'exit(@parse_ini_file($argv[1], true) === false ? 1 : 0);' "$tmp" 2>/dev/null; then rm -f "$tmp"; note "favorites: the earlier panel's favorites ($src) could not be added safely - the built-in list was left as it was"; return 0; fi
-  [ -e "$dst" ] && cp -p "$dst" "$dst.before-copy" 2>/dev/null
-  chmod 664 "$tmp"; chown www-data:www-data "$tmp" 2>/dev/null
-  mv -f "$tmp" "$dst" && : > "$mk" \
+  [ -e "$dst" ] && { rm -f -- "$dst.before-copy"; cp -p "$dst" "$dst.before-copy" 2>/dev/null; }
+  chmod 664 "$tmp"
+  mv -f "$tmp" "$dst" && mark_file "$mk" \
     && note "favorites: $add favorite(s) of the earlier panel ($src) added to the end of the built-in panel's list ($had were there already, left as they were)"
 }
 # 1.7.2: the built-in panel now shares the connect app's list: favorites only the built-in panel's own list had (from a time without the app)
 # are added once at the end of the app's list, each with its own label line. Nothing in the app's list is changed or removed. The app's
 # list as it was is kept in the built-in panel's folder (app-favorites-before-merge.ini). Done once (marker .favorites-merged-into-app).
 APP_PATH=""; FB_SHARED=""; MI_SET=0; MI_DB=""; MI_ID=""; MI_FULL=""; MI_RO=""
-fb_merge_into_app() {
+fb_merge_into_app() { as_user www-data "" fb_merge_into_app_w "$@"; }
+fb_merge_into_app_w() {
   local dst=$1 src="$FBDATA/favorites.ini" mk="$FBDATA/.favorites-merged-into-app" tmp l n lab add=0
   local -A have=()
   [ -e "$mk" ] && return 0
-  [ -f "$src" ] && [ "$(fb_fav_count "$src")" -gt 0 ] || { : > "$mk"; return 0; }
+  if [ -L "$src" ] || [ -L "$dst" ]; then note "favorites: $src or $dst is a link - left as it was"; return 0; fi   # 1.9.9: root never reads or writes through a link here
+  [ -f "$src" ] && [ "$(fb_fav_count "$src")" -gt 0 ] || { mark_file "$mk"; return 0; }
   while IFS= read -r l || [ -n "$l" ]; do [[ $l =~ ^[[:space:]]*cmd\[\] ]] && [[ $l =~ [0-9]{4,8} ]] && have[${BASH_REMATCH[0]}]=1; done < "$dst"
   tmp=$(mktemp) || return 0
   cat "$dst" > "$tmp" && { [ -z "$(tail -c1 "$tmp")" ] || echo >> "$tmp"; } || { rm -f "$tmp"; return 0; }
@@ -11081,11 +11139,12 @@ fb_merge_into_app() {
     fi
     lab=""
   done < "$src"
-  if [ "$add" = 0 ]; then rm -f "$tmp"; : > "$mk"; return 0; fi
+  if [ "$add" = 0 ]; then rm -f "$tmp"; mark_file "$mk"; return 0; fi
   if ! php -r 'exit(@parse_ini_file($argv[1], true) === false ? 1 : 0);' "$tmp" 2>/dev/null; then rm -f "$tmp"; note "favorites: the built-in panel's own favorites could not be added safely to $dst - left as it was"; return 0; fi
-  install -m 644 "$dst" "$FBDATA/app-favorites-before-merge.ini" 2>/dev/null
+  rm -f -- "$FBDATA/app-favorites-before-merge.ini"; install -m 644 "$dst" "$FBDATA/app-favorites-before-merge.ini" 2>/dev/null
   # written into the same file (its owner and permissions stay as the app made them)
-  cat "$tmp" > "$dst" && : > "$mk" && note "favorites: $add favorite(s) of the built-in panel's own list added to the end of $dst (the list as it was: $FBDATA/app-favorites-before-merge.ini)"
+  cat "$tmp" > "$dst" && mark_file "$mk" && note "favorites: $add favorite(s) of the built-in panel's own list added to the end of $dst (the list as it was: $FBDATA/app-favorites-before-merge.ini)" \
+    || note "favorites: $dst cannot be written by the web user - the app's list was left as it was"
   rm -f "$tmp"
 }
 setup_panel() {
@@ -11109,34 +11168,6 @@ setup_panel() {
     if panel_access_info "$ad" && [ -n "$PA_RO" ]; then MI_DB=$PA_DB; MI_ID=$PA_ID; MI_FULL=$PA_FULL; MI_RO=$PA_RO; fi
   fi
   setup_fallback_panel; return 0
-  if [ -z "$app" ]; then
-    note "the connect app was not found on this node - the panel stays off (run this installer again after you install it)"
-    return 0
-  fi
-  # 1.7: if the built-in panel was used before the app was installed, it is switched off now (does nothing otherwise)
-  fb_retire
-  if [ -e "$WEB/panel.txt" ]; then
-    note "panel.txt already present - left alone"
-  else
-    printf '%s\n' "$app" > "$WEB/panel.txt" && chmod 644 "$WEB/panel.txt"
-    note "panel available ($app) - it shows on the right of the page"
-  fi
-  local ad="/var/www/html$(printf '%s' "$app" | sed 's:/$::')"
-  if [ -e "$WEB/$ACCESS" ]; then
-    # the switch was set up by an earlier install: its current Full control / Read-only choice is the owner's, so it is not reset
-    panel_access_info "$ad" || true
-    # 1.7: coming back from the built-in panel: the app's visitor level is set to Read-only, as on a first install
-    [ "$FB_RETIRED" = 1 ] && set_panel_access "$ad"
-    note "panel access: left as the Full control / Read-only switch has it"
-  else
-    set_panel_access "$ad"
-  fi
-  setup_switch
-  seed_favorites "$ad"
-  # 1.7: favorites kept when switching between the app's panel and the built-in panel
-  fb_favs_to_app "$ad"
-  fb_save_app_favs "$ad"
-  seed_macros
 }
 
 # --password: set or change the switch password on a node that already has StumpyWare.
@@ -11274,13 +11305,22 @@ preflight() {
   for f in "$CUSTOM/conlog.sh" "$CUSTOM/live.sh" "$CUSTOM/track.sh" "$CUSTOM/names.sh" "$CUSTOM/topology.php" "$CUSTOM/checkver.sh" \
            "$UNITDIR/connect-lookup-live.service" "$UNITDIR/connect-lookup-clean.service" \
            "$UNITDIR/connect-lookup-clean.timer" "$UNITDIR/connect-lookup-checkver.service" \
-           "$UNITDIR/connect-lookup-checkver.timer" "$WEB/index.php" "$TMPF"; do
-    if [ -e "$f" ] && ! grep -q "$MARK" "$f" 2>/dev/null; then
+           "$UNITDIR/connect-lookup-checkver.timer" "$WEB/index.php" "$TMPF" \
+           "$CUSTOM/macro.sh" "$CUSTOM/keyed-watch.py" "$CUSTOM/whokeyed.py" "$CUSTOM/announce.py" \
+           "$UNITDIR/connect-lookup-macro.service" "$UNITDIR/connect-lookup-keyed.service" "$UNITDIR/connect-lookup-announce.service"; do   # 1.9.9: every file the installer writes
+    if { [ -e "$f" ] || [ -L "$f" ]; } && ! grep -q "$MARK" "$f" 2>/dev/null; then
       die "$f already exists and was not created by this installer (it looks like a hand-made StumpyWare). I will not overwrite it."
     fi
   done
+  # 1.9.9: the built-in panel's own files in the web folder. Older versions wrote them without the marker, so they count as ours only
+  # when this folder's index.php carries it (a StumpyWare install); in any other folder they are somebody else's and stop the install.
+  for f in panel.css panel.js panel-words.txt panel-remove.txt panel-macros.js panel-access.php panel.txt; do
+    if { [ -e "$WEB/$f" ] || [ -L "$WEB/$f" ]; } && ! grep -q "$MARK" "$WEB/$f" 2>/dev/null && ! grep -q "$MARK" "$WEB/index.php" 2>/dev/null; then
+      die "$WEB/$f already exists and was not created by this installer. I will not overwrite it."
+    fi
+  done
   for f in "$CUSTOM/panel-ami.php" "$UNITDIR/connect-lookup-panel.service" "$FBWEB/index.php"; do
-    if [ -e "$f" ] && ! grep -q "$MARK" "$f" 2>/dev/null; then
+    if { [ -e "$f" ] || [ -L "$f" ]; } && ! grep -q "$MARK" "$f" 2>/dev/null; then
       die "$f already exists and was not created by this installer. I will not overwrite it."
     fi
   done
@@ -11356,6 +11396,29 @@ print_addresses() {
   return 0
 }
 
+mig_names_w() {
+  local f
+  for f in elnames.txt elnum.txt aslnames.txt people.txt peopleloc.txt; do
+    [ -s "$LOGDIR/$f" ] && [ ! -L "$LOGDIR/$f" ] && [ ! -e "$CARDDIR/names/$f" ] && [ ! -L "$CARDDIR/names/$f" ] && cp -P "$LOGDIR/$f" "$CARDDIR/names/$f"
+  done
+  return 0
+}
+mig_hist_w() {
+  local lf hf mc=0
+  for lf in "$LOGDIR"/20??-??-??.log; do
+    [ -f "$lf" ] && [ ! -L "$lf" ] || continue   # a link in the old log folder is not read
+    hf="$HIST/$(basename "$lf")"
+    if [ -L "$hf" ]; then warn "$hf is a link, so $lf was not copied (it is left where it is)"
+    elif [ -e "$hf" ]; then
+      rm -f -- "$hf.tmp"; cat "$lf" "$hf" | sort -s -n -k1,1 > "$hf.tmp" && chmod 644 "$hf.tmp" && mv -f "$hf.tmp" "$hf" && mc=$((mc + 1))
+    else
+      if cp -n -p "$lf" "$hf" 2>/dev/null && [ -e "$hf" ]; then mc=$((mc + 1)); else warn "could not copy $lf to $HIST (it is left where it is)"; fi
+    fi
+  done
+  note "$mc daily history log(s) copied from $LOGDIR to $HIST (the originals are left where they were)"
+  return 0
+}
+
 do_install() {
   CHANGED=1
   # 1.7.38: a brand-new install (no earlier StumpyWare files) is asked once for the optional QRZ login; an update never asks again
@@ -11378,7 +11441,7 @@ do_install() {
   fi
   # 1.7.8: folder on the card for the name lists (kept across reboots); the lists already in $LOGDIR are copied there once, never overwritten
   if install -d -m 755 "$CARDDIR" && install -d -o asterisk -g asterisk -m 755 "$CARDDIR/names"; then
-    for f in elnames.txt elnum.txt aslnames.txt people.txt peopleloc.txt; do [ -s "$LOGDIR/$f" ] && [ ! -e "$CARDDIR/names/$f" ] && cp -p "$LOGDIR/$f" "$CARDDIR/names/$f" && chown asterisk:asterisk "$CARDDIR/names/$f"; done
+    as_user asterisk "" mig_names_w   # 1.9.9: both folders belong to asterisk: done as asterisk
     note "$CARDDIR/names (name lists, kept across reboots)"
   fi
 
@@ -11423,7 +11486,7 @@ remove_trials
   install -d -m 755 "$(dirname "$TMPF")" && put 644 "$TMPF" emit_tmpfiles
   systemd-tmpfiles --create "$TMPF" >/dev/null 2>&1
   # 1.7.38: "who is keyed" is ticked by default. An empty file = nobody ever touched the box (1.7.36 and 1.7.37 made it empty); "0" = unticked by somebody, kept until the next boot
-  if [ "$KEYED_FEATURE" = yes ] && [ -f "$CARDDIR/keyed-switch" ] && [ ! -s "$CARDDIR/keyed-switch" ]; then echo 1 > "$CARDDIR/keyed-switch"; fi
+  if [ "$KEYED_FEATURE" = yes ] && [ -f "$CARDDIR/keyed-switch" ] && [ ! -L "$CARDDIR/keyed-switch" ] && [ ! -s "$CARDDIR/keyed-switch" ]; then echo 1 > "$CARDDIR/keyed-switch"; fi
   if [ -d "$RUNDIR" ] && runuser -u asterisk -- test -w "$RUNDIR"; then
     note "RAM folder $RUNDIR ready (made again at every boot)"
     if [ ! -f "$RUNDIR/viewed" ]; then warn "the page-open marker could not be made; the node keeps its fast keyed check all the time (as before)"
@@ -11436,17 +11499,7 @@ remove_trials
     # copy the history logs once from the old log folder, with the live service stopped so nothing is written to the old folder meanwhile.
     # The old logs are never deleted. A day already in $HIST (written by the new connect logger since step 2) is merged, oldest line first.
     systemctl stop connect-lookup-live.service >/dev/null 2>&1
-    local lf hf mc=0
-    for lf in "$LOGDIR"/20??-??-??.log; do
-      [ -f "$lf" ] || continue
-      hf="$HIST/$(basename "$lf")"
-      if [ -e "$hf" ]; then
-        cat "$lf" "$hf" | sort -s -n -k1,1 > "$hf.tmp" && chown asterisk:asterisk "$hf.tmp" && chmod 644 "$hf.tmp" && mv -f "$hf.tmp" "$hf" && mc=$((mc + 1))
-      else
-        if cp -n -p "$lf" "$hf" 2>/dev/null && [ -e "$hf" ]; then mc=$((mc + 1)); else warn "could not copy $lf to $HIST (it is left where it is)"; fi
-      fi
-    done
-    note "$mc daily history log(s) copied from $LOGDIR to $HIST (the originals are left where they were)"
+    as_user asterisk "" mig_hist_w   # 1.9.9: both folders belong to asterisk: done as asterisk
   fi
   systemctl daemon-reload || die "systemctl daemon-reload failed"
   systemctl enable connect-lookup-live.service >/dev/null 2>&1 || die "Could not enable the live service"
@@ -11491,6 +11544,7 @@ fi
   else
     local new="$RPT.connect-lookup.new" back="$RPT.bak-connect-lookup-$STAMP"
     cp -p "$RPT" "$back" || die "Could not back up $RPT"
+    rm -f -- "$new"   # 1.9.9: never write through a link left at this name
     local add=$(( RPT_NEED_C + RPT_NEED_D ))
     awk -v hdr="[$NODE]" -v l1="connpgm = $CUSTOM/conlog.sh C" -v l2="discpgm = $CUSTOM/conlog.sh D" -v nc="$RPT_NEED_C" -v nd="$RPT_NEED_D" '
       { print }
@@ -11631,7 +11685,10 @@ do_uninstall() {
     say "Done. What was kept has been deleted."
     return 0
   fi
-  [ -f "$CUSTOM/live.sh" ] && grep -q "$MARK" "$CUSTOM/live.sh" \
+  # 1.9.9: an install that stopped before live.sh was written can still be removed: any file of ours with the marker is enough
+  local mf ours=0
+  for mf in "$CUSTOM/live.sh" "$CUSTOM/conlog.sh" "$WEB/index.php" "$UNITDIR/connect-lookup-live.service"; do grep -q "$MARK" "$mf" 2>/dev/null && ours=1; done
+  [ "$ours" = 1 ] \
     || die "StumpyWare was not installed by this installer on this node (no marker found), so I will not remove anything."
   [ "$DELALL" = 1 ] && warn "--everything also deletes StumpyWare's history, Quick actions buttons, its own favorites and every saved backup. This cannot be undone."
   ask "Remove StumpyWare from this node?" || cancelled
@@ -11640,7 +11697,7 @@ do_uninstall() {
   # 1. stop Asterisk calling the logging script, then reload
   if grep -q 'conlog\.sh' "$RPT" 2>/dev/null; then
     cp -p "$RPT" "$RPT.bak-connect-lookup-remove-$STAMP" || die "Could not back up $RPT"
-    sed -i -e '\|^[[:space:]]*connpgm[[:space:]]*=[[:space:]]*/etc/asterisk/custom/conlog\.sh C[[:space:]]*$|d' \
+    sed -i --follow-symlinks -e '\|^[[:space:]]*connpgm[[:space:]]*=[[:space:]]*/etc/asterisk/custom/conlog\.sh C[[:space:]]*$|d' \
            -e '\|^[[:space:]]*discpgm[[:space:]]*=[[:space:]]*/etc/asterisk/custom/conlog\.sh D[[:space:]]*$|d' "$RPT"
     grep -q 'conlog\.sh' "$RPT" && warn "Some other line in $RPT still mentions conlog.sh; check it by hand"
     /usr/sbin/asterisk -rx "module reload app_rpt.so" >/dev/null 2>&1 || warn "Could not reload app_rpt"
@@ -11649,13 +11706,12 @@ do_uninstall() {
 
   # 2. services
   local s   # one at a time: when one of them is not on the node (an older install), a single command for all would stop none
-  for s in connect-lookup-live.service connect-lookup-clean.timer connect-lookup-checkver.timer connect-lookup-macro.service; do systemctl disable --now "$s" >/dev/null 2>&1; done
-  if [ -e "$UNITDIR/connect-lookup-keyed.service" ]; then systemctl disable --now connect-lookup-keyed.service >/dev/null 2>&1; rm -f "$UNITDIR/connect-lookup-keyed.service"; fi
-  if [ -e "$UNITDIR/connect-lookup-announce.service" ]; then systemctl disable --now connect-lookup-announce.service >/dev/null 2>&1; rm -f "$UNITDIR/connect-lookup-announce.service"; fi
+  for s in connect-lookup-live.service connect-lookup-clean.timer connect-lookup-checkver.timer connect-lookup-macro.service connect-lookup-keyed.service connect-lookup-announce.service connect-lookup-panel.service; do stop_ours "$s"; done   # 1.9.9: only units that carry our marker
+  rm_ours "$UNITDIR/connect-lookup-keyed.service" "$UNITDIR/connect-lookup-announce.service"
   remove_trials
-  rm -f "$UNITDIR/connect-lookup-live.service" "$UNITDIR/connect-lookup-clean.service" "$UNITDIR/connect-lookup-clean.timer" \
+  rm_ours "$UNITDIR/connect-lookup-live.service" "$UNITDIR/connect-lookup-clean.service" "$UNITDIR/connect-lookup-clean.timer" \
         "$UNITDIR/connect-lookup-checkver.service" "$UNITDIR/connect-lookup-checkver.timer" "$UNITDIR/connect-lookup-macro.service"
-  if [ -e "$UNITDIR/connect-lookup-panel.service" ]; then systemctl disable --now connect-lookup-panel.service >/dev/null 2>&1; rm -f "$UNITDIR/connect-lookup-panel.service"; fi
+  rm_ours "$UNITDIR/connect-lookup-panel.service"
   systemctl daemon-reload
   note "services removed"
 
@@ -11669,8 +11725,8 @@ do_uninstall() {
       [ -s "$CUSTOM/qrz.conf" ] && install -o root -g root -m 600 "$CUSTOM/qrz.conf" "$KEPT/qrz.conf"
     fi
   fi
-  rm -f "$CUSTOM/conlog.sh" "$CUSTOM/live.sh" "$CUSTOM/track.sh" "$CUSTOM/names.sh" "$CUSTOM/topology.php" "$CUSTOM/checkver.sh" "$CUSTOM/macro.sh" "$CUSTOM/whokeyed.py" "$CUSTOM/announce.py" "$CUSTOM/keyed-watch.py" "$CUSTOM/qrz.conf"
-  rm -f "$CUSTOM/panel-ami.php"
+  rm_ours "$CUSTOM/conlog.sh" "$CUSTOM/live.sh" "$CUSTOM/track.sh" "$CUSTOM/names.sh" "$CUSTOM/topology.php" "$CUSTOM/checkver.sh" "$CUSTOM/macro.sh" "$CUSTOM/whokeyed.py" "$CUSTOM/announce.py" "$CUSTOM/keyed-watch.py" "$CUSTOM/panel-ami.php"
+  rm -f "$CUSTOM/qrz.conf"
   rmdir "$CUSTOM" 2>/dev/null
   # the Full control / Read-only switch goes away with the page: leave the panel on Read-only, never on Full control with no switch
   local ro_set=0 adb aid aro
@@ -11692,7 +11748,15 @@ do_uninstall() {
       esac
     fi
   fi
-  if grep -q "$MARK" "$WEB/index.php" 2>/dev/null; then rm -rf "$WEB"; note "web page removed"; fi
+  if grep -q "$MARK" "$WEB/index.php" 2>/dev/null; then
+    # 1.9.9: the files this installer (any version) writes there, by name; anything else in the folder stays, and so does the folder
+    local wf
+    for wf in index.php panel.css panel.js panel-words.txt panel-remove.txt panel-macros.js "$ACCESS" ".ht-$ACCESS.tmp" .favorites-seeded panel/index.php; do rm -f -- "$WEB/$wf"; done
+    # the panel choice is removed only when it is the one this installer set (the built-in panel); a page the owner chose stays
+    [ "$(head -n1 "$WEB/panel.txt" 2>/dev/null | tr -d '\r')" = "$FBPATH" ] && rm -f -- "$WEB/panel.txt"
+    rmdir "$WEB/panel" "$WEB" 2>/dev/null
+    if [ -e "$WEB" ]; then warn "$WEB still holds files that are not StumpyWare's, so the folder was left in place:"; ls -A "$WEB" >&2; else note "web page removed"; fi
+  fi
 
   grep -q "$MARK" "$TMPF" 2>/dev/null && rm -f "$TMPF"
   rm -rf "$RUNDIR"
@@ -11753,7 +11817,7 @@ for a in "$@"; do
     --delete-history)  DELHIST=1 ;;
     --everything)      DELHIST=1; DELALL=1 ;;
     -h|--help)         usage; exit 0 ;;
-    [0-9]*)            NODE="$a" ;;
+    [0-9]*)            case "$a" in *[!0-9]*) echo "The node number must be digits only: $a" >&2; exit 1 ;; esac; NODE="$a" ;;
     *)                 usage; die "Unknown option: $a" ;;
   esac
 done

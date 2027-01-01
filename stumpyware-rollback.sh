@@ -138,7 +138,11 @@ do_restore() {
   # who-is-keyed came with 1.7.35: going back to anything older has to take its two services off again
   if [ "$(printf '%s\n' "$kept" 1.7.35 | sort -V | head -n1)" != "1.7.35" ]; then
     for s in connect-lookup-keyed.service connect-lookup-announce.service; do systemctl disable --now "$s" >/dev/null 2>&1; done
-    rm -f "$UNITDIR/connect-lookup-keyed.service" "$UNITDIR/connect-lookup-announce.service" "$CUSTOM/whokeyed.py" "$CUSTOM/keyed-watch.py" "$CUSTOM/announce.py" /run/connect-lookup/talker.txt
+    # 1.9.9: only files that carry the installer's marker are removed (a file of the same name that somebody else made stays)
+    for f in "$UNITDIR/connect-lookup-keyed.service" "$UNITDIR/connect-lookup-announce.service" "$CUSTOM/whokeyed.py" "$CUSTOM/keyed-watch.py" "$CUSTOM/announce.py"; do
+      [ -e "$f" ] && grep -q "connect-lookup-installer-v1" "$f" 2>/dev/null && rm -f "$f"
+    done
+    rm -f /run/connect-lookup/talker.txt
   fi
   command -v systemd-tmpfiles >/dev/null 2>&1 && systemd-tmpfiles --create "$TMPF" >/dev/null 2>&1
   systemctl daemon-reload >/dev/null 2>&1
