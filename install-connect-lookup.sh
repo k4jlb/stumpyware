@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.9.8"
+VERSION="1.9.9-rc1"
 KEYED_FEATURE=yes   # "who is keyed": set to no (and raise VERSION) to take it off every node that installs that version
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
@@ -6006,7 +6006,7 @@ function poll(){
     wy2.style.color = r.g === 'g' || r.g === 'n' ? '' : C[r.g];
     p.appendChild(wy2);
     if (r.g === 'o' || r.g === 'r') { var bt = x.createElement('div'); bt.style.marginTop = '6px'; bt.textContent = 'This is about the connection between the two nodes. It does not say that either node is bad.'; p.appendChild(bt); }
-    ft.textContent = 'Shaky: 0.5 % lost (AllStarLink manual: should be zero; counted while somebody talks, at least 40 seconds in the last 10 minutes; Asterisk counts a long gap as only 10 packets, so long drop-outs read low), 100 ms jitter (Cisco), over 400 ms one way (ITU), 4 reconnects within 30 seconds. Bad: 5 % lost (ITU). AllStarLink gives no limit for jitter or delay.'; p.appendChild(ft);
+    ft.textContent = 'Shaky: 0.5 % lost (AllStarLink manual: should be zero; counted while somebody talks, at least 40 seconds in the last 10 minutes; Asterisk counts a long gap as only 10 packets, so long drop-outs read low), 100 ms jitter (Cisco; once orange from jitter, a link stays orange until it falls under 85 ms, so it does not flip at the line), over 400 ms one way (ITU), 4 reconnects within 30 seconds. Bad: 5 % lost (ITU). AllStarLink gives no limit for jitter or delay.'; p.appendChild(ft);
   }
   var lqTm = 0, LQ_STAY = 15000;   // 1.7.27-rc3: the box opens when the mouse is on the dot, stays while the mouse is on the dot or in the box, and closes by itself 15 seconds after the mouse leaves both (1.7.32: 15, was 10)
   function lqHover(){ try { return !!(window.matchMedia && window.matchMedia('(hover: hover)').matches); } catch (e) { return false; } }
@@ -10029,6 +10029,8 @@ const LQ_OLD = 600;           // seconds: loss and spread older than this do not
 const LQ_BACK = 10;           // the lost number going back by more than this = Asterisk started it again (a few back are normal: a late packet is taken off again)
 const LQ_FAST = 3;            // seconds between two counts while somebody on a link is talking
 const LQ_JIT_O = 100;         // arrival spread ms: this much or more = shaky
+const LQ_JIT_X = 85;          // 1.9.9: a dot that is orange because of the arrival spread stays orange until it falls under this (a spread hovering at 100-116 ms made the dot flip green/orange)
+const LQ_JIT_F = 130;         // 1.9.9: a spread this high turns the dot orange at once; between 100 and 130 it takes 3 of the last 5 readings, like other changes
 const LQ_DLY_O = 400;         // estimated one-way delay ms: over = shaky
 const LQ_RC_WIN = 1800;       // reconnects counted in the last 30 minutes: only 4 or more within 30 seconds = shaky (the count is real, the cut-off is the owner's choice)
 const LQ_HOLD = 3;            // a dot changes color only after the same new reading three reads in a row (about a minute)
@@ -10157,7 +10159,7 @@ function lq_fresh(?array $m): bool { return $m !== null && (int)$m['rtt'] === 10
 function lq_heard(array $m, string $d): bool { return $m['j' . $d] >= 0 && $m['l' . $d] >= 0 && ($m['k' . $d] > 0 || $m['j' . $d] > 0 || $m['l' . $d] > 0 || ($m['d' . $d] ?? 0) > 40 || ($d === 'l' && !empty($m['kn']))); }
 // estimated one-way delay: half the round trip, plus the listening side's buffer delay when it measured audio
 function lq_oneway(array $m, string $d): int { return (int)round($m['rtt'] / 2) + (lq_heard($m, $d)  ? max(0, (int)($m['d' . $d] ?? 0)) : 0); }
-function lq_grade(?array $m, bool $connecting, int $rcRecent, string $nomatch = '', ?string $ownG = null): array {
+function lq_grade(?array $m, bool $connecting, int $rcRecent, string $nomatch = '', ?string $ownG = null, bool $jitOn = false): array {
     $g = 'g'; $why = [];
     $up = function (string $to, string $t) use (&$g, &$why) { $why[] = $t; if (lq_rank($to) > lq_rank($g)) $g = $to; };
     $c = lq_cause($ownG);
@@ -10176,7 +10178,7 @@ function lq_grade(?array $m, bool $connecting, int $rcRecent, string $nomatch = 
         if ($v === null) $nc[] = $d;
         elseif ($v >= LQ_LOSS_O) { $lim = $v >= LQ_LOSS_R ? LQ_LOSS_R : LQ_LOSS_O; $up($v >= LQ_LOSS_R ? 'r' : 'o', 'lost packets ' . $v . ' % is at or over ' . $lim . ' % (' . $q[0] . ', counted over ' . $of . '): ' . $q[1] . $c); }
         $j = $m['j' . $d];
-        if ($j >= LQ_JIT_O && ($m['a' . $d] ?? null) !== null && $m['a' . $d] <= LQ_OLD) $up('o', 'jitter (arrival spread) ' . $j . ' ms is at or over ' . LQ_JIT_O . ' ms (' . $q[2] . '): the packets arrive so unevenly that some can come too late to be played, so the audio may break up or sound pixelated now and then, even when the loss still shows 0.' . $c); }
+        if (($j >= LQ_JIT_O || ($jitOn && $j >= LQ_JIT_X)) && ($m['a' . $d] ?? null) !== null && $m['a' . $d] <= LQ_OLD) $up('o', 'jitter (arrival spread) ' . $j . ' ms is ' . ($j >= LQ_JIT_O ? 'at or over ' . LQ_JIT_O . ' ms' : 'still shaky: it was over ' . LQ_JIT_O . ' ms and stays orange until it falls under ' . LQ_JIT_X . ' ms') . ' (' . $q[2] . '): the packets arrive so unevenly that some can come too late to be played, so the audio may break up or sound pixelated now and then, even when the loss still shows 0.' . $c); }
     if ($fresh && $g === 'g') return ['g', ['No reading yet, so it starts green: the link was just made and has not been checked. It is graded after a few readings, about a minute.']];
     if ($g === 'g' && $m['rtt'] < 0) return ['g', ['No reading yet, so it starts green: the round trip has not been measured, so this link has not been checked.']];
     if ($g === 'g' && $un) return ['g', [count($un) === 2 ? 'Good connection: it answers in good time. The audio is not graded yet, because none has gone either way since the link was made.'
@@ -10238,7 +10240,8 @@ function lq_age(array &$au, array $m, array $L, int $now): array {
 // 1.7.28-rc1: the hold rule in one place (links and the own internet check): a new color must be read three times in a row before it is shown (the first reading is shown at once).
 // 'sw' keeps the reasons of the reading that set the shown color, so a held color never shows an empty reason list.
 // 1.7.34: loss, arrival spread and reconnects are already counted over many packets, so a worse color from them is shown at the first reading ($fact); one slow ping still needs 3 of 5
-function lq_fact(string $raw, array $why): bool { foreach ($why as $t) if (preg_match('/^(lost packets|reconnected)/', $t) || ($raw === 'o' && strpos($t, 'jitter (arrival') === 0)) return true; return false; }
+function lq_fact(string $raw, array $why): bool { foreach ($why as $t) if (preg_match('/^(lost packets|reconnected)/', $t) || ($raw === 'o' && preg_match('/^jitter \(arrival spread\) (\d+) ms/', $t, $jm) && (int)$jm[1] >= LQ_JIT_F)) return true; return false; }
+function lq_jit_on(?array $s): bool { return $s !== null && ($s['shown'] ?? '') === 'o' && is_array($s['sw'] ?? null) && (bool)preg_grep('/^jitter \(arrival spread\)/', $s['sw']); }
 function lq_hold(?array $s, string $raw, array $why, bool $fact = false): array {
     if ($s === null) return ['shown' => $raw, 'cand' => $raw, 'cnt' => 0, 'sw' => $why, 'hist' => [], 'ncnt' => 0];
     $s += ['hist' => [], 'ncnt' => 0];
@@ -10321,7 +10324,7 @@ function lq_update($fp, array $links, ?string $ownG = null): array {
         $m = $match[$n] ?? null;
         if ($m !== null) { if (!isset($LQ['au'][$n])) $LQ['au'][$n] = []; $m = lq_age($LQ['au'][$n], $m, $L, $now);
             if (!isset($LQ['ct'][$n])) $LQ['ct'][$n] = null; [$m['ml'], $m['mr']] = lq_count($LQ['ct'][$n], $m, $L, microtime(true), $LQ['mk'][1]); }   // 1.9.8
-        [$raw, $why] = $ok ? lq_grade($m, !empty($L['c']), lq_burst($h['ts']), (string)($mwhy[$n] ?? ''), $ownG) : ['n', ['the node did not answer the network-numbers command (it may still be starting); trying again in a few seconds']];
+        [$raw, $why] = $ok ? lq_grade($m, !empty($L['c']), lq_burst($h['ts']), (string)($mwhy[$n] ?? ''), $ownG, lq_jit_on($LQ['st'][$n] ?? null)) : ['n', ['the node did not answer the network-numbers command (it may still be starting); trying again in a few seconds']];
         $s = lq_hold($LQ['st'][$n] ?? null, $raw, $why, lq_fact($raw, $why));
         $LQ['st'][$n] = $s;
         $o = ['g' => $s['shown'], 'why' => lq_shown_why($s, $raw, $why), 'now' => $raw, 'nw' => ($raw === $s['shown'] ? [] : $why), 'rc' => $rc, 'rcr' => count($h['ts']), 'dir' => (string)($L['dir'] ?? ''), 'el' => (string)($L['el'] ?? '')];
