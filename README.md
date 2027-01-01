@@ -236,7 +236,7 @@ curl -fLO https://raw.githubusercontent.com/k4jlb/stumpyware/main/install-connec
 ```
 
 Check the download is intact. It should print exactly this:
-`f6ac6b3673262b26671b019f75c776e352a90021704e88a04a539debb69dd16a`
+`753e9c34cfa6521b6d1e8a1c72de0f26179a829bdbc4f0ee45a0bd272f2e3a36`
 
 ```
 sha256sum install-connect-lookup.sh

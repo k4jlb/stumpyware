@@ -3,6 +3,13 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2027-01-01 (version 1.9.9)
+- **Fixed (link dots flipping):** a link whose jitter hovered at the 100 ms line (103 to 116 ms) flipped between green and orange. Jitter of 100 to 129 ms now goes through the same 3-of-5 hold as everything else, 130 ms or more is orange at once, and a dot that turned orange because of jitter stays orange until the jitter falls under 85 ms. The pop-up says "still shaky" while it waits.
+- **Fixed (installer safety):** the installer only removes, stops or replaces files and services it made itself (marked files), checks for links before it writes, and keeps a panel.txt you pointed at another panel. Uninstall works even if one of its files is missing.
+- **Changed (installer design):** run as root, the installer no longer opens or writes anything inside a folder the web user or Asterisk can write. That work (favorites, Quick actions, Read-only switch settings, history and name-list copies) is done as that folder's own user, so a link or a race there gains nothing. Your favorites, buttons, password, history and names come out the same as with 1.9.8; two small helper files in the panel folder are now owned by the web user instead of root.
+- **Unchanged:** the limits (0.5 % lost = shaky, 5 % = bad, 100 ms jitter to turn orange, 400 ms one way), the left-side display, the layout.
+- **Not proven:** the new dot behavior with real jitter over hours on a real node; audio and phone layout were not part of this change.
+
 ## 2026-12-31 (version 1.9.8)
 - **Fixed (link dots, lost packets):** a link could read "shaky" with nothing lost. The count included packets that Asterisk drops on purpose to adjust its buffer, and 10 packets at every un-key of a node with older software. It also never got old: with nobody talking, the same number (for example 1.6 %) could stay for hours. Now only really lost packets count, only while somebody is steadily talking, and only from the last 10 minutes.
 - **Fixed (link box):** the box could say "0 / 0 %" beside "lost packets 1.6 %". The dot and the box now use the same number. Not enough talk yet reads "counting", never 0.
