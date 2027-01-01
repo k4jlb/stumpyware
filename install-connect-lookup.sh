@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.9.9-rc3"
+VERSION="1.9.9-rc4"
 KEYED_FEATURE=yes   # "who is keyed": set to no (and raise VERSION) to take it off every node that installs that version
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
@@ -6547,6 +6547,39 @@ stop_ours() {
 }
 # 1.9.9: make an empty marker file without ever writing through a link that somebody put there (root writes these inside folders the web user can write)
 mark_file() { rm -f -- "$1"; : > "$1"; }
+# 1.9.9 (the design rule): the installer, running as root, never opens, reads, creates or changes anything INSIDE a folder the web server
+# or Asterisk can write (the web folders of the app, $FBDATA, $MACRODIR, $HIST, $LOGDIR, ...). A link or a swapped file put there by
+# that user would otherwise be followed with root's rights. All such work is done AS THE FOLDER'S OWN USER (runuser): there a link or a
+# race can only reach what that user can already reach. Files made that way are owned by that user from the start (no chown needed).
+# as_user USER "VAR VAR.." cmd args... : runs cmd (a command, or one of the functions named in AS_FNS) as USER and hands back the
+# notes, warnings and the listed variables. Root itself works only in root-owned folders (markers next to the installer's own files).
+AS_FNS="as_user mark_file is_untouched_sample is_untouched_sample_w fb_fav_count app_favs_file fb_app_dirs emit_fav_entries find_panel_app_w panel_access_info_w fb_access_info_w seed_favorites_w fb_save_app_favs_w fb_favs_from_app_w fb_merge_into_app_w seed_macros_w mig_names_w mig_hist_w"
+AS_VARS="NODE WEB CARDDIR LOGDIR HIST FBDATA FBDB MACRODIR MACROS MARK APP_PATH FB_SHARED CUSTOM ACCESS"
+as_user() {
+  local u=$1 ret=$2 out rc line n v script
+  shift 2
+  if [ "$(id -u)" != 0 ] || [ "$u" = root ] || ! id "$u" >/dev/null 2>&1 || ! command -v runuser >/dev/null 2>&1; then "$@"; return $?; fi
+  script="cd / || exit 1
+note() { printf '@@N %s\n' \"\$*\"; }
+warn() { printf '@@W %s\n' \"\$*\"; }
+ASU_RET='$ret'
+$(declare -p $AS_VARS 2>/dev/null)
+$(declare -f $AS_FNS 2>/dev/null)
+\"\$@\"
+_rc=\$?
+for _v in \$ASU_RET; do printf '@@V %s=%s\n' \"\$_v\" \"\${!_v}\"; done
+exit \$_rc"
+  out=$(runuser -u "$u" -- bash -c "$script" _ "$@" </dev/null 2>&1); rc=$?
+  while IFS= read -r line; do
+    case "$line" in
+      '@@N '*) note "${line#@@N }" ;;
+      '@@W '*) warn "${line#@@W }" ;;
+      '@@V '*) n=${line#@@V }; v=${n#*=}; n=${n%%=*}; [[ $n =~ ^[A-Z_]+$ ]] && printf -v "$n" '%s' "$v" ;;
+      *) [ -n "$line" ] && printf '%s\n' "$line" ;;
+    esac
+  done <<< "$out"
+  return $rc
+}
 rm_ours() {
   local f
   for f in "$@"; do
@@ -10585,7 +10618,8 @@ CL_EOF_UNIT7
 #  Optional right-hand panel (the node's own connect / favorites page, shown beside StumpyWare)
 # ----------------------------------------------------------------------
 # Finds the web app on this node that provides it, by what it contains (not by name). Prints its web path, e.g. /something/
-find_panel_app() {
+find_panel_app() { as_user www-data "" find_panel_app_w; }
+find_panel_app_w() {
   local d
   for d in /var/www/html/*/; do
     d=${d%/}
@@ -10602,7 +10636,8 @@ find_panel_app() {
 
 # The app's own sample list: the file it ships (favorites-Sample.ini) with its long [general] list, never edited
 # (the app leaves a before-edit copy beside the file the first time anyone edits the list through it).
-is_untouched_sample() {
+is_untouched_sample() { as_user www-data "" is_untouched_sample_w "$@"; }
+is_untouched_sample_w() {
   local f=$1 d
   d=$(dirname "$f")
   [ "$(basename "$f")" = "favorites-Sample.ini" ] || return 1
@@ -10616,12 +10651,18 @@ is_untouched_sample() {
 # Default favorites: added once, only when the node has none yet (the app's own untouched sample list does not count as favorites,
 # and that sample file is never touched: the defaults go into favorites.ini, which the app shows first). After that they belong to the person: anything they change or delete is never put back (a marker file remembers that this was done).
 seed_favorites() {
-  local d=$1 mk="$WEB/.favorites-seeded" mk2="$CARDDIR/.favorites-seeded" mk3="$LOGDIR/.favorites-seeded" f c n=0 empty="" new
+  local d=$1 mk="$WEB/.favorites-seeded" mk2="$CARDDIR/.favorites-seeded" mk3="$LOGDIR/.favorites-seeded"
   # the second marker is in the folder on the SD card, which an uninstall keeps, so a later reinstall never puts the defaults back either
   # (earlier versions kept it in the log folder, mk3, which is still honoured; that folder can be a RAM disk that a reboot empties)
   if [ -e "$mk" ] || [ -e "$mk2" ] || [ -e "$mk3" ]; then mark_file "$mk"; mark_file "$mk2"; note "default favorites: handled by an earlier install - left alone"; return 0; fi
+  # 1.9.9: the folder $d is one the web user can write (the panel's own folder, or the app's): every read and write there is done as that user
+  as_user www-data "" seed_favorites_w "$d"
+  mark_file "$mk"; mark_file "$mk2"
+}
+seed_favorites_w() {
+  local d=$1 f c n=0 empty="" new
   for f in "$d"/favorites*.ini; do
-    [ -f "$f" ] || continue
+    [ -f "$f" ] && [ ! -L "$f" ] || continue   # a link is neither read nor counted
     if is_untouched_sample "$f"; then continue; fi
     c=$(grep -c '^[[:space:]]*label\[\]' "$f" 2>/dev/null || true)
     n=$(( n + ${c:-0} ))
@@ -10633,7 +10674,7 @@ seed_favorites() {
     if [ -L "$empty" ]; then
       note "default favorites: $empty is a link - left alone"
     elif [ "$(grep -c '^\[' "$empty")" = 1 ] && grep -q '^\[general\]' "$empty"; then
-      emit_fav_entries >> "$empty" && note "default favorites added to $empty"
+      emit_fav_entries >> "$empty" && note "default favorites added to $empty" || note "default favorites: $empty cannot be written by the web user - left alone"
     else
       note "default favorites: $empty has an unusual layout - left alone"
     fi
@@ -10641,12 +10682,10 @@ seed_favorites() {
     new="$d/favorites.ini"
     { printf '; Default favorites from the StumpyWare installer. Change or delete them freely - they are not put back.\n'
       printf '; The %%node%% template is replaced with your node number at run time.\n;\n[general]\n;\n'
-      emit_fav_entries; } > "$new" && note "default favorites written to $new"
+      emit_fav_entries; } > "$new" && chmod 664 "$new" && note "default favorites written to $new"
   fi
-  if id www-data >/dev/null 2>&1; then
-    for f in "$d"/favorites.ini; do [ -f "$f" ] && [ ! -L "$f" ] && chown www-data:www-data "$f" 2>/dev/null && chmod 664 "$f"; done
-  fi
-  mark_file "$mk"; mark_file "$mk2"
+  for f in "$d"/favorites.ini; do [ -f "$f" ] && [ ! -L "$f" ] && chmod 664 "$f" 2>/dev/null; done
+  return 0
 }
 
 # The panel's connect / disconnect / monitor / favorites controls only work when the app lets visitors use them.
@@ -10658,7 +10697,8 @@ PA_DB=""; PA_ID=""; PA_FULL=""; PA_RO=""
 # Reads what the visitor level needs from the app's own code and settings file: PA_ID (the settings row), PA_FULL and PA_RO (the
 # "full" and "read only" levels) and PA_DB (the settings file). Returns 1 if the row, the full level or the file is missing
 # (PA_RO may still be empty: the Full control / Read-only switch needs it, plain full access does not).
-panel_access_info() {
+panel_access_info() { as_user www-data "PA_DB PA_ID PA_FULL PA_RO" panel_access_info_w "$@"; }
+panel_access_info_w() {
   local d=$1 f
   PA_DB=""
   PA_ID=$(sed -n "s/^define('publicPermission', *\([0-9][0-9]*\)).*/\1/p" "$d/include/CfgModel.php" 2>/dev/null | head -n1)
@@ -10683,6 +10723,7 @@ panel_access_info() {
 # app_level_write DB ROW LEVEL : writes the app's visitor level as the user who owns its settings file; prints set, same or error
 app_level_write() {
   local db=$1 id=$2 full=$3 owner
+  [ -L "$db" ] && { echo error; return 0; }   # 1.9.9: a link is never followed
   owner=$(stat -c %U "$db" 2>/dev/null)
   local code='try { $p = new PDO("sqlite:" . $argv[1]); $p->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION); $p->exec("PRAGMA busy_timeout=5000");
     $s = $p->prepare("select val from cfg where cfg_id = ?"); $s->execute([(int)$argv[2]]); $cur = $s->fetchColumn();
@@ -10804,24 +10845,34 @@ setup_switch() {
 # Quick actions: the node's saved button list, made once (empty) when the node has none yet.
 # After that it belongs to the owner: an update never changes or replaces it. One button per line:  name|kind|value
 seed_macros() {
-  local f="$MACROS$NODE.txt" tmp="$MACROS$NODE.txt.tmp" old="$CARDDIR/macros-$NODE.txt" own=root:root
-  rm -f -- "$tmp"   # 1.9.9: never write through a link left at this name
+  local f="$MACROS$NODE.txt" tmp="$MACROS$NODE.txt.tmp" old="$CARDDIR/macros-$NODE.txt" rc
   [ -d "$CARDDIR" ] || { warn "quick actions: $CARDDIR is missing, so no button list was written"; return 0; }
   # the lists live in their own folder, owned by the web server, so the Edit macros screen can save them (the service still checks every line)
-  id www-data >/dev/null 2>&1 && own=www-data:www-data
-  install -d -m 755 "$MACRODIR" && chown "$own" "$MACRODIR" || { warn "quick actions: could not make $MACRODIR"; return 0; }
-  # 1.6.0-test kept the list in $CARDDIR itself: it is moved here once, unchanged
-  if [ ! -e "$f" ] && [ ! -L "$f" ] && [ -f "$old" ] && [ ! -L "$old" ]; then mv -f "$old" "$f" && note "quick actions: list moved to $f"; fi
-  # 1.9.9: a link in this folder (which the web server can write) is never followed: nothing is changed on it or through it
+  if id www-data >/dev/null 2>&1; then install -d -m 755 "$MACRODIR" && chown www-data:www-data "$MACRODIR" || { warn "quick actions: could not make $MACRODIR"; return 0; }
+  else install -d -m 755 "$MACRODIR" || { warn "quick actions: could not make $MACRODIR"; return 0; }; fi
+  # 1.9.9: everything inside $MACRODIR is done as the web user (it can write that folder): a link there gains nothing
+  as_user www-data "" seed_macros_w "$f" "$tmp" "$old"; rc=$?
+  # 1.6.0-test kept the list in $CARDDIR itself (a root-owned folder): it was copied here once, and the old copy is removed now
+  [ "$rc" = 10 ] && rm -f -- "$old"
+  return 0
+}
+seed_macros_w() {
+  local f=$1 tmp=$2 old=$3
+  rm -f -- "$tmp"   # never write through a link left at this name
+  if [ ! -e "$f" ] && [ ! -L "$f" ] && [ -f "$old" ] && [ ! -L "$old" ]; then
+    if cat "$old" > "$f" && chmod 644 "$f"; then note "quick actions: list moved to $f"; return 10; fi
+    rm -f -- "$f"; warn "quick actions: the old list $old could not be copied to $f, so it was left where it is"; return 0
+  fi
+  # a link in this folder (which the web server can write) is never followed: nothing is changed on it or through it
   if [ -L "$f" ]; then warn "quick actions: $f is a link, so it was left alone (remove it and run this installer again to make a normal list)"; return 0; fi
-  if [ -e "$f" ]; then chown "$own" "$f" 2>/dev/null; chmod 644 "$f"; note "quick actions: $f already there - left as it is"; return 0; fi
+  if [ -e "$f" ]; then chmod 644 "$f" 2>/dev/null; note "quick actions: $f already there - left as it is"; return 0; fi
   # a new list starts empty (no buttons): the owner adds their own with the Edit macros link in the panel
   {
     printf '# StumpyWare Quick actions for node %s: the buttons in the box below the Favorites list in the panel.\n' "$NODE"
     printf '# Add, change, delete or reorder them with the Edit macros link in that box.\n'
     printf '# One button per line:  name|kind|value   kind: dtmf (0-9 A-D * #) or connect (a node number); at most 10.\n'
     printf '# Updates of StumpyWare never change this file.\n'
-  } > "$tmp" && chmod 644 "$tmp" && chown "$own" "$tmp" && mv -f "$tmp" "$f" || { rm -f "$tmp"; warn "quick actions: could not write $f"; return 0; }
+  } > "$tmp" && chmod 644 "$tmp" && mv -f "$tmp" "$f" || { rm -f "$tmp"; warn "quick actions: could not write $f"; return 0; }
   note "quick actions: empty button list made in $f (add buttons with Edit macros in the panel)"
 }
 
@@ -10831,9 +10882,10 @@ seed_macros() {
 # ----------------------------------------------------------------------
 # fb_access_info: points the Full control / Read-only switch at the built-in panel's own settings file (same layout the
 # switch already uses: a cfg table with one row). Returns 1 if that file is missing or not right.
+fb_access_info_w() { [ -f "$FBDB" ] && [ ! -L "$FBDB" ] && [ -s "$FBDB" ] && grep -aq 'CREATE TABLE cfg' "$FBDB" 2>/dev/null; }
 fb_access_info() {
   PA_DB=""; PA_ID=""; PA_FULL=""; PA_RO=""
-  [ -s "$FBDB" ] && grep -aq 'CREATE TABLE cfg' "$FBDB" 2>/dev/null || return 1
+  as_user www-data "" fb_access_info_w || return 1
   PA_DB=$FBDB; PA_ID=1; PA_FULL=2; PA_RO=1
   return 0
 }
@@ -10873,7 +10925,7 @@ setup_fallback_panel() {
       $p->exec("CREATE TABLE IF NOT EXISTS cfg (cfg_id INTEGER PRIMARY KEY, val TEXT NOT NULL, updated INTEGER NOT NULL)");
       $s = $p->prepare("INSERT OR IGNORE INTO cfg (cfg_id, val, updated) VALUES (1, ?, ?)"); $s->execute(["1", time()]); echo "ok";
     } catch (Throwable $e) { echo "error"; exit(1); }'
-    [ "$(runuser -u www-data -- php -r "$code" "$FBDB" 2>/dev/null)" = ok ] && chmod 644 "$FBDB" || warn "built-in panel: could not make the switch settings file $FBDB"
+    [ "$(runuser -u www-data -- php -r "$code" "$FBDB" 2>/dev/null)" = ok ] && as_user www-data "" chmod 644 "$FBDB" || warn "built-in panel: could not make the switch settings file $FBDB"
   fi
   fb_access_info || { PA_DB=""; PA_RO=""; }
   # 1.7.2: coming from the connect app's panel (the switch was set on the app's level): the built-in panel starts on the same choice
@@ -10891,7 +10943,7 @@ setup_fallback_panel() {
     # 1.7.2: the connect app's own list is shared (both panels show and change the same favorites); favorites only the built-in
     # panel's own list had are added to it once
     fb_merge_into_app "$FB_SHARED"
-    printf '%s\n' "$FB_SHARED" > "$FBDATA/favorites-file.txt" && chmod 644 "$FBDATA/favorites-file.txt" \
+    as_user www-data "" sh -c 'rm -f -- "$2"; printf "%s\n" "$1" > "$2" && chmod 644 "$2"' _ "$FB_SHARED" "$FBDATA/favorites-file.txt" \
       && note "favorites: shared with the connect app ($FB_SHARED)"
   else
     # the built-in panel's Favorites list (in its own settings folder): the same default favorites as with the app, added once only
@@ -10948,13 +11000,16 @@ app_favs_file() {
 }
 # with the app: keep a safety copy of the app's favorites in the built-in panel's settings folder (nothing in the page changes)
 fb_save_app_favs() {
+  install -d -m 755 -o www-data -g www-data "$FBDATA" 2>/dev/null || return 0
+  as_user www-data "" fb_save_app_favs_w "$@"
+}
+fb_save_app_favs_w() {
   local src cp="$FBDATA/app-favorites-copy.ini"
   src=$(app_favs_file "$1") || return 0
   [ -L "$src" ] && return 0   # 1.9.9: a link is not read as root
   is_untouched_sample "$src" && return 0   # the app's own unedited sample list is not the owner's list
   [ "$(fb_fav_count "$src")" -gt 0 ] || return 0
-  cmp -s "$src" "$cp" && return 0
-  install -d -m 755 -o www-data -g www-data "$FBDATA" 2>/dev/null || return 0
+  [ -L "$cp" ] || ! cmp -s "$src" "$cp" || return 0   # (as the web user: a link at $cp is replaced below, never followed by root)
   rm -f -- "$cp.tmp"; install -m 644 "$src" "$cp.tmp" && mv -f "$cp.tmp" "$cp" && note "favorites: a safety copy of the panel's favorites was saved in $cp"
 }
 # 1.7.1: app folders that may hold the app's favorites: the app itself first, then copies of it kept under another name (such as allscan.old)
@@ -10975,7 +11030,8 @@ fb_app_dirs() {
 # Only connect favorites (cmd[] = "rpt cmd %node% ilink 3 N") whose node number is not in the built-in list yet are added, at the end,
 # each with its own label line. Nothing already in the built-in list is changed or removed; favorites-desc.txt is not touched.
 # Done once (marker .favorites-merged-from-app), so favorites the owner deletes later are never put back. The old list is kept as .before-copy.
-fb_favs_from_app() {
+fb_favs_from_app() { as_user www-data "" fb_favs_from_app_w; }
+fb_favs_from_app_w() {
   local src="" dst="$FBDATA/favorites.ini" f d l n lab tmp mk="$FBDATA/.favorites-merged-from-app" add=0 had=0 skip=0
   local -A have=()
   [ -e "$mk" ] && return 0
@@ -11035,7 +11091,7 @@ fb_favs_from_app() {
   # the merged list must still read as a favorites list, or nothing is changed
   if ! php -r 'exit(@parse_ini_file($argv[1], true) === false ? 1 : 0);' "$tmp" 2>/dev/null; then rm -f "$tmp"; note "favorites: the earlier panel's favorites ($src) could not be added safely - the built-in list was left as it was"; return 0; fi
   [ -e "$dst" ] && { rm -f -- "$dst.before-copy"; cp -p "$dst" "$dst.before-copy" 2>/dev/null; }
-  chmod 664 "$tmp"; chown www-data:www-data "$tmp" 2>/dev/null
+  chmod 664 "$tmp"
   mv -f "$tmp" "$dst" && mark_file "$mk" \
     && note "favorites: $add favorite(s) of the earlier panel ($src) added to the end of the built-in panel's list ($had were there already, left as they were)"
 }
@@ -11043,7 +11099,8 @@ fb_favs_from_app() {
 # are added once at the end of the app's list, each with its own label line. Nothing in the app's list is changed or removed. The app's
 # list as it was is kept in the built-in panel's folder (app-favorites-before-merge.ini). Done once (marker .favorites-merged-into-app).
 APP_PATH=""; FB_SHARED=""; MI_SET=0; MI_DB=""; MI_ID=""; MI_FULL=""; MI_RO=""
-fb_merge_into_app() {
+fb_merge_into_app() { as_user www-data "" fb_merge_into_app_w "$@"; }
+fb_merge_into_app_w() {
   local dst=$1 src="$FBDATA/favorites.ini" mk="$FBDATA/.favorites-merged-into-app" tmp l n lab add=0
   local -A have=()
   [ -e "$mk" ] && return 0
@@ -11073,7 +11130,8 @@ fb_merge_into_app() {
   if ! php -r 'exit(@parse_ini_file($argv[1], true) === false ? 1 : 0);' "$tmp" 2>/dev/null; then rm -f "$tmp"; note "favorites: the built-in panel's own favorites could not be added safely to $dst - left as it was"; return 0; fi
   rm -f -- "$FBDATA/app-favorites-before-merge.ini"; install -m 644 "$dst" "$FBDATA/app-favorites-before-merge.ini" 2>/dev/null
   # written into the same file (its owner and permissions stay as the app made them)
-  cat "$tmp" > "$dst" && mark_file "$mk" && note "favorites: $add favorite(s) of the built-in panel's own list added to the end of $dst (the list as it was: $FBDATA/app-favorites-before-merge.ini)"
+  cat "$tmp" > "$dst" && mark_file "$mk" && note "favorites: $add favorite(s) of the built-in panel's own list added to the end of $dst (the list as it was: $FBDATA/app-favorites-before-merge.ini)" \
+    || note "favorites: $dst cannot be written by the web user - the app's list was left as it was"
   rm -f "$tmp"
 }
 setup_panel() {
@@ -11325,6 +11383,29 @@ print_addresses() {
   return 0
 }
 
+mig_names_w() {
+  local f
+  for f in elnames.txt elnum.txt aslnames.txt people.txt peopleloc.txt; do
+    [ -s "$LOGDIR/$f" ] && [ ! -L "$LOGDIR/$f" ] && [ ! -e "$CARDDIR/names/$f" ] && [ ! -L "$CARDDIR/names/$f" ] && cp -P "$LOGDIR/$f" "$CARDDIR/names/$f"
+  done
+  return 0
+}
+mig_hist_w() {
+  local lf hf mc=0
+  for lf in "$LOGDIR"/20??-??-??.log; do
+    [ -f "$lf" ] && [ ! -L "$lf" ] || continue   # a link in the old log folder is not read
+    hf="$HIST/$(basename "$lf")"
+    if [ -L "$hf" ]; then warn "$hf is a link, so $lf was not copied (it is left where it is)"
+    elif [ -e "$hf" ]; then
+      rm -f -- "$hf.tmp"; cat "$lf" "$hf" | sort -s -n -k1,1 > "$hf.tmp" && chmod 644 "$hf.tmp" && mv -f "$hf.tmp" "$hf" && mc=$((mc + 1))
+    else
+      if cp -n -p "$lf" "$hf" 2>/dev/null && [ -e "$hf" ]; then mc=$((mc + 1)); else warn "could not copy $lf to $HIST (it is left where it is)"; fi
+    fi
+  done
+  note "$mc daily history log(s) copied from $LOGDIR to $HIST (the originals are left where they were)"
+  return 0
+}
+
 do_install() {
   CHANGED=1
   # 1.7.38: a brand-new install (no earlier StumpyWare files) is asked once for the optional QRZ login; an update never asks again
@@ -11347,7 +11428,7 @@ do_install() {
   fi
   # 1.7.8: folder on the card for the name lists (kept across reboots); the lists already in $LOGDIR are copied there once, never overwritten
   if install -d -m 755 "$CARDDIR" && install -d -o asterisk -g asterisk -m 755 "$CARDDIR/names"; then
-    for f in elnames.txt elnum.txt aslnames.txt people.txt peopleloc.txt; do [ -s "$LOGDIR/$f" ] && [ ! -L "$LOGDIR/$f" ] && [ ! -e "$CARDDIR/names/$f" ] && [ ! -L "$CARDDIR/names/$f" ] && cp -P "$LOGDIR/$f" "$CARDDIR/names/$f" && chown asterisk:asterisk "$CARDDIR/names/$f"; done
+    as_user asterisk "" mig_names_w   # 1.9.9: both folders belong to asterisk: done as asterisk
     note "$CARDDIR/names (name lists, kept across reboots)"
   fi
 
@@ -11405,18 +11486,7 @@ remove_trials
     # copy the history logs once from the old log folder, with the live service stopped so nothing is written to the old folder meanwhile.
     # The old logs are never deleted. A day already in $HIST (written by the new connect logger since step 2) is merged, oldest line first.
     systemctl stop connect-lookup-live.service >/dev/null 2>&1
-    local lf hf mc=0
-    for lf in "$LOGDIR"/20??-??-??.log; do
-      [ -f "$lf" ] && [ ! -L "$lf" ] || continue   # 1.9.9: a link in the old log folder is not read as root
-      hf="$HIST/$(basename "$lf")"
-      if [ -L "$hf" ]; then warn "$hf is a link, so $lf was not copied (it is left where it is)"
-      elif [ -e "$hf" ]; then
-        rm -f -- "$hf.tmp"; cat "$lf" "$hf" | sort -s -n -k1,1 > "$hf.tmp" && chown asterisk:asterisk "$hf.tmp" && chmod 644 "$hf.tmp" && mv -f "$hf.tmp" "$hf" && mc=$((mc + 1))
-      else
-        if cp -n -p "$lf" "$hf" 2>/dev/null && [ -e "$hf" ]; then mc=$((mc + 1)); else warn "could not copy $lf to $HIST (it is left where it is)"; fi
-      fi
-    done
-    note "$mc daily history log(s) copied from $LOGDIR to $HIST (the originals are left where they were)"
+    as_user asterisk "" mig_hist_w   # 1.9.9: both folders belong to asterisk: done as asterisk
   fi
   systemctl daemon-reload || die "systemctl daemon-reload failed"
   systemctl enable connect-lookup-live.service >/dev/null 2>&1 || die "Could not enable the live service"
