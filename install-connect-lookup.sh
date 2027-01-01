@@ -6502,13 +6502,17 @@ CL_EOF_INDEX
 # what the hand-installed trials of 1.7.35 left behind
 remove_trials() {
   if [ -e "$UNITDIR/stumpy-announce.service" ]; then systemctl disable --now stumpy-announce.service >/dev/null 2>&1; rm -f "$UNITDIR/stumpy-announce.service"; fi
-  rm -rf /usr/local/lib/stumpy-announce /usr/local/src/announce-trial
-  rm -f "$CARDDIR/live.sh.before-speed"
+  # 1.9.9: only what is plainly ours is removed: a folder of the same name that holds no file mentioning StumpyWare (made by somebody else) is left alone
+  local d
+  for d in /usr/local/lib/stumpy-announce /usr/local/src/announce-trial; do
+    [ -d "$d" ] && grep -rqsi -e 'stumpy' -e 'connect-lookup' "$d" 2>/dev/null && rm -rf "$d"
+  done
+  [ -f "$CARDDIR/live.sh.before-speed" ] && grep -qs "$MARK" "$CARDDIR/live.sh.before-speed" && rm -f "$CARDDIR/live.sh.before-speed"
 }
 remove_keyed() {
   local s   # one at a time: when one of them is not on the node, a single command for both would stop neither
   for s in connect-lookup-keyed.service connect-lookup-announce.service; do systemctl disable --now "$s" >/dev/null 2>&1; done
-  rm -f "$UNITDIR/connect-lookup-keyed.service" "$UNITDIR/connect-lookup-announce.service" "$CUSTOM/whokeyed.py" "$CUSTOM/announce.py" "$CARDDIR/keyed-switch" "$RUNDIR/talker.txt" "$RUNDIR/recent.txt" "$RUNDIR/others.txt" "$RUNDIR/spoken.txt"
+  rm_ours "$UNITDIR/connect-lookup-keyed.service" "$UNITDIR/connect-lookup-announce.service" "$CUSTOM/whokeyed.py" "$CUSTOM/announce.py"; rm -f "$CARDDIR/keyed-switch" "$RUNDIR/talker.txt" "$RUNDIR/recent.txt" "$RUNDIR/others.txt" "$RUNDIR/spoken.txt"
   note "\"who is keyed\" removed (this version no longer has it)"
 }
 put() {
@@ -6524,6 +6528,14 @@ put() {
   mv -f "$target.tmp" "$target" || die "Could not move $target into place"
 }
 
+# 1.9.9: remove a file only when it carries this installer's marker (a file of the same name that somebody else made is left alone and reported)
+rm_ours() {
+  local f
+  for f in "$@"; do
+    [ -e "$f" ] || continue
+    if grep -q "$MARK" "$f" 2>/dev/null; then rm -f "$f"; else warn "$f was not made by this installer, so it was left in place"; fi
+  done
+}
 emit_panel_css() { cat <<'CL_EOF_PANEL_CSS'
 /* Restyles the right-hand panel to match the StumpyWare page: black, same fonts and colors. */
 html,body{background:#10161e !important;color:#d3d8df !important;font:15px system-ui,sans-serif !important}
@@ -10665,19 +10677,6 @@ app_level_write() {
   return 0
 }
 
-set_panel_access() {
-  local d=$1 id full db out
-  panel_access_info "$d" || { warn "could not read the panel's access setting from the app, or could not find its settings file - the panel may ask for a login"; return 0; }
-  [ -n "$PA_RO" ] || { note "panel access: this version of the app has no read-only level, so its visitor level was left as it is"; return 0; }
-  id=$PA_ID; full=$PA_RO; db=$PA_DB   # $full holds the level that gets written: the app's READ-ONLY level
-  command -v php >/dev/null 2>&1 || { warn "php command line missing - the panel may ask for a login"; return 0; }
-  out=$(app_level_write "$db" "$id" "$full")
-  case "$out" in
-    set|same) : ;;
-    *) warn "could not change the panel's access setting - the panel may ask for a login" ;;
-  esac
-  return 0
-}
 
 # ----------------------------------------------------------------------
 #  Full control / Read-only switch (top of the panel)
@@ -10897,27 +10896,6 @@ setup_fallback_panel() {
   fi
 }
 
-# The connect app is installed now: if the built-in panel was used before, it is switched off and removed (its settings
-# folder is kept), and the page goes back to the app's panel. On a node that never used the built-in panel this does nothing.
-FB_RETIRED=0
-fb_retire() {
-  local cur db
-  [ "$FBWEB" = /var/www/html/connect-lookup/panel ] && [ "$FBRUN" = /run/connect-lookup-panel ] || return 0
-  cur=$(head -n1 "$WEB/panel.txt" 2>/dev/null | tr -d '\r')
-  db=$(sed -n "s/^[[:space:]]*'db'[[:space:]]*=>[[:space:]]*'\([^']*\)'.*/\1/p" "$WEB/$ACCESS" 2>/dev/null | head -n1)
-  [ "$cur" = "$FBPATH" ] || [ "$db" = "$FBDB" ] || [ -e "$FBWEB" ] || [ -e "$UNITDIR/connect-lookup-panel.service" ] || return 0
-  FB_RETIRED=1
-  if [ -e "$UNITDIR/connect-lookup-panel.service" ]; then
-    systemctl disable --now connect-lookup-panel.service >/dev/null 2>&1
-    rm -f "$UNITDIR/connect-lookup-panel.service"
-    systemctl daemon-reload >/dev/null 2>&1
-  fi
-  rm -f "$CUSTOM/panel-ami.php"
-  rm -rf "$FBWEB" "$FBRUN"
-  [ "$cur" = "$FBPATH" ] && rm -f "$WEB/panel.txt"
-  note "the connect app is installed now: the built-in panel was switched off and the app's panel is used again"
-}
-
 # --password on a node that uses the built-in panel
 do_password_fb() {
   fb_access_info || die "The built-in panel's settings file ($FBDB) was not found. Run the installer for your node again first."
@@ -10952,27 +10930,6 @@ fb_save_app_favs() {
   cmp -s "$src" "$cp" && return 0
   install -d -m 755 -o www-data -g www-data "$FBDATA" 2>/dev/null || return 0
   install -m 644 "$src" "$cp.tmp" && mv -f "$cp.tmp" "$cp" && note "favorites: a safety copy of the panel's favorites was saved in $cp"
-}
-# app installed after the built-in panel was used: the built-in panel's favorites go into the app's list, if that list is empty
-fb_favs_to_app() {
-  local ad=$1 src="$FBDATA/favorites.ini" dst mk="$FBDATA/.favorites-copied-to-app"
-  [ -e "$mk" ] && return 0
-  [ "$(fb_fav_count "$src")" -gt 0 ] || return 0
-  dst=$(app_favs_file "$ad") || dst=""
-  # the app's own unedited sample list counts as no list: a favorites.ini is made, which the app then uses instead
-  if [ -n "$dst" ] && is_untouched_sample "$dst"; then dst=""; fi
-  if [ -n "$dst" ]; then
-    if [ "$(fb_fav_count "$dst")" -gt 0 ]; then note "favorites: the panel already has its own favorites ($dst) - the built-in panel's list was not copied in"; : > "$mk"; return 0; fi
-    if [ "$(grep -c '^\[' "$dst")" = 1 ] && grep -q '^\[general\]' "$dst"; then
-      cp -p "$dst" "$dst.before-copy" 2>/dev/null
-      grep -v '^\[' "$src" | grep -v '^[[:space:]]*;' >> "$dst" && : > "$mk" && note "favorites: the built-in panel's favorites were copied into $dst (the old file is kept as $dst.before-copy)"
-    else
-      note "favorites: $dst has an unusual layout - the built-in panel's favorites were not copied in (they are still in $src)"
-    fi
-  elif [ ! -e "$ad/favorites.ini" ]; then
-    dst="$ad/favorites.ini"
-    install -m 664 -o "$(stat -c %U "$ad")" -g "$(stat -c %G "$ad")" "$src" "$dst" && : > "$mk" && note "favorites: the built-in panel's favorites were copied into $dst"
-  fi
 }
 # 1.7.1: app folders that may hold the app's favorites: the app itself first, then copies of it kept under another name (such as allscan.old)
 fb_app_dirs() {
@@ -11112,34 +11069,6 @@ setup_panel() {
     if panel_access_info "$ad" && [ -n "$PA_RO" ]; then MI_DB=$PA_DB; MI_ID=$PA_ID; MI_FULL=$PA_FULL; MI_RO=$PA_RO; fi
   fi
   setup_fallback_panel; return 0
-  if [ -z "$app" ]; then
-    note "the connect app was not found on this node - the panel stays off (run this installer again after you install it)"
-    return 0
-  fi
-  # 1.7: if the built-in panel was used before the app was installed, it is switched off now (does nothing otherwise)
-  fb_retire
-  if [ -e "$WEB/panel.txt" ]; then
-    note "panel.txt already present - left alone"
-  else
-    printf '%s\n' "$app" > "$WEB/panel.txt" && chmod 644 "$WEB/panel.txt"
-    note "panel available ($app) - it shows on the right of the page"
-  fi
-  local ad="/var/www/html$(printf '%s' "$app" | sed 's:/$::')"
-  if [ -e "$WEB/$ACCESS" ]; then
-    # the switch was set up by an earlier install: its current Full control / Read-only choice is the owner's, so it is not reset
-    panel_access_info "$ad" || true
-    # 1.7: coming back from the built-in panel: the app's visitor level is set to Read-only, as on a first install
-    [ "$FB_RETIRED" = 1 ] && set_panel_access "$ad"
-    note "panel access: left as the Full control / Read-only switch has it"
-  else
-    set_panel_access "$ad"
-  fi
-  setup_switch
-  seed_favorites "$ad"
-  # 1.7: favorites kept when switching between the app's panel and the built-in panel
-  fb_favs_to_app "$ad"
-  fb_save_app_favs "$ad"
-  seed_macros
 }
 
 # --password: set or change the switch password on a node that already has StumpyWare.
@@ -11277,7 +11206,9 @@ preflight() {
   for f in "$CUSTOM/conlog.sh" "$CUSTOM/live.sh" "$CUSTOM/track.sh" "$CUSTOM/names.sh" "$CUSTOM/topology.php" "$CUSTOM/checkver.sh" \
            "$UNITDIR/connect-lookup-live.service" "$UNITDIR/connect-lookup-clean.service" \
            "$UNITDIR/connect-lookup-clean.timer" "$UNITDIR/connect-lookup-checkver.service" \
-           "$UNITDIR/connect-lookup-checkver.timer" "$WEB/index.php" "$TMPF"; do
+           "$UNITDIR/connect-lookup-checkver.timer" "$WEB/index.php" "$TMPF" \
+           "$CUSTOM/macro.sh" "$CUSTOM/keyed-watch.py" "$CUSTOM/whokeyed.py" "$CUSTOM/announce.py" \
+           "$UNITDIR/connect-lookup-macro.service" "$UNITDIR/connect-lookup-keyed.service" "$UNITDIR/connect-lookup-announce.service"; do   # 1.9.9: every file the installer writes
     if [ -e "$f" ] && ! grep -q "$MARK" "$f" 2>/dev/null; then
       die "$f already exists and was not created by this installer (it looks like a hand-made StumpyWare). I will not overwrite it."
     fi
@@ -11634,7 +11565,10 @@ do_uninstall() {
     say "Done. What was kept has been deleted."
     return 0
   fi
-  [ -f "$CUSTOM/live.sh" ] && grep -q "$MARK" "$CUSTOM/live.sh" \
+  # 1.9.9: an install that stopped before live.sh was written can still be removed: any file of ours with the marker is enough
+  local mf ours=0
+  for mf in "$CUSTOM/live.sh" "$CUSTOM/conlog.sh" "$WEB/index.php" "$UNITDIR/connect-lookup-live.service"; do grep -q "$MARK" "$mf" 2>/dev/null && ours=1; done
+  [ "$ours" = 1 ] \
     || die "StumpyWare was not installed by this installer on this node (no marker found), so I will not remove anything."
   [ "$DELALL" = 1 ] && warn "--everything also deletes StumpyWare's history, Quick actions buttons, its own favorites and every saved backup. This cannot be undone."
   ask "Remove StumpyWare from this node?" || cancelled
@@ -11653,12 +11587,12 @@ do_uninstall() {
   # 2. services
   local s   # one at a time: when one of them is not on the node (an older install), a single command for all would stop none
   for s in connect-lookup-live.service connect-lookup-clean.timer connect-lookup-checkver.timer connect-lookup-macro.service; do systemctl disable --now "$s" >/dev/null 2>&1; done
-  if [ -e "$UNITDIR/connect-lookup-keyed.service" ]; then systemctl disable --now connect-lookup-keyed.service >/dev/null 2>&1; rm -f "$UNITDIR/connect-lookup-keyed.service"; fi
-  if [ -e "$UNITDIR/connect-lookup-announce.service" ]; then systemctl disable --now connect-lookup-announce.service >/dev/null 2>&1; rm -f "$UNITDIR/connect-lookup-announce.service"; fi
+  if [ -e "$UNITDIR/connect-lookup-keyed.service" ]; then systemctl disable --now connect-lookup-keyed.service >/dev/null 2>&1; rm_ours "$UNITDIR/connect-lookup-keyed.service"; fi
+  if [ -e "$UNITDIR/connect-lookup-announce.service" ]; then systemctl disable --now connect-lookup-announce.service >/dev/null 2>&1; rm_ours "$UNITDIR/connect-lookup-announce.service"; fi
   remove_trials
-  rm -f "$UNITDIR/connect-lookup-live.service" "$UNITDIR/connect-lookup-clean.service" "$UNITDIR/connect-lookup-clean.timer" \
+  rm_ours "$UNITDIR/connect-lookup-live.service" "$UNITDIR/connect-lookup-clean.service" "$UNITDIR/connect-lookup-clean.timer" \
         "$UNITDIR/connect-lookup-checkver.service" "$UNITDIR/connect-lookup-checkver.timer" "$UNITDIR/connect-lookup-macro.service"
-  if [ -e "$UNITDIR/connect-lookup-panel.service" ]; then systemctl disable --now connect-lookup-panel.service >/dev/null 2>&1; rm -f "$UNITDIR/connect-lookup-panel.service"; fi
+  if [ -e "$UNITDIR/connect-lookup-panel.service" ]; then systemctl disable --now connect-lookup-panel.service >/dev/null 2>&1; rm_ours "$UNITDIR/connect-lookup-panel.service"; fi
   systemctl daemon-reload
   note "services removed"
 
@@ -11672,8 +11606,8 @@ do_uninstall() {
       [ -s "$CUSTOM/qrz.conf" ] && install -o root -g root -m 600 "$CUSTOM/qrz.conf" "$KEPT/qrz.conf"
     fi
   fi
-  rm -f "$CUSTOM/conlog.sh" "$CUSTOM/live.sh" "$CUSTOM/track.sh" "$CUSTOM/names.sh" "$CUSTOM/topology.php" "$CUSTOM/checkver.sh" "$CUSTOM/macro.sh" "$CUSTOM/whokeyed.py" "$CUSTOM/announce.py" "$CUSTOM/keyed-watch.py" "$CUSTOM/qrz.conf"
-  rm -f "$CUSTOM/panel-ami.php"
+  rm_ours "$CUSTOM/conlog.sh" "$CUSTOM/live.sh" "$CUSTOM/track.sh" "$CUSTOM/names.sh" "$CUSTOM/topology.php" "$CUSTOM/checkver.sh" "$CUSTOM/macro.sh" "$CUSTOM/whokeyed.py" "$CUSTOM/announce.py" "$CUSTOM/keyed-watch.py" "$CUSTOM/panel-ami.php"
+  rm -f "$CUSTOM/qrz.conf"
   rmdir "$CUSTOM" 2>/dev/null
   # the Full control / Read-only switch goes away with the page: leave the panel on Read-only, never on Full control with no switch
   local ro_set=0 adb aid aro
