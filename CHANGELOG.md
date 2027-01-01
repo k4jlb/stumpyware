@@ -3,6 +3,14 @@
 Newest first. After you update, `sha256sum install-connect-lookup.sh` should
 match the checksum in README.md.
 
+## 2027-01-01 (version 1.9.10)
+- **Fixed (installer, missing locale):** an install or update run with a locale the node does not have (for example `LC_ALL=en_US.UTF-8` over ssh on a Raspberry Pi) put bash's locale warning into the app's folder name. On a node with the connect app the panel then stopped sharing the app's favorites, and a fresh install got no default favorites. The installer now finds the folder cleanly whatever the locale. A node that ran 1.9.9 that way is put right by running this installer again.
+- **Fixed (default favorites):** the "defaults already added" marker is written only when the step really ran and wrote. If it could not write, it is tried again on the next install.
+- **Changed (installer safety):** root no longer opens the connect app's settings database, or the saved newest-version line, itself. Both are read as the folder's own user. A root-owned settings file in a folder others can write is not opened.
+- **Small:** the write of the EchoLink module marker in the panel's status loop no longer logs a warning when its folder cannot be written.
+- **Unchanged:** link dots, layout, saved lists, the switch and its password.
+- **Known, left as is:** a stray temporary file next to an installed file if the installer is killed mid-write; files of the hand-made 1.7.35 trial that lack the installer's marker are kept (with a warning; remove `/usr/local/lib/stumpy-announce` and `/usr/local/src/announce-trial` by hand).
+
 ## 2027-01-01 (version 1.9.9)
 - **Fixed (link dots flipping):** a link whose jitter hovered at the 100 ms line (103 to 116 ms) flipped between green and orange. Jitter of 100 to 129 ms now goes through the same 3-of-5 hold as everything else, 130 ms or more is orange at once, and a dot that turned orange because of jitter stays orange until the jitter falls under 85 ms. The pop-up says "still shaky" while it waits.
 - **Fixed (installer safety):** the installer only removes, stops or replaces files and services it made itself (marked files), checks for links before it writes, and keeps a panel.txt you pointed at another panel. Uninstall works even if one of its files is missing.
