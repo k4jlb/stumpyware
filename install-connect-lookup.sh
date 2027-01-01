@@ -23,7 +23,7 @@
 # ======================================================================
 case "$(head -c 3000 "$0" 2>/dev/null)" in *$'\r'*) echo "This file was saved with Windows line endings. Fix it with:  sed -i 's/\r\$//' $0   and run it again."; exit 1;; esac # windows-line-ending guard
 
-VERSION="1.9.9-rc4"
+VERSION="1.9.9-rc5"
 KEYED_FEATURE=yes   # "who is keyed": set to no (and raise VERSION) to take it off every node that installs that version
 MARK="connect-lookup-installer-v1"
 ACCESS="panel-access.php"   # the switch's settings and password hash, next to index.php (never published, never contains the plain password)
@@ -6532,6 +6532,7 @@ put() {
     cp -p "$target" "$BK/$bn.$STAMP"
   fi
   # 1.9.9: written to a fresh, uniquely named file next to the target (never through a link that may already sit at a fixed .tmp name), then renamed over it
+  case "$NODE" in *[!0-9]*) die "The node number must be digits only" ;; esac   # 1.9.9: it goes into the sed expression below
   local tmp; tmp=$(mktemp "$target.XXXXXX") || die "Could not write $target"
   "$fn" | sed "s/@NODE@/$NODE/g; s/@VERSION@/$VERSION/g" > "$tmp" || { rm -f "$tmp"; die "Could not write $target"; }
   chmod "$mode" "$tmp"
@@ -6556,25 +6557,31 @@ mark_file() { rm -f -- "$1"; : > "$1"; }
 AS_FNS="as_user mark_file is_untouched_sample is_untouched_sample_w fb_fav_count app_favs_file fb_app_dirs emit_fav_entries find_panel_app_w panel_access_info_w fb_access_info_w seed_favorites_w fb_save_app_favs_w fb_favs_from_app_w fb_merge_into_app_w seed_macros_w mig_names_w mig_hist_w"
 AS_VARS="NODE WEB CARDDIR LOGDIR HIST FBDATA FBDB MACRODIR MACROS MARK APP_PATH FB_SHARED CUSTOM ACCESS"
 as_user() {
-  local u=$1 ret=$2 out rc line n v script
+  local u=$1 ret=$2 out rc line n v tok script
   shift 2
-  if [ "$(id -u)" != 0 ] || [ "$u" = root ] || ! id "$u" >/dev/null 2>&1 || ! command -v runuser >/dev/null 2>&1; then "$@"; return $?; fi
+  if [ "$(id -u)" != 0 ] || [ "$u" = root ]; then "$@"; return $?; fi
+  # fail closed: never fall back to running this work as root
+  if ! id "$u" >/dev/null 2>&1 || ! command -v runuser >/dev/null 2>&1; then warn "cannot run a step as the user $u (the user or the runuser program is missing), so it was skipped"; return 1; fi
+  # a one-time word in front of every report line: the user's own files cannot forge a report line (they cannot know the word)
+  tok=$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')
   script="cd / || exit 1
-note() { printf '@@N %s\n' \"\$*\"; }
-warn() { printf '@@W %s\n' \"\$*\"; }
+note() { printf '@@${tok}N %s\n' \"\$*\"; }
+warn() { printf '@@${tok}W %s\n' \"\$*\"; }
 ASU_RET='$ret'
 $(declare -p $AS_VARS 2>/dev/null)
 $(declare -f $AS_FNS 2>/dev/null)
 \"\$@\"
 _rc=\$?
-for _v in \$ASU_RET; do printf '@@V %s=%s\n' \"\$_v\" \"\${!_v}\"; done
+for _v in \$ASU_RET; do printf '@@${tok}V %s %s\n' \"\$_v\" \"\$(printf '%s' \"\${!_v}\" | base64 -w0)\"; done
 exit \$_rc"
   out=$(runuser -u "$u" -- bash -c "$script" _ "$@" </dev/null 2>&1); rc=$?
   while IFS= read -r line; do
     case "$line" in
-      '@@N '*) note "${line#@@N }" ;;
-      '@@W '*) warn "${line#@@W }" ;;
-      '@@V '*) n=${line#@@V }; v=${n#*=}; n=${n%%=*}; [[ $n =~ ^[A-Z_]+$ ]] && printf -v "$n" '%s' "$v" ;;
+      "@@${tok}N "*) note "${line#@@${tok}N }" ;;
+      "@@${tok}W "*) warn "${line#@@${tok}W }" ;;
+      "@@${tok}V "*)
+        n=${line#@@${tok}V }; v=${n#* }; n=${n%% *}
+        case " $ret " in *" $n "*) [[ $n =~ ^[A-Z_]+$ ]] && printf -v "$n" '%s' "$(printf '%s' "$v" | base64 -d 2>/dev/null)" ;; esac ;;
       *) [ -n "$line" ] && printf '%s\n' "$line" ;;
     esac
   done <<< "$out"
@@ -10725,6 +10732,11 @@ app_level_write() {
   local db=$1 id=$2 full=$3 owner
   [ -L "$db" ] && { echo error; return 0; }   # 1.9.9: a link is never followed
   owner=$(stat -c %U "$db" 2>/dev/null)
+  # 1.9.9: a root-owned settings file inside a folder others can write is not opened as root (a link could be swapped in); a root-only folder is fine
+  if [ "$owner" = root ]; then
+    local dd dm; dd=$(dirname "$db"); dm=$(stat -c %a "$dd" 2>/dev/null)
+    if [ "$(stat -c %U "$dd" 2>/dev/null)" != root ] || [ $(( 8#${dm:-777} & 8#022 )) != 0 ]; then echo error; return 0; fi
+  fi
   local code='try { $p = new PDO("sqlite:" . $argv[1]); $p->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION); $p->exec("PRAGMA busy_timeout=5000");
     $s = $p->prepare("select val from cfg where cfg_id = ?"); $s->execute([(int)$argv[2]]); $cur = $s->fetchColumn();
     if ($cur !== false && (string)$cur === (string)(int)$argv[3]) { echo "same"; exit(0); }
@@ -10851,7 +10863,8 @@ seed_macros() {
   if id www-data >/dev/null 2>&1; then install -d -m 755 "$MACRODIR" && chown www-data:www-data "$MACRODIR" || { warn "quick actions: could not make $MACRODIR"; return 0; }
   else install -d -m 755 "$MACRODIR" || { warn "quick actions: could not make $MACRODIR"; return 0; }; fi
   # 1.9.9: everything inside $MACRODIR is done as the web user (it can write that folder): a link there gains nothing
-  as_user www-data "" seed_macros_w "$f" "$tmp" "$old"; rc=$?
+  local mu=root; id www-data >/dev/null 2>&1 && mu=www-data
+  as_user "$mu" "" seed_macros_w "$f" "$tmp" "$old"; rc=$?
   # 1.6.0-test kept the list in $CARDDIR itself (a root-owned folder): it was copied here once, and the old copy is removed now
   [ "$rc" = 10 ] && rm -f -- "$old"
   return 0
@@ -11804,7 +11817,7 @@ for a in "$@"; do
     --delete-history)  DELHIST=1 ;;
     --everything)      DELHIST=1; DELALL=1 ;;
     -h|--help)         usage; exit 0 ;;
-    [0-9]*)            NODE="$a" ;;
+    [0-9]*)            case "$a" in *[!0-9]*) echo "The node number must be digits only: $a" >&2; exit 1 ;; esac; NODE="$a" ;;
     *)                 usage; die "Unknown option: $a" ;;
   esac
 done
